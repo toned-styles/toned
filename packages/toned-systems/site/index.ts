@@ -1,0 +1,386 @@
+/**
+ * `defineSiteSystem`: a whole marketing-site system from one brand object.
+ *
+ * A brand states only what is its own: colour names, fonts, type roles, radii,
+ * shadows, materials, page widths, fluid steps, grid templates, one easing and
+ * a few durations. Everything else a page needs (layout, flex, inset, z-index,
+ * opacity, cursor, object-fit, aspect ratio, quarter-rem spacing, colour alpha,
+ * transitions and a compositor-layer hint) comes from here, so a new direction
+ * is a short brand file rather than a re-declared vocabulary.
+ *
+ * Colours and fonts are CSS custom properties the site sets itself
+ * (`--color-<name>`, `--font-<name>`), declared as external variables.
+ */
+import { defineSystem, defineToken } from '@toned/core'
+import type { CSSProperties } from 'react'
+
+import * as layout from '../base/layout.ts'
+
+type Declarations = Readonly<Record<string, string | number>>
+
+/** Viewport range, in rem, over which a fluid size goes from min to max. */
+const FLUID_FROM = 22.5
+const FLUID_TO = 90
+
+const round = (value: number) => Number(value.toFixed(4))
+
+/**
+ * A size that grows linearly from `min` rem at a 360px viewport to `max` rem
+ * at 1440px, and holds outside that range.
+ */
+export function fluid(min: number, max: number): string {
+  if (!(min <= max)) {
+    throw new Error(`fluid(${min}, ${max}): min must not exceed max`)
+  }
+  const slope = (max - min) / (FLUID_TO - FLUID_FROM)
+  const intercept = min - slope * FLUID_FROM
+  return `clamp(${min}rem, calc(${round(intercept)}rem + ${round(slope * 100)}vw), ${max}rem)`
+}
+
+/**
+ * A frosted surface: a translucent brand colour, a backdrop blur and a hairline
+ * highlight. `fill` is a brand colour name; `alpha` its opacity in percent.
+ */
+export function glass(options: {
+  fill: string
+  alpha: number
+  blur: number
+  saturate?: number
+  highlight?: string
+}): Declarations {
+  const filter = `blur(${options.blur}px) saturate(${options.saturate ?? 1.4})`
+  return {
+    backgroundColor: `color-mix(in oklab, var(--color-${options.fill}) ${options.alpha}%, transparent)`,
+    backdropFilter: filter,
+    WebkitBackdropFilter: filter,
+    boxShadow: `inset 0 1px 0 ${options.highlight ?? 'rgb(255 255 255 / 0.5)'}`,
+  }
+}
+
+const STEPS = [
+  0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24,
+  28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120, 160,
+] as const
+
+const TRANSITIONS = {
+  colors: 'color, background-color, border-color, fill, stroke',
+  opacity: 'opacity',
+  transform: 'transform',
+  shadow: 'box-shadow',
+  surface:
+    'color, background-color, border-color, box-shadow, opacity, transform',
+} as const
+type TransitionGroup = keyof typeof TRANSITIONS
+
+const DEFAULT_MEDIA = {
+  sm: '(min-width: 40rem)',
+  md: '(min-width: 48rem)',
+  lg: '(min-width: 64rem)',
+  xl: '(min-width: 80rem)',
+  'can-hover': '(hover: hover)',
+} as const
+
+const DEFAULT_STATES = {
+  disabled: ':disabled',
+  'enabled-hover': ':enabled:hover',
+  'focus-visible': ':focus-visible',
+  selected: '[aria-selected="true"], [aria-checked="true"]',
+  current: '[aria-current="page"]',
+  pressed: '[aria-pressed="true"]',
+  expanded: '[aria-expanded="true"]',
+  open: '[open], [data-open]',
+  first: ':first-child',
+  last: ':last-child',
+  'not-last': ':not(:last-child)',
+} as const
+
+export type SiteBrand<
+  Colors extends readonly string[],
+  Fonts extends readonly string[],
+  Type extends Record<string, CSSProperties>,
+  Radii extends Record<string, string>,
+  Shadows extends Record<string, string>,
+  Materials extends Record<string, Declarations>,
+  Widths extends Record<string, string>,
+  Fluid extends Record<string, string>,
+  Grids extends Record<string, string>,
+  Durations extends Record<string, number>,
+  Animations extends { animation: unknown; animations: unknown },
+  Media extends Record<string, `(${string})`>,
+  States extends Record<string, string>,
+> = {
+  id: string
+  colors: Colors
+  fonts: Fonts
+  type: Type
+  radii: Radii
+  shadows: Shadows
+  materials: Materials
+  widths: Widths
+  fluid: Fluid
+  grids: Grids
+  /** The site's one easing; a rare exception goes through `$style`. */
+  ease: string
+  /** Named durations in ms; `base` is the default for a transition. */
+  durations: Durations & { base: number }
+  /** The result of `defineAnimations`. */
+  animations: Animations
+  /** Added to, or replacing, the default sm/md/lg/xl/can-hover queries. */
+  media?: Media
+  /** Added to, or replacing, the default aria and structural states. */
+  states?: States
+}
+
+const keysOf = <O extends object>(record: O) =>
+  Object.keys(record) as (keyof O & string)[]
+
+export function defineSiteSystem<
+  const Colors extends readonly string[],
+  const Fonts extends readonly string[],
+  const Type extends Record<string, CSSProperties>,
+  const Radii extends Record<string, string>,
+  const Shadows extends Record<string, string>,
+  const Materials extends Record<string, Declarations>,
+  const Widths extends Record<string, string>,
+  const Fluid extends Record<string, string>,
+  const Grids extends Record<string, string>,
+  const Durations extends Record<string, number>,
+  // oxlint-disable-next-line typescript/no-explicit-any -- defineAnimations' result
+  const Animations extends { animation: any; animations: any },
+  const Media extends Record<string, `(${string})`> = {},
+  const States extends Record<string, string> = {},
+>(
+  brand: SiteBrand<
+    Colors,
+    Fonts,
+    Type,
+    Radii,
+    Shadows,
+    Materials,
+    Widths,
+    Fluid,
+    Grids,
+    Durations,
+    Animations,
+    Media,
+    States
+  >,
+) {
+  type Color = Colors[number]
+  type Step = (typeof STEPS)[number]
+  type Space = Step | keyof Fluid | 'auto' | '100%'
+
+  const spaceValues = [
+    ...STEPS,
+    ...keysOf(brand.fluid),
+    'auto',
+    '100%',
+  ] as unknown as readonly Space[]
+  const spaceOf = (value: Space): string =>
+    typeof value === 'number'
+      ? `${value / 4}rem`
+      : (brand.fluid[value as keyof Fluid] ?? (value as string))
+  const space = (...fields: (keyof CSSProperties)[]) =>
+    defineToken({
+      values: spaceValues,
+      properties: fields,
+      resolve: (value) =>
+        Object.fromEntries(fields.map((field) => [field, spaceOf(value)])),
+    })
+
+  const paint = (field: keyof CSSProperties) =>
+    defineToken({
+      values: brand.colors as readonly Color[],
+      resolve: (value) => ({ [field]: `var(--color-${value})` }),
+      alphaChannel: [field],
+    })
+
+  const record = <R extends Record<string, unknown>>(
+    values: R,
+    resolve: (value: R[keyof R]) => Declarations,
+  ) =>
+    defineToken({
+      values: keysOf(values) as readonly (keyof R & string)[],
+      resolve: (key) => resolve(values[key]) as CSSProperties,
+    })
+
+  const durationKeys = keysOf(brand.durations) as (keyof Durations & string)[]
+  const transitionValues = [
+    ...keysOf(TRANSITIONS),
+    ...keysOf(TRANSITIONS).flatMap((group) =>
+      durationKeys.map((duration) => `${group}/${duration}`),
+    ),
+  ] as unknown as readonly (
+    | TransitionGroup
+    | `${TransitionGroup}/${keyof Durations & string}`
+  )[]
+
+  const tokens = {
+    // Layout from the base vocabulary.
+    display: layout.display,
+    position: layout.position,
+    overflow: layout.overflow,
+    overflowX: layout.overflowX,
+    overflowY: layout.overflowY,
+    flexLayout: layout.flexLayout,
+    flexWrap: layout.flexWrap,
+    flexGrow: layout.flexGrow,
+    flexShrink: layout.flexShrink,
+    justifyContent: layout.justifyContent,
+    justifyItems: layout.justifyItems,
+    justifySelf: layout.justifySelf,
+    alignContent: layout.alignContent,
+    alignItems: layout.alignItems,
+    alignSelf: layout.alignSelf,
+    placeItems: layout.placeItems,
+    placeSelf: layout.placeSelf,
+    top: layout.top,
+    left: layout.left,
+    right: layout.right,
+    bottom: layout.bottom,
+    zIndex: layout.zIndex,
+    cursor: layout.cursor,
+    opacity: layout.opacity,
+    pointerEvents: layout.pointerEvents,
+    inset: defineToken({
+      values: [0, 'auto', new String()] as const,
+      resolve: (value) => ({ inset: String(value) }),
+    }),
+    objectFit: defineToken({
+      values: ['cover', 'contain', 'fill', 'none'],
+      resolve: (value) => ({ objectFit: value }),
+    }),
+    objectPosition: defineToken({
+      values: ['center', 'top', 'bottom', new String()] as const,
+      resolve: (value) => ({ objectPosition: String(value) }),
+    }),
+    aspectRatio: defineToken({
+      values: ['1/1', '4/5', '3/4', '4/3', '16/9', new String()] as const,
+      resolve: (value) => ({ aspectRatio: String(value) }),
+    }),
+    textAlign: defineToken({
+      values: ['left', 'center', 'right'],
+      resolve: (value) => ({ textAlign: value }),
+    }),
+    listStyle: defineToken({
+      values: ['none'],
+      resolve: () => ({ listStyle: 'none', paddingLeft: '0' }),
+    }),
+    flex: defineToken({
+      values: ['1', 'none'],
+      resolve: (value) => ({ flex: value === '1' ? '1 1 0%' : 'none' }),
+    }),
+
+    // Spacing: quarter-rem steps and the brand's fluid steps.
+    width: space('width'),
+    height: space('height'),
+    minWidth: space('minWidth'),
+    minHeight: space('minHeight'),
+    maxWidth: space('maxWidth'),
+    maxHeight: space('maxHeight'),
+    gap: space('gap'),
+    rowGap: space('rowGap'),
+    columnGap: space('columnGap'),
+    padding: space('padding'),
+    paddingX: space('paddingLeft', 'paddingRight'),
+    paddingY: space('paddingTop', 'paddingBottom'),
+    paddingTop: space('paddingTop'),
+    paddingBottom: space('paddingBottom'),
+    paddingLeft: space('paddingLeft'),
+    paddingRight: space('paddingRight'),
+    /** Centring only: spacing between elements is gap, never margin. */
+    marginX: defineToken({
+      values: ['auto'],
+      resolve: () => ({ marginLeft: 'auto', marginRight: 'auto' }),
+    }),
+    contentWidth: record(brand.widths, (maxWidth) => ({
+      width: '100%',
+      maxWidth: maxWidth as string,
+    })),
+    gridCols: defineToken({
+      values: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        12,
+        ...keysOf(brand.grids),
+      ] as unknown as readonly (1 | 2 | 3 | 4 | 5 | 6 | 12 | keyof Grids)[],
+      resolve: (value) => ({
+        display: 'grid',
+        gridTemplateColumns:
+          typeof value === 'number'
+            ? `repeat(${value}, minmax(0, 1fr))`
+            : brand.grids[value as keyof Grids]!,
+      }),
+    }),
+
+    // Paint.
+    bgColor: paint('backgroundColor'),
+    textColor: paint('color'),
+    borderColor: paint('borderColor'),
+    svgFill: paint('fill'),
+    svgStroke: paint('stroke'),
+    borderWidth: defineToken({
+      values: ['none', 'thin', 'top', 'bottom'],
+      resolve: (value): CSSProperties =>
+        value === 'none'
+          ? { borderWidth: '0', borderStyle: 'none' }
+          : value === 'thin'
+            ? { borderWidth: '1px', borderStyle: 'solid' }
+            : value === 'top'
+              ? { borderWidth: '1px 0 0', borderStyle: 'solid' }
+              : { borderWidth: '0 0 1px', borderStyle: 'solid' },
+    }),
+    radius: record({ none: '0', ...brand.radii, full: '9999px' }, (r) => ({
+      borderRadius: r as string,
+    })),
+    elevation: record({ none: 'none', ...brand.shadows }, (s) => ({
+      boxShadow: s as string,
+    })),
+    material: record(brand.materials, (m) => m as Declarations),
+    typeRole: record(brand.type, (t) => t as unknown as Declarations),
+
+    // Motion.
+    transition: defineToken({
+      values: transitionValues,
+      resolve: (value) => {
+        const [group, duration] = (value as string).split('/') as [
+          TransitionGroup,
+          string?,
+        ]
+        const ms = brand.durations[(duration ?? 'base') as keyof Durations]
+        return {
+          transitionProperty: TRANSITIONS[group],
+          transitionDuration: `${ms}ms`,
+          transitionTimingFunction: brand.ease,
+        }
+      },
+    }),
+    animation: brand.animations.animation as Animations['animation'],
+    /** Promote an overlay (grain, glow) to its own compositor layer. */
+    layer: defineToken({
+      values: ['own'],
+      resolve: () => ({ willChange: 'transform' }),
+    }),
+  }
+
+  return defineSystem({
+    id: brand.id,
+    targets: ['web'],
+    tokens,
+    conditions: {
+      animations: brand.animations.animations as Animations['animations'],
+      media: { ...DEFAULT_MEDIA, ...brand.media } as typeof DEFAULT_MEDIA &
+        Media,
+      states: { ...DEFAULT_STATES, ...brand.states } as typeof DEFAULT_STATES &
+        States,
+    },
+    externalCssVariables: [
+      ...brand.colors.map((name) => `--color-${name}` as const),
+      ...brand.fonts.map((name) => `--font-${name}` as const),
+    ] as readonly (`--color-${Color}` | `--font-${Fonts[number]}`)[],
+  })
+}
