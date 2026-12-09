@@ -295,7 +295,7 @@ export function defineSiteSystem<
     }),
     flex: defineToken({
       values: ['1', 'none'],
-      resolve: (value) => ({ flex: value === '1' ? '1 1 0%' : 'none' }),
+      resolve: (value) => ({ flex: value }),
     }),
 
     // Spacing: quarter-rem steps and the brand's fluid steps.
