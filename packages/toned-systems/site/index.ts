@@ -63,12 +63,11 @@ const STEPS = [
 ] as const
 
 const TRANSITIONS = {
-  colors: 'color, background-color, border-color, fill, stroke',
+  colors: 'color, background-color, border-color',
   opacity: 'opacity',
   transform: 'transform',
   shadow: 'box-shadow',
-  surface:
-    'color, background-color, border-color, box-shadow, opacity, transform',
+  all: 'color, background-color, border-color, transform, box-shadow, opacity',
 } as const
 type TransitionGroup = keyof typeof TRANSITIONS
 
@@ -130,6 +129,16 @@ export type SiteBrand<
   /** Added to, or replacing, the default aria and structural states. */
   states?: States
 }
+
+/** A 1px solid rule on one side, or on every side, or none. */
+const hairline = (side: 'border' | 'borderTop' | 'borderBottom') =>
+  defineToken({
+    values: ['thin', 'none'],
+    resolve: (value): CSSProperties => ({
+      [`${side}Width`]: value === 'thin' ? '1px' : '0',
+      [`${side}Style`]: value === 'thin' ? 'solid' : 'none',
+    }),
+  })
 
 const keysOf = <O extends object>(record: O) =>
   Object.keys(record) as (keyof O & string)[]
@@ -220,7 +229,10 @@ export function defineSiteSystem<
     display: layout.display,
     position: layout.position,
     overflow: layout.overflow,
-    overflowX: layout.overflowX,
+    overflowX: defineToken({
+      values: ['hidden', 'auto', 'visible', 'scroll', 'clip'],
+      resolve: (value) => ({ overflowX: value }),
+    }),
     overflowY: layout.overflowY,
     flexLayout: layout.flexLayout,
     flexWrap: layout.flexWrap,
@@ -257,6 +269,21 @@ export function defineSiteSystem<
     aspectRatio: defineToken({
       values: ['1/1', '4/5', '3/4', '4/3', '16/9', new String()] as const,
       resolve: (value) => ({ aspectRatio: String(value) }),
+    }),
+    weight: defineToken({
+      values: ['normal', 'medium', 'semibold', 'bold'],
+      resolve: (value) => ({
+        fontWeight: {
+          normal: '400',
+          medium: '500',
+          semibold: '600',
+          bold: '700',
+        }[value],
+      }),
+    }),
+    italic: defineToken({
+      values: [true],
+      resolve: () => ({ fontStyle: 'italic' }),
     }),
     textAlign: defineToken({
       values: ['left', 'center', 'right'],
@@ -323,17 +350,9 @@ export function defineSiteSystem<
     borderColor: paint('borderColor'),
     svgFill: paint('fill'),
     svgStroke: paint('stroke'),
-    borderWidth: defineToken({
-      values: ['none', 'thin', 'top', 'bottom'],
-      resolve: (value): CSSProperties =>
-        value === 'none'
-          ? { borderWidth: '0', borderStyle: 'none' }
-          : value === 'thin'
-            ? { borderWidth: '1px', borderStyle: 'solid' }
-            : value === 'top'
-              ? { borderWidth: '1px 0 0', borderStyle: 'solid' }
-              : { borderWidth: '0 0 1px', borderStyle: 'solid' },
-    }),
+    borderWidth: hairline('border'),
+    borderTopWidth: hairline('borderTop'),
+    borderBottomWidth: hairline('borderBottom'),
     radius: record({ none: '0', ...brand.radii, full: '9999px' }, (r) => ({
       borderRadius: r as string,
     })),
@@ -377,6 +396,9 @@ export function defineSiteSystem<
         Media,
       states: { ...DEFAULT_STATES, ...brand.states } as typeof DEFAULT_STATES &
         States,
+      bridges: {
+        placeholder: { selector: '::placeholder', properties: ['color'] },
+      },
     },
     externalCssVariables: [
       ...brand.colors.map((name) => `--color-${name}` as const),

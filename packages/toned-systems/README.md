@@ -41,7 +41,9 @@ capability checks.
 `defineSiteSystem(brand)` builds a complete web system for a marketing site
 from one brand object. The brand states only what is its own; layout, flex,
 inset, z-index, opacity, cursor, object-fit, aspect ratio, quarter-rem spacing,
-colour alpha, transitions and a compositor-layer hint come with it.
+colour alpha, hairline borders (`borderWidth`, `borderTopWidth`,
+`borderBottomWidth`), `weight`, `italic`, transitions, a `placeholder` bridge
+and a compositor-layer hint come with it.
 
 ```ts
 import { defineAnimations } from '@toned/core'
@@ -67,14 +69,14 @@ export const site = defineSiteSystem({
 })
 ```
 
-| Token                                                         | Values                                                                                            |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `bgColor`, `textColor`, `borderColor`, `svgFill`, `svgStroke` | a brand colour, or a colour with any alpha (`'ink/12'`)                                           |
-| spacing (`padding*`, `gap`, sizes)                            | quarter-rem steps (`6` is `1.5rem`), a `fluid` step name, `'auto'`, `'100%'`                      |
-| `typeRole`, `radius`, `elevation`, `material`, `contentWidth` | the brand's names (`radius` adds `none` and `full`; `elevation` adds `none`)                      |
-| `gridCols`                                                    | `1`–`6` or `12` equal columns, or a named template                                                |
-| `transition`                                                  | `colors`, `opacity`, `transform`, `shadow`, `surface`, optionally `/<duration>` (`'colors/slow'`) |
-| `layer`                                                       | `'own'`: a separate compositor layer for an overlay such as film grain                            |
+| Token                                                         | Values                                                                                        |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `bgColor`, `textColor`, `borderColor`, `svgFill`, `svgStroke` | a brand colour, or a colour with any alpha (`'ink/12'`)                                       |
+| spacing (`padding*`, `gap`, sizes)                            | quarter-rem steps (`6` is `1.5rem`), a `fluid` step name, `'auto'`, `'100%'`                  |
+| `typeRole`, `radius`, `elevation`, `material`, `contentWidth` | the brand's names (`radius` adds `none` and `full`; `elevation` adds `none`)                  |
+| `gridCols`                                                    | `1`–`6` or `12` equal columns, or a named template                                            |
+| `transition`                                                  | `colors`, `opacity`, `transform`, `shadow`, `all`, optionally `/<duration>` (`'colors/slow'`) |
+| `layer`                                                       | `'own'`: a separate compositor layer for an overlay such as film grain                        |
 
 `fluid(min, max)` grows from `min` rem at a 360px viewport to `max` rem at
 1440px. Colours and fonts are custom properties the site sets itself

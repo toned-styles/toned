@@ -113,7 +113,7 @@ describe('defineSiteSystem', () => {
 
   test('a transition names its properties and optionally a duration', () => {
     expect(run({ transition: 'colors' })).toEqual({
-      transitionProperty: 'color, background-color, border-color, fill, stroke',
+      transitionProperty: 'color, background-color, border-color',
       transitionDuration: '320ms',
       transitionTimingFunction: 'cubic-bezier(0.2, 0.7, 0.1, 1)',
     })
@@ -146,6 +146,17 @@ describe('defineSiteSystem', () => {
       pointerEvents: 'none',
       objectFit: 'cover',
       aspectRatio: '4/5',
+    })
+  })
+
+  test('hairlines, weight and italic come with it', () => {
+    expect(
+      run({ borderTopWidth: 'thin', weight: 'semibold', italic: true }),
+    ).toEqual({
+      borderTopWidth: '1px',
+      borderTopStyle: 'solid',
+      fontWeight: '600',
+      fontStyle: 'italic',
     })
   })
 
