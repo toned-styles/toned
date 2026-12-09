@@ -23,7 +23,8 @@
   "exports": {
     "./base": "./base/index.ts",
     "./defineCssToken": "./defineCssToken.ts",
-    "./site": "./site/index.ts"
+    "./site": "./site/index.ts",
+    "./site/sketch": "./site/sketch.ts"
   },
   "publishConfig": {
     "access": "public",

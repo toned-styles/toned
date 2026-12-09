@@ -84,3 +84,20 @@ export const site = defineSiteSystem({
 variables. Media conditions default to `sm`, `md`, `lg`, `xl` and `can-hover`,
 and states to the common aria and structural selectors; `media` and `states`
 in the brand add to or replace them.
+
+### Sketch values to tokens (`@toned/systems/site/sketch`)
+
+`sitePalette(brand, variables)` collects a brand's values: colours from `--color-<name>` in
+`variables` (in a browser, the root's computed style), quarter-rem steps and fluid sizes, radii,
+shadows and durations. `sketchToTokens(palette, css)` maps raw CSS to site tokens with
+`@toned/core/nearest`:
+
+```ts
+sketchToTokens(palette, {
+  backgroundColor: 'rgba(30,27,25,.12)',
+  paddingInline: '25px',
+})
+// style: { bgColor: 'ink/12', paddingX: 6 }
+// unresolved: {}  (raw CSS kept: outside tolerance, unmeasurable or with no token)
+// drift: one entry per property, with the token, distance and whether it was used
+```

@@ -57,7 +57,7 @@ export function glass(options: {
   }
 }
 
-const STEPS = [
+export const STEPS = [
   0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24,
   28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120, 160,
 ] as const
