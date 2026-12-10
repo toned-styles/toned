@@ -168,3 +168,29 @@ test('the brand names every token and carries the variable values', () => {
   expect(source).toContain("contexts: {\n    js: {\n      root: '[data-js]',")
   expect(source).toContain("'--color-ink': '#111111'")
 })
+
+test('<noscript> markup is styled and written as elements, not a string', () => {
+  const page = readPage(`<!doctype html><html><body>
+<section class="buy"><noscript><span class="njsw"><b class="opt">A</b></span></noscript></section></body></html>`)
+  const { rules } = parseStylesheet(
+    `.njsw{display:flex} .njsw .opt{color:red}`,
+    {
+      origin: 'style:0',
+      line: 1,
+    },
+  )
+  const scope = [...walk(page.sections[0]!.element)]
+  const planned = planRules(rules, dynamic, scope)
+  expect(planned.every((rule) => rule.kind !== 'structural')).toBe(true)
+  const { sections } = buildSections(page, planned, new Map(), (d) => d.value)
+  const source = sketchSource(sections[0]!, {
+    sketchModule: '../define.ts',
+    keptClasses: new Set(),
+    stateClasses: dynamic.stateClasses,
+    dropped: [],
+  })
+  expect(source).toMatch(
+    /<noscript>\s*<span \{\.\.\.s\.Njsw\}>\s*<b \{\.\.\.s\.Opt\}>A<\/b>/,
+  )
+  expect(source).not.toContain('"<span')
+})

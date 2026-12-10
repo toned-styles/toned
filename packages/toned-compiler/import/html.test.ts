@@ -56,3 +56,28 @@ test('reads stylesheets, scripts, inline styles and sections in document order',
   expect([...walk(nav)].map((e) => e.tag)).toEqual(['header', 'a'])
   expect(nav.parent?.tag).toBe('body')
 })
+
+test('reads <noscript> content as markup, the way a browser without scripts does', () => {
+  const page = readPage(`<!doctype html><html><body><section class="s">
+<noscript><span class="njsw"><label class="opt"><input type="radio" name="f"></label></span></noscript>
+</section></body></html>`)
+  const noscript = [...walk(page.sections[0]!.element)].find(
+    (element) => element.tag === 'noscript',
+  )!
+  expect(
+    [...walk(noscript)].map((element) => [element.tag, classes(element)]),
+  ).toEqual([
+    ['noscript', []],
+    ['span', ['njsw']],
+    ['label', ['opt']],
+    ['input', []],
+  ])
+})
+
+test('refuses a stylesheet that applies only without scripts', () => {
+  expect(() =>
+    readPage(
+      `<!doctype html><html><head><noscript><style>.a{color:red}</style></noscript></head><body></body></html>`,
+    ),
+  ).toThrow(/<style> inside <noscript> \(line 1\) applies only without scripts/)
+})
