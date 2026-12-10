@@ -245,7 +245,10 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   carries the same name. Every copy of a value
   is one part. A copy that matches more rules than the others reads them
   under a valued context, `@within built-fill=v1`, that the page element
-  holding it provides with `$context: 'built-fill=v1'`; a value whose copies
+  holding it provides with `$context: 'built-fill=v1'`; copies a rule's list
+  matches through different selectors (`img, video`) read it alike, and an
+  element bound by a conditional (`v ? createElement('video') : new Image()`)
+  is each element it may be; a value whose copies
   cannot be told apart by where they sit stays in the built layer.
   `<Built />` renders `<BuiltParts>` from `@toned/react`, which publishes each
   part's class, and the effects write `tonedBuilt('fill')` where the class

@@ -369,6 +369,22 @@ const containerOf = (element: HtmlElement) => {
   return up
 }
 
+/**
+ * What a built part reads from one selector of a rule: the rule and the
+ * selector's toned form. Copies a list matches through different selectors
+ * (`img, video`) read the rule alike.
+ */
+const appliedEntry = (rule: PlannedRule, index: number) => {
+  const { plan, specificity } = rule.applied[index]!
+  return `${rule.rule.id}/${JSON.stringify([
+    plan.within,
+    plan.conditions,
+    plan.pseudoElement,
+    plan.pseudoState,
+    specificity,
+  ])}`
+}
+
 /** The context a key's copies read: `built-<key>`. */
 export const builtContext = (key: string) =>
   `built-${key.replace(/[^\w-]+/g, '-')}`
@@ -393,7 +409,7 @@ export function planBuilt(
         if (parted.has(element))
           applied.set(element, [
             ...(applied.get(element) ?? []),
-            `${rule.rule.id}/${index}`,
+            appliedEntry(rule, index),
           ])
     })
   }
@@ -1117,7 +1133,7 @@ export function buildSections(
           const copy = built?.copies.get(element)
           const apart =
             copy?.value !== undefined &&
-            !copy.base.has(`${rule.rule.id}/${index}`)
+            !copy.base.has(appliedEntry(rule, index))
               ? [`@within ${builtContext(copy.key)}=${copy.value}`]
               : []
           const path = [

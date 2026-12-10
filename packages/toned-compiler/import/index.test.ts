@@ -1406,6 +1406,32 @@ requestAnimationFrame(() => el.classList.add('on'))
   expect(files['built.styles.ts']).toMatch(/':on': \{\s*opacity: '1',/)
 })
 
+test('copies of a built part that match one rule through different selectors of its list read it alike', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+img, video { display: block; max-width: 100% }
+.stage .layer { opacity: 0 }
+</style></head><body>
+<section class="hero"><div class="stage" id="stage"><img class="still" src="a.webp" alt=""></div></section>
+<script>
+const box = document.querySelector('#stage')
+const show = (video) => {
+  const el = video ? document.createElement('video') : new Image()
+  el.className = 'layer'
+  box.appendChild(el)
+}
+show(true)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/toned-built|\.layer/)
+  expect(files['built.styles.ts']).toMatch(
+    /Layer: \{\s*display: 'block',\s*maxWidth: '100%',\s*opacity: '0',\s*\}/,
+  )
+})
+
 test('a tag whose attributes an expression writes is still a part, unless an expression may write its class', () => {
   const page = (attrs: string) =>
     importPage({

@@ -157,6 +157,37 @@ const splitArgs = (text: string): string[] => {
   return out
 }
 
+/**
+ * The values a conditional expression may give, `a ? b : c` as `b` and `c`
+ * (each split again); any other expression as itself.
+ */
+const branchesOf = (text: string): string[] => {
+  let depth = 0
+  let question = -1
+  let nested = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!
+    const skipped = skipOpaque(text, i)
+    if (skipped >= i) i = skipped
+    else if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (depth > 0) continue
+    else if (c === '?' && text[i + 1] !== '?' && text[i + 1] !== '.') {
+      if (question < 0) question = i
+      else nested++
+    } else if (c === '?') i++
+    else if (c === ':' && question >= 0) {
+      if (nested) nested--
+      else
+        return [
+          ...branchesOf(text.slice(question + 1, i).trim()),
+          ...branchesOf(text.slice(i + 1).trim()),
+        ]
+    }
+  }
+  return [text]
+}
+
 const literal = (arg: string): string | undefined => {
   const match = /^(['"`])([^'"`$\\]*)\1$/.exec(arg)
   return match?.[2]
@@ -642,10 +673,11 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     if (known) return known
     if (!/^[A-Za-z_$][\w$]*$/.test(name)) return undefined
     const tags = new Set<string>()
-    for (const value of bindings(name)) {
-      const match = CONSTRUCTION.exec(value)
-      if (match) tags.add(match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!)
-    }
+    for (const value of bindings(name))
+      for (const branch of branchesOf(value)) {
+        const match = CONSTRUCTION.exec(branch)
+        if (match) tags.add(match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!)
+      }
     if (!tags.size) return undefined
     const entry = { tags, inner: [] as string[], children: [] as string[] }
     built.set(name, entry)
