@@ -1677,10 +1677,19 @@ test('a script that styles the names it writes into a built part keeps them besi
   )
 })
 
-test('a rule that only stops animations below a part is a style of each descendant that animates, not a structural rule', () => {
-  const { files } = importPage({
-    page: 'index.html',
-    html: `<!doctype html><html><head><style>
+test.each([
+  ['', 'no stop of its own'],
+  [
+    '@media (prefers-reduced-motion: reduce) { * { animation: none !important } }',
+    'a stop on elements only',
+  ],
+])(
+  'a rule that only stops animations below a part is a style of each descendant that animates, not a structural rule (%#: %s)',
+  (stop) => {
+    const { files } = importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+${stop}
 @keyframes pulse { to { opacity: .2 } }
 .viz { padding: 4px }
 .viz .dot { animation: pulse 2s infinite }
@@ -1692,19 +1701,24 @@ test('a rule that only stops animations below a part is a style of each descenda
 </style></head><body>
 <section class="feats"><div class="viz"><span class="dot"></span><span class="ring"></span><span class="bar"></span></div></section>
 </body></html>`,
-    readAsset: () => undefined,
-  })
-  expect(files['structural.css'] ?? '').not.toMatch(/animation: none/)
-  const sketch = files['feats.sketch.tsx']!
-  const part = (name: string) =>
-    sketch.slice(sketch.indexOf(`    ${name}: {`)).split(/\n    \w+: \{/)[0]!
-  expect(part('Dot')).toMatch(/'@reduced-motion': \{\s+animation: 'none'/)
-  expect(part('Ring')).toMatch(
-    /'@reduced-motion': \{\s+'::after': \{\s+animation: 'none'/,
-  )
-  expect(part('Bar')).not.toMatch(/animation/)
-  expect(sketch).not.toMatch(/className: 'viz'/)
-})
+      readAsset: () => undefined,
+    })
+    expect(files['structural.css'] ?? '').not.toMatch(/animation: none/)
+    const sketch = files['feats.sketch.tsx']!
+    const part = (name: string) =>
+      sketch.slice(sketch.indexOf(`    ${name}: {`)).split(/\n    \w+: \{/)[0]!
+    // The page's own `*` stop already stops the dot: its animation's
+    // reducedMotion carries that. No page stop reaches the ring's ::after.
+    if (stop) expect(part('Dot')).not.toMatch(/@reduced-motion/)
+    else
+      expect(part('Dot')).toMatch(/'@reduced-motion': \{\s+animation: 'none'/)
+    expect(part('Ring')).toMatch(
+      /'@reduced-motion': \{\s+'::after': \{\s+animation: 'none'/,
+    )
+    expect(part('Bar')).not.toMatch(/animation/)
+    expect(sketch).not.toMatch(/className: 'viz'/)
+  },
+)
 
 test('a rule that only pauses animations reaches a built element only when something may animate it', () => {
   const page = (css: string, script = '') =>

@@ -698,13 +698,7 @@ export function planRules(
   parted?: ReadonlySet<HtmlElement>,
 ): PlannedRule[] {
   let animated: Map<HtmlElement, Set<string>> | undefined
-  const stopsAll = rules.some(
-    (rule) =>
-      rule.kind === 'style' &&
-      rule.atRules.some((at) => /prefers-reduced-motion:\s*reduce/.test(at)) &&
-      rule.selector.split(',').some((selector) => selector.trim() === '*') &&
-      rule.declarations.some(stopsAnimation),
-  )
+  const covered = documentStopCovers(rules)
   return rules.map((rule) => {
     const planned: PlannedRule = {
       rule,
@@ -725,11 +719,11 @@ export function planRules(
     }
     planned.media = media.keys
     planned.addedMedia = media.added
-    // A stop the page's own `*` stop already makes is the brand's
+    // A stop the page's own `*` stop already makes is the document's
     // reducedMotion (see index.ts), not a style of each part.
     const animatedOnly =
       rule.declarations.every(readsOnlyAnimations) &&
-      !(stopsAll && rule.declarations.every(stopsAnimation))
+      !(rule.declarations.every(stopsAnimation) && covered(rule))
     for (const written of parseSelectorList(rule.selector))
       for (const selector of expandIs(written)) {
         const plan = planSelector(selector, dynamic, { animatedOnly })
@@ -796,6 +790,41 @@ const stopsAnimation = (declaration: { property: string; value: string }) =>
   (declaration.property === 'animation' ||
     declaration.property === 'animation-name') &&
   declaration.value.trim() === 'none'
+
+const REDUCED_MOTION = /prefers-reduced-motion:\s*reduce/
+/** A selector's pseudo-element, `::before` for `:before`, or `''`. */
+const pseudoElementOf = (selector: string) => {
+  const pseudo = /::?(before|after)$/.exec(selector)?.[1]
+  return pseudo ? `::${pseudo}` : ''
+}
+
+/**
+ * Whether the page's own reduced-motion stop on everything (`*`, and
+ * `*::before`, `*::after` for pseudo-elements) already stops what a rule
+ * reaches, for each of its selectors.
+ */
+export function documentStopCovers(
+  rules: readonly SourceRule[],
+): (rule: SourceRule) => boolean {
+  const stopped = new Set<string>()
+  for (const rule of rules)
+    if (
+      rule.kind === 'style' &&
+      rule.atRules.some((at) => REDUCED_MOTION.test(at)) &&
+      rule.declarations.some(stopsAnimation)
+    )
+      for (const written of rule.selector.split(',')) {
+        const selector = written.trim()
+        if (selector.replace(/::?(before|after)$/, '') === '*')
+          stopped.add(pseudoElementOf(selector))
+      }
+  return (rule) =>
+    rule.kind === 'style' &&
+    rule.atRules.some((at) => REDUCED_MOTION.test(at)) &&
+    rule.selector
+      .split(',')
+      .every((selector) => stopped.has(pseudoElementOf(selector.trim())))
+}
 
 /**
  * The elements some rule gives an animation, with the pseudo-elements

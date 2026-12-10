@@ -77,6 +77,7 @@ import {
   type PlannedRule,
   type Rules,
   type StructureResult,
+  documentStopCovers,
 } from './structure.ts'
 import { tokenRules } from './tokens.ts'
 import {
@@ -679,10 +680,13 @@ export function emitPage(
   )
   const ruleOf = new Map(rules.map((rule) => [rule.id, rule]))
   const declarationById = new Map(declarations.map((d) => [d.id, d]))
+  const coveredByDocument = documentStopCovers(rules)
   const motionStop = (id: number): Outcome | undefined => {
     const declaration = declarationById.get(id)
-    if (!declaration || !allStop) return undefined
+    if (!declaration) return undefined
     const rule = ruleOf.get(declaration.ruleId)
+    // The page's own `*` stop, or every animation's, already stops it.
+    if (!rule || !(allStop || coveredByDocument(rule))) return undefined
     if (
       rule?.kind !== 'style' ||
       !rule.atRules.some((at) => /prefers-reduced-motion:\s*reduce/.test(at)) ||
