@@ -304,6 +304,19 @@ const add = (a: Specificity, b: Specificity) => {
 export const compare = (a: Specificity, b: Specificity) =>
   a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
 
+/**
+ * Markup a script builds and where it puts it: into the elements `into`
+ * selects, or beside them. Without `into` the script hands it to code the
+ * import does not follow, and it may go anywhere.
+ */
+export type Placed = { html: string; into?: string; beside?: boolean }
+
+export type BuiltPlaces = {
+  fragments: Placed[]
+  /** Classes a script writes on elements it does not build here: any built element may carry them. */
+  anyClasses: Set<string>
+}
+
 /** What the page's scripts change at runtime, read from the scripts. */
 export interface Dynamic {
   /** Classes a script adds, removes or toggles. */
@@ -314,6 +327,8 @@ export interface Dynamic {
   dynamicAttributes: ReadonlySet<string>
   /** What a script may build: `.class` names and tag names. */
   built?: ReadonlySet<string>
+  /** The markup a script builds, and where it puts it. */
+  placed?: BuiltPlaces
   /**
    * State classes some element already carries in the markup. Such an element
    * starts in that state, and a rule naming only the class matches it.

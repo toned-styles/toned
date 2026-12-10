@@ -1050,3 +1050,70 @@ document.querySelector('#who').style.setProperty('--d', '1.2s')
   })
   expect(files['brand.ts']).toContain("'--d': ['.55s'],")
 })
+
+test('a rule whose subject a script builds only in another place gets no copy in the built layer', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+img { display: block }
+.card img { border-radius: 8px }
+.menu button { color: #c00 }
+.thumbs button { width: 40px }
+.stage .layer { opacity: 0 }
+.thumbs .play i { width: 4px }
+.opts .opt input { appearance: none }
+</style></head><body>
+<section class="hero"><div class="card"><img src="c.png" alt=""></div>
+<nav class="menu"><button type="button">m</button></nav>
+<div class="stage" id="stage"><img class="still" src="a.png" alt=""></div>
+<div class="thumbs" id="thumbs"><button type="button">x</button></div>
+<div class="opts"><div id="finishes"></div></div></section>
+<script>
+const $ = (s, r = document) => r.querySelector(s)
+const items = ['a', 'b']
+const box = $('#stage'),
+  thumbs = $('#thumbs')
+const el = new Image()
+el.className = 'layer'
+box.appendChild(el)
+thumbs.innerHTML = items
+  .map(it => \`<button type="button"><img src="\${it}" alt="">\${it === 'b' ? '<span class="play"><i></i></span>' : ''}</button>\`)
+  .join('')
+$('#finishes').innerHTML = \`<label class="opt"><input type="radio" name="f"></label>\`
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css']!
+  const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
+  // The built elements keep every rule that can reach them where the script puts them.
+  expect(layer).toMatch(/\bimg:where\([^{]*\{[^}]*display: block;/)
+  expect(layer).toMatch(/\.thumbs:where\([^{]*\) button \{[^}]*width: 40px;/)
+  expect(layer).toMatch(/\.layer \{[^}]*opacity: 0;/)
+  expect(layer).toMatch(
+    /\.play:where\([^{]*\) i \{[^}]*width: 4px;|\.play i \{[^}]*width: 4px;/,
+  )
+  expect(layer).toMatch(/input \{[^}]*appearance: none;/)
+  // No built img sits in a card and no built button in the menu: those rules stay in their parts.
+  expect(css).not.toMatch(/\.card|\.menu/)
+})
+
+test('markup a script hands to code the importer cannot follow may go anywhere', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.menu button { color: #c00 }
+</style></head><body>
+<section class="hero"><nav class="menu"><button type="button">m</button></nav></section>
+<script>
+const fill = (into, html) => { into.innerHTML = html }
+fill(document.querySelector('.menu'), '<button type="button">n</button>')
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const layer =
+    /@layer toned-built \{([\s\S]*)\n\}/.exec(files['structural.css']!)?.[1] ??
+    ''
+  expect(layer).toMatch(/\.menu:where\([^{]*\) button \{[^}]*color: #c00;/)
+})

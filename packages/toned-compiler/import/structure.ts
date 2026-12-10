@@ -15,9 +15,11 @@
  * @module import/structure
  */
 import { SHORTHANDS } from '@toned/core/core'
+import { parseFragment } from 'parse5'
+import type { DefaultTreeAdapterTypes as T } from 'parse5'
 
 import type { SourceDeclaration, SourceRule } from './css.ts'
-import { classes, walk, type HtmlElement, type Page } from './html.ts'
+import { attr, classes, walk, type HtmlElement, type Page } from './html.ts'
 import { compileMatcher } from './match.ts'
 import {
   compare,
@@ -26,7 +28,9 @@ import {
   planSelector,
   specificity,
   stateName,
+  type BuiltPlaces,
   type ComplexSelector,
+  type Compound,
   type ContextPlan,
   type Dynamic,
   type SelectorPlan,
@@ -200,6 +204,138 @@ export function scriptBuildsSubject(
         }
       }
       return named || selector.compounds.length > 1
+    })
+}
+
+/** More containers than this and a fragment is checked as if it could go anywhere. */
+const PLACED_CONTAINERS = 64
+
+type Fragment = { elements: HtmlElement[]; anchored: boolean }
+
+/** Markup's elements, its top elements children of `parent`. */
+const fragmentElements = (html: string, parent?: HtmlElement) => {
+  const elements: HtmlElement[] = []
+  const convert = (node: T.ChildNode, up?: HtmlElement) => {
+    if (!('tagName' in node)) return
+    const element: HtmlElement = {
+      type: 'element',
+      id: -1,
+      tag: node.tagName,
+      attrs: node.attrs.map((a) => [a.name, a.value]),
+      children: [],
+      parent: up,
+      line: 0,
+    }
+    elements.push(element)
+    for (const child of node.childNodes) convert(child, element)
+  }
+  for (const node of parseFragment(html).childNodes) convert(node, parent)
+  return elements
+}
+
+const fragmentsOf = new WeakMap<BuiltPlaces, Fragment[]>()
+
+/** Each built fragment's elements, in every place the script puts it. */
+function placedFragments(places: BuiltPlaces, root: HtmlElement): Fragment[] {
+  const known = fragmentsOf.get(places)
+  if (known) return known
+  const page = [...walk(root)]
+  const fragments = places.fragments.map((place): Fragment => {
+    const matches = place.into ? compileMatcher(place.into) : undefined
+    const containers = matches
+      ? page
+          .filter(matches)
+          .flatMap((element) =>
+            place.beside ? (element.parent ? [element.parent] : []) : [element],
+          )
+      : []
+    if (!containers.length || containers.length > PLACED_CONTAINERS)
+      return { elements: fragmentElements(place.html), anchored: false }
+    return {
+      elements: containers.flatMap((container) =>
+        fragmentElements(place.html, container),
+      ),
+      anchored: true,
+    }
+  })
+  fragmentsOf.set(places, fragments)
+  return fragments
+}
+
+/**
+ * Whether a compound can match an element whatever happens at runtime: only
+ * its tag, id and the classes no script writes decide.
+ */
+const mayMatch = (
+  element: HtmlElement,
+  compound: Compound,
+  anyClasses: ReadonlySet<string>,
+) =>
+  compound.simples.every((simple) =>
+    simple.kind === 'type'
+      ? element.tag === simple.name.toLowerCase()
+      : simple.kind === 'class'
+        ? anyClasses.has(simple.name) || classes(element).includes(simple.name)
+        : simple.kind === 'id'
+          ? attr(element, 'id') === simple.name
+          : true,
+  )
+
+const mayMatchFrom = (
+  element: HtmlElement,
+  compounds: Compound[],
+  index: number,
+  anyClasses: ReadonlySet<string>,
+): boolean => {
+  if (!mayMatch(element, compounds[index]!, anyClasses)) return false
+  if (index === 0) return true
+  if (compounds[index]!.combinator === '>')
+    return (
+      !!element.parent &&
+      mayMatchFrom(element.parent, compounds, index - 1, anyClasses)
+    )
+  for (let up = element.parent; up; up = up.parent)
+    if (mayMatchFrom(up, compounds, index - 1, anyClasses)) return true
+  return false
+}
+
+/**
+ * Whether an element a script builds can be the subject of a selector in a
+ * list, where the script puts it. Markup the import cannot place, and a
+ * selector with a sibling combinator, is checked by the subject alone, as
+ * {@link scriptBuildsSubject} does, but against each built element's own tag
+ * and classes.
+ */
+export function builtCanMatch(
+  selectors: string,
+  dynamic: Dynamic,
+  root: HtmlElement,
+): boolean {
+  const places = dynamic.placed
+  if (!places) return scriptBuildsSubject(selectors, dynamic.built)
+  const anyClasses = new Set([...places.anyClasses, ...dynamic.stateClasses])
+  const fragments = placedFragments(places, root)
+  return parseSelectorList(selectors)
+    .flatMap(expandIs)
+    .some((selector) => {
+      const compounds = selector.compounds
+      const subject = compounds.at(-1)
+      if (!subject) return false
+      const named = subject.simples.some(
+        (simple) => simple.kind === 'type' || simple.kind === 'class',
+      )
+      if (!named && compounds.length === 1) return false
+      const siblings = compounds.some(
+        (compound) =>
+          compound.combinator === '+' || compound.combinator === '~',
+      )
+      return fragments.some((fragment) =>
+        fragment.elements.some((element) =>
+          fragment.anchored && !siblings
+            ? mayMatchFrom(element, compounds, compounds.length - 1, anyClasses)
+            : mayMatch(element, subject, anyClasses),
+        ),
+      )
     })
 }
 

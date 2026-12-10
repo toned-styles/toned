@@ -58,7 +58,7 @@ import {
   planRules,
   SCRIPT_BUILT,
   UNUSED,
-  scriptBuildsSubject,
+  builtCanMatch,
   structuralReason,
   type PlannedRule,
   type Rules,
@@ -654,7 +654,7 @@ export function emitPage(
             .filter((d) => structural.has(d.id))
             .map((d) => [d.id, structural.get(d.id)!] as const)
         : reason === undefined &&
-            scriptBuildsSubject(rule.selector, dynamic.built)
+            builtCanMatch(rule.selector, dynamic, page.root)
           ? rule.declarations
               .filter(
                 (d) => !structural.has(d.id) && !rootDeclaration.has(d.id),

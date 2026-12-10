@@ -7,6 +7,7 @@
  * byte. A call that cannot be rewritten safely is listed with its reason.
  */
 
+import type { BuiltPlaces, Placed } from './selector.ts'
 import { parseSelectorList, stateName } from './selector.ts'
 
 export type ScriptDynamic = {
@@ -23,6 +24,8 @@ export type ScriptDynamic = {
    * string, `className`, `classList`) and each tag it creates.
    */
   built: Set<string>
+  /** The markup it builds, and where it puts it. */
+  placed: BuiltPlaces
 }
 
 export type Unrewritten = { line: number; reason: string }
@@ -187,8 +190,10 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
     dynamicAttributes: new Set(),
     documentAttributes: new Set(),
     built: new Set(),
+    placed: { fragments: [], anyClasses: new Set() },
   }
   for (const code of scripts) {
+    readPlaces(code, dynamic.placed)
     const classes = (list: string) => {
       for (const name of list.split(/\s+/))
         if (name) dynamic.built.add(`.${name}`)
@@ -234,6 +239,206 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
       attribute(match.index, match[1]!)
   }
   return dynamic
+}
+
+const PLACE_CALL =
+  /\.(append|appendChild|prepend|insertBefore|replaceChildren|before|after|replaceWith|insertAdjacentHTML)\s*\(/g
+const HTML_WRITE = /\.(inner|outer)HTML\s*\+?=(?!=)/g
+const CONSTRUCTION =
+  /^(?:document\s*\.\s*createElement(?:NS)?\s*\((?:[^,()]*,\s*)?(['"`])([\w-]+)\1\s*\)|new\s+(Image|Audio|Option)\s*\([^()]*\))$/
+const QUERY_ALIAS =
+  /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*\(\s*([A-Za-z_$][\w$]*)[^()]*\)\s*=>\s*[\w$.]*\.querySelector\(\s*\2\s*\)/g
+const STRING = /(['"`])((?:\\.|(?!\1)[^\\])*)\1/gs
+const MARKUP = /<[a-zA-Z][\w-]*[\s>/]/
+
+/** The end of the expression that starts at `from`: the end of its statement or list item. */
+const expressionEnd = (code: string, from: number): number => {
+  let depth = 0
+  for (let i = from; i < code.length; i++) {
+    const c = code[i]!
+    if (c === "'" || c === '"' || c === '`') i = skipString(code, i)
+    else if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') {
+      if (depth === 0) return i
+      depth--
+    } else if (depth === 0 && (c === ';' || c === ',')) return i
+    else if (depth === 0 && c === '\n') {
+      const before = code.slice(from, i).trim()
+      const next = /^\s*(\S)/.exec(code.slice(i))?.[1]
+      if (
+        before &&
+        next &&
+        !/[.?:+\-*/|&]/.test(next) &&
+        !/[=+\-*/?:|&,(]$/.test(before)
+      )
+        return i
+    }
+  }
+  return code.length
+}
+
+/**
+ * The markup in an expression's strings, joined: a template's `${…}` becomes
+ * the strings inside it, so markup either branch writes is there.
+ */
+const markupOf = (text: string): string =>
+  [...text.matchAll(STRING)]
+    .map((match) => {
+      let body = match[2]!
+      if (match[1] === '`')
+        for (let at = body.indexOf('${'); at >= 0; at = body.indexOf('${')) {
+          const end = closing(body, at + 1)
+          const stop = end < 0 ? body.length - 1 : end
+          body = `${body.slice(0, at)}${markupOf(body.slice(at + 2, stop)) || ' '}${body.slice(stop + 1)}`
+        }
+      return body.replace(/\\(.)/g, '$1')
+    })
+    .join('')
+
+/**
+ * Where a script puts the elements it builds: markup written through
+ * `innerHTML`, `outerHTML` or `insertAdjacentHTML`, and elements it constructs
+ * and inserts. A container is followed when the script selects it with
+ * `querySelector`, `getElementById` or a one-argument alias of them, directly
+ * or through a variable bound only to such selections. Markup in any other
+ * string may go anywhere.
+ */
+function readPlaces(code: string, places: BuiltPlaces): void {
+  const aliases = [...code.matchAll(QUERY_ALIAS)].map((match) => match[1]!)
+  const bindings = (name: string): string[] => {
+    const escaped = name.replace(/\$/g, '\\$')
+    return [
+      ...code.matchAll(new RegExp(`(?<![\\w$.])${escaped}\\s*=(?![=>])`, 'g')),
+    ].map((match) => {
+      const from = match.index + match[0].length
+      return code.slice(from, expressionEnd(code, from)).trim()
+    })
+  }
+  const direct = (text: string): string | undefined => {
+    const query = new RegExp(
+      `^(?:document\\s*\\.\\s*querySelector${aliases.map((alias) => `|${alias.replace(/\$/g, '\\$')}`).join('')})\\s*\\(\\s*(['"\`])([^'"\`$]+)\\1\\s*\\)$`,
+    ).exec(text)
+    if (query) return query[2]
+    const id =
+      /^document\s*\.\s*getElementById\s*\(\s*(['"`])([\w-]+)\1\s*\)$/.exec(
+        text,
+      )
+    if (id) return `#${id[2]}`
+    const root = DOCUMENT_RECEIVER.exec(text)
+    if (root) return root[1] === 'body' ? 'body' : 'html'
+    return undefined
+  }
+  const selectorOf = (receiver: string): string | undefined => {
+    const text = receiver.trim()
+    if (!/^[A-Za-z_$][\w$]*$/.test(text)) return direct(text)
+    const bound = bindings(text).map(direct)
+    return bound.length && bound.every(Boolean) ? bound.join(', ') : undefined
+  }
+  const built = new Map<string, { tags: Set<string>; inner: string[] }>()
+  const constructed = (name: string) => {
+    const known = built.get(name)
+    if (known) return known
+    if (!/^[A-Za-z_$][\w$]*$/.test(name)) return undefined
+    const tags = new Set<string>()
+    for (const value of bindings(name)) {
+      const match = CONSTRUCTION.exec(value)
+      if (match) tags.add(match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!)
+    }
+    if (!tags.size) return undefined
+    const entry = { tags, inner: [] as string[] }
+    built.set(name, entry)
+    return entry
+  }
+  const consumed: [number, number][] = []
+  /** Where each constructed element goes; undefined where the import cannot follow. */
+  const placements = new Map<string, (Omit<Placed, 'html'> | undefined)[]>()
+  const markup = (
+    receiver: string,
+    from: number,
+    to: number,
+    beside: boolean,
+  ) => {
+    consumed.push([from, to])
+    const html = markupOf(code.slice(from, to))
+    if (!MARKUP.test(html)) return
+    const into = constructed(receiver.trim())
+    if (into && !beside) into.inner.push(html)
+    else places.fragments.push({ html, into: selectorOf(receiver), beside })
+  }
+  for (const match of code.matchAll(HTML_WRITE)) {
+    const receiver = code.slice(receiverStart(code, match.index), match.index)
+    const from = match.index + match[0].length
+    markup(receiver, from, expressionEnd(code, from), match[1] === 'outer')
+  }
+  for (const match of code.matchAll(PLACE_CALL)) {
+    const open = match.index + match[0].length - 1
+    const close = closing(code, open)
+    if (close < 0) continue
+    const receiver = code.slice(receiverStart(code, match.index), match.index)
+    const args = splitArgs(code.slice(open + 1, close))
+    const beside = ['before', 'after', 'replaceWith'].includes(match[1]!)
+    if (match[1] === 'insertAdjacentHTML') {
+      const where = literal(args[0] ?? '')?.toLowerCase()
+      markup(
+        receiver,
+        open + 1,
+        close,
+        where === 'beforebegin' || where === 'afterend',
+      )
+      continue
+    }
+    for (const arg of match[1] === 'insertBefore' ? args.slice(0, 1) : args) {
+      if (!constructed(arg)) continue
+      const into = selectorOf(receiver)
+      placements.set(arg, [
+        ...(placements.get(arg) ?? []),
+        into === undefined ? undefined : { into, beside },
+      ])
+    }
+  }
+  for (const [name, entry] of built) {
+    const classNames = new Set<string>()
+    const escaped = name.replace(/\$/g, '\\$')
+    for (const match of code.matchAll(
+      new RegExp(
+        `(?<![\\w$.])${escaped}\\s*\\.\\s*(?:className\\s*\\+?=|classList\\s*\\.\\s*(?:add|toggle|replace)\\s*\\(|setAttribute\\s*\\(\\s*['"]class['"]\\s*,)`,
+        'g',
+      ),
+    )) {
+      const from = match.index + match[0].length
+      for (const string of code
+        .slice(from, expressionEnd(code, from))
+        .matchAll(STRING))
+        for (const word of string[2]!.split(/\s+/))
+          if (/^-?[_a-zA-Z][\w-]*$/.test(word)) classNames.add(word)
+    }
+    const where = placements.get(name) ?? [undefined]
+    const anywhere = where.includes(undefined)
+    for (const tag of entry.tags) {
+      const html = `<${tag}${classNames.size ? ` class="${[...classNames].join(' ')}"` : ''}>${entry.inner.join('')}</${tag}>`
+      if (anywhere) places.fragments.push({ html })
+      else for (const place of where) places.fragments.push({ html, ...place })
+    }
+  }
+  // A class written on an element the script did not build here may land on a built one.
+  for (const match of code.matchAll(
+    /(?:\.className\s*\+?=|\.classList\s*\.\s*(?:add|toggle|replace)\s*\(|setAttribute\s*\(\s*['"]class['"]\s*,)/g,
+  )) {
+    const receiver = code.slice(receiverStart(code, match.index), match.index)
+    if (constructed(receiver.trim())) continue
+    const from = match.index + match[0].length
+    for (const string of code
+      .slice(from, expressionEnd(code, from))
+      .matchAll(STRING))
+      for (const word of string[2]!.split(/\s+/))
+        if (/^-?[_a-zA-Z][\w-]*$/.test(word)) places.anyClasses.add(word)
+  }
+  for (const found of literals(code)) {
+    if (consumed.some(([from, to]) => found.start >= from && found.end <= to))
+      continue
+    const html = markupOf(code.slice(found.start - 1, found.end + 1))
+    if (MARKUP.test(html)) places.fragments.push({ html })
+  }
 }
 
 const lineOf = (code: string, index: number) =>
