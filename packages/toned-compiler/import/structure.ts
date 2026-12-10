@@ -207,8 +207,11 @@ export function scriptBuildsSubject(
     })
 }
 
-/** More containers than this and a fragment is checked as if it could go anywhere. */
-const PLACED_CONTAINERS = 64
+/**
+ * More elements than this, a fragment's own times its containers, and the
+ * fragment is checked as if it could go anywhere.
+ */
+const PLACED_ELEMENTS = 4096
 
 type Fragment = { elements: HtmlElement[]; anchored: boolean }
 
@@ -269,11 +272,19 @@ function placedFragments(
   const fragments = places.fragments.map((place): Fragment => {
     const matches = place.into ? compileMatcher(place.into) : undefined
     const containers = matches
-      ? page
-          .filter(matches)
-          .flatMap((element) =>
-            place.beside ? (element.parent ? [element.parent] : []) : [element],
-          )
+      ? [
+          ...new Set(
+            page
+              .filter(matches)
+              .flatMap((element) =>
+                place.beside
+                  ? element.parent
+                    ? [element.parent]
+                    : []
+                  : [element],
+              ),
+          ),
+        ]
       : []
     if (
       matches &&
@@ -281,11 +292,9 @@ function placedFragments(
       !namesAddedClass(place.into, anyClasses)
     )
       return { elements: [], anchored: true }
-    if (!containers.length || containers.length > PLACED_CONTAINERS)
-      return {
-        elements: fragmentElements(place.html).filter(styled),
-        anchored: false,
-      }
+    const own = fragmentElements(place.html).filter(styled)
+    if (!containers.length || own.length * containers.length > PLACED_ELEMENTS)
+      return { elements: own, anchored: false }
     return {
       elements: containers
         .flatMap((container) => fragmentElements(place.html, container))
@@ -374,11 +383,16 @@ export function builtCanMatch(
     })
 }
 
-/** Plan every rule against the elements in the sections. */
+/**
+ * Plan every rule against the elements in the sections. With the page's
+ * `root`, a rule that matches no markup element counts as built only when an
+ * element a script builds can match it where the script puts it.
+ */
 export function planRules(
   rules: SourceRule[],
   dynamic: Dynamic,
   scope: HtmlElement[],
+  root?: HtmlElement,
 ): PlannedRule[] {
   let animated: Map<HtmlElement, Set<string>> | undefined
   return rules.map((rule) => {
@@ -436,7 +450,11 @@ export function planRules(
         })
       }
     if (planned.applied.every((applied) => !applied.elements.size))
-      planned.reason = builtByScript(rule.selector, dynamic.built)
+      planned.reason = (
+        root && dynamic.placed
+          ? builtCanMatch(rule.selector, dynamic, root)
+          : builtByScript(rule.selector, dynamic.built)
+      )
         ? SCRIPT_BUILT
         : UNUSED
     return planned

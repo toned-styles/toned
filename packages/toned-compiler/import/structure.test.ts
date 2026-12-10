@@ -40,7 +40,7 @@ const setup = (sheet: string, page = html) => {
   const { rules } = parseStylesheet(sheet, { origin: 'style:0', line: 1 })
   const dynamic = readDynamic(read.scripts.map((script) => script.text))
   const scope = read.sections.flatMap((section) => [...walk(section.element)])
-  const planned = planRules(rules, dynamic, scope)
+  const planned = planRules(rules, dynamic, scope, read.root)
   const inline = new Map<
     HtmlElement,
     ReturnType<typeof parseStylesheet>['declarations']
@@ -247,7 +247,7 @@ model-viewer { display: block }
 const t = document.createElement('div'); t.className = 'toast'
 t.innerHTML = \`<span class="msg x">\${text}</span>\`
 document.body.append(document.createElement('model-viewer'))
-const c = document.createElement('i'); c.className = 'chip'; c.classList.toggle('on')
+const c = document.createElement('i'); c.className = 'chip'; c.classList.toggle('on'); mount(c)
 </script>
 </body></html>`
   const { planned } = setup(sheet, page)
@@ -261,6 +261,33 @@ const c = document.createElement('i'); c.className = 'chip'; c.classList.toggle(
   expect(reasons['.gone']).toBe(
     'matches no element in the markup, and no script builds it: unused',
   )
+})
+
+test('a rule that matches nothing is unused when what a script builds lands where it cannot reach', () => {
+  const sheet = `
+.trust > div { color: red }
+.bars .fill { width: 0 }
+.track .fill { width: 0 }
+`
+  const page = `<!doctype html><html><body>
+<section class="hero"><div class="trust"><span>x</span></div>
+<div class="bars"><div class="track"></div></div><div class="lights"></div></section>
+<script>
+for (const t of document.querySelectorAll('.track')) t.innerHTML = '<span class="fill"></span>'
+document.querySelector('.lights').innerHTML = '<div class="bulb"></div>'
+</script>
+</body></html>`
+  const { planned } = setup(sheet, page)
+  const reasons = Object.fromEntries(
+    planned.map((rule) => [rule.rule.selector, rule.reason]),
+  )
+  // The script builds a div, but into .lights, never under .trust.
+  expect(reasons['.trust > div']).toBe(
+    'matches no element in the markup, and no script builds it: unused',
+  )
+  const built = 'matches no element in the markup; a script builds it'
+  expect(reasons['.bars .fill']).toBe(built)
+  expect(reasons['.track .fill']).toBe(built)
 })
 
 test('a fragment a script builds into a container it reached by a loop, a callback or a mount function is placed there', () => {
@@ -325,6 +352,68 @@ document.querySelectorAll('[data-absent]').forEach(mountAbsent)
   expect(can('.logo canvas')).toBe(false)
   expect(can('.bars > .fill')).toBe(false)
   expect(can('.scope > .ann')).toBe(false)
+})
+
+test('an element a factory function returns goes where its call is inserted, beside a parent reached through the element it was given', () => {
+  const page = readPage(`<!doctype html><html><body>
+<figure class="photo"><img src="a.jpg"></figure>
+<div class="stack"><img src="b.jpg"><video src="c.mp4"></video></div>
+<p class="key"><span>Key</span></p>
+</body></html>`)
+  const grain = `
+const MEDIA = 'img, video'
+const overlay = box => {
+  const g = document.createElement('span')
+  g.className = box ? 'grain box' : 'grain'
+  return g
+}
+function add(el) {
+  const p = el.parentElement
+  if (p.children.length > 1) {
+    p.append(overlay(true))
+    return
+  }
+  el.after(overlay(false))
+}
+const scan = root => root.querySelectorAll(MEDIA).forEach(add)
+scan(document)
+new MutationObserver(ms =>
+  ms.forEach(m =>
+    m.addedNodes.forEach(n => {
+      if (n.matches(MEDIA)) add(n)
+      else scan(n)
+    }),
+  ),
+)
+`
+  const dynamic = readDynamic([grain])
+  const can = (selector: string) => builtCanMatch(selector, dynamic, page.root)
+  expect(can('.photo > .grain')).toBe(true)
+  expect(can('.stack > .grain.box')).toBe(true)
+  expect(can('img + span')).toBe(true)
+  // The overlay lands only beside media: never in the key, nor inside an image.
+  expect(can('.key span')).toBe(false)
+  expect(can('img span')).toBe(false)
+})
+
+test('a small fragment placed beside many elements stays where it is placed', () => {
+  const photos = Array.from(
+    { length: 120 },
+    (_, index) => `<figure><img src="${index}.jpg"></figure>`,
+  ).join('')
+  const page = readPage(
+    `<!doctype html><html><body>${photos}<p class="key"><span>Key</span></p></body></html>`,
+  )
+  const dynamic = readDynamic([
+    `document.querySelectorAll('img').forEach(el => {
+  const g = document.createElement('span')
+  g.className = 'grain'
+  el.after(g)
+})`,
+  ])
+  const can = (selector: string) => builtCanMatch(selector, dynamic, page.root)
+  expect(can('figure > .grain')).toBe(true)
+  expect(can('.key span')).toBe(false)
 })
 
 test('an !important declaration takes part in the cascade above every normal one, inline styles too', () => {

@@ -217,8 +217,15 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   source line. A rule whose subject a script builds stays structural only when
   a built element can match it where the script puts it: the import follows
   each built fragment into the containers the script selects (through
-  variables, loops, iteration callbacks and mount functions), and a fragment
-  whose container is in no page goes nowhere.
+  variables, loops, iteration callbacks, mount functions, selectors held in
+  constants and `if (el.matches(…))` guards). An element a factory function
+  returns goes where its call is inserted, and one put in an element's
+  `parentElement` goes beside that element. A fragment whose container is in
+  no page goes nowhere. A rule that matches no markup and that no built element
+  can reach where it lands is dropped as unused. An element the script builds
+  and only passes on, to a call or a `return` the import does not follow, may
+  go anywhere; one only kept or drawn, like a preloaded image, never reaches
+  the page.
 - `page.tsx`: the page's sections in body order, inside the page's own
   `<main>`.
 - `head.ts`: the head as data in a router's head shape: `<html>` and `<body>`

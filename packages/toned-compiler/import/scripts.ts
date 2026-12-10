@@ -379,6 +379,28 @@ class Scopes {
     return around.filter((c) => c.scope === innermost).flatMap((c) => c.values)
   }
 
+  /**
+   * The selector argument of the innermost `if (name.matches(selector))`
+   * whose body holds `at`, or undefined when there is none.
+   */
+  guardAt(name: string, at: number): Bound | undefined {
+    const code = this.code
+    let found: Bound | undefined
+    let start = -1
+    for (const match of code.matchAll(
+      new RegExp(
+        `\\bif\\s*\\(\\s*${escapeName(name)}\\s*\\.\\s*matches\\s*\\(([^()]*)\\)\\s*\\)`,
+        'g',
+      ),
+    )) {
+      const body = match.index + match[0].length
+      if (at < body || at > this.bodyEnd(body) || match.index < start) continue
+      start = match.index
+      found = { text: match[1]!.trim(), at: match.index }
+    }
+    return found
+  }
+
   /** Functions with `name` as a parameter: its body, and what each call passes. */
   private functionsWith(name: string): Candidate[] {
     const code = this.code
@@ -478,6 +500,25 @@ const markupOf = (text: string): string =>
     })
     .join('')
 
+/** Methods that draw an element they are given, and never insert it. */
+const DRAWS =
+  /^(?:drawImage|texImage2D|texSubImage2D|createImageBitmap|createPattern)$/
+
+/** The name of the call whose argument list holds `at`, or ''. */
+const calleeOf = (code: string, at: number): string => {
+  let depth = 0
+  for (let index = at; index >= 0; index--) {
+    const char = code[index]
+    if (char === ')') depth++
+    else if (char === '(') {
+      if (depth === 0)
+        return /([A-Za-z_$][\w$]*)\s*$/.exec(code.slice(0, index))?.[1] ?? ''
+      depth--
+    }
+  }
+  return ''
+}
+
 /**
  * Where a script puts the elements it builds: markup written through
  * `innerHTML`, `outerHTML` or `insertAdjacentHTML`, and elements it constructs
@@ -505,12 +546,17 @@ function readPlaces(code: string, places: BuiltPlaces): void {
   const query = new RegExp(
     `^(?:[\\w$.]*\\.\\s*querySelector(?:All)?${aliases.map((alias) => `|${alias.replace(/\$/g, '\\$')}`).join('')})\\s*\\(\\s*(['"\`])([^'"\`$]+)\\1\\s*(?:,[^()]*)?\\)$`,
   )
-  const direct = (text: string): string | undefined => {
+  const direct = (text: string, at: number): string | undefined => {
     const spread =
       /^(?:\[\s*\.\.\.([^]*)\]|Array\s*\.\s*from\s*\(([^]*)\))$/.exec(text)
-    if (spread) return direct((spread[1] ?? spread[2]!).trim())
+    if (spread) return direct((spread[1] ?? spread[2]!).trim(), at)
     const found = query.exec(text)
     if (found) return found[2]
+    const named =
+      /^[\w$.]*\.\s*querySelector(?:All)?\s*\(\s*([A-Za-z_$][\w$]*)\s*\)$/.exec(
+        text,
+      )
+    if (named) return stringOf(named[1]!, at)
     const id =
       /^document\s*\.\s*getElementById\s*\(\s*(['"`])([\w-]+)\1\s*\)$/.exec(
         text,
@@ -521,6 +567,13 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     return undefined
   }
   const scopes = new Scopes(code)
+  /** The string a name holds at `at`, when every value bound to it is a literal. */
+  const stringOf = (name: string, at: number): string | undefined => {
+    const text = name.trim()
+    if (!/^[A-Za-z_$][\w$]*$/.test(text)) return literal(text)
+    const values = scopes.bindingsAt(text, at)
+    return join(values.map((value) => value && literal(value.text)))
+  }
   /** The selector of what `receiver` holds at `at`, or undefined where the import cannot follow. */
   const selectorOf = (
     receiver: string,
@@ -528,7 +581,10 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     seen: ReadonlySet<string> = new Set(),
   ): string | undefined => {
     const text = receiver.trim()
-    if (!/^[A-Za-z_$][\w$]*$/.test(text)) return direct(text)
+    if (!/^[A-Za-z_$][\w$]*$/.test(text)) return direct(text, at)
+    // Inside `if (name.matches(selector))` the name holds what the selector matches.
+    const guard = scopes.guardAt(text, at)
+    if (guard !== undefined) return stringOf(guard.text, guard.at)
     const key = `${text}@${at}`
     if (seen.has(key)) return undefined
     const next = new Set([...seen, key])
@@ -556,6 +612,59 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     built.set(name, entry)
     return entry
   }
+  /**
+   * Where something put in `receiver` at `at` lands. A parent reached through
+   * `parentElement` or `parentNode` of an element puts it beside that element.
+   */
+  const target = (
+    receiver: string,
+    at: number,
+    beside: boolean,
+  ): Omit<Placed, 'html'> | undefined => {
+    const text = receiver.trim()
+    const values = /^[A-Za-z_$][\w$]*$/.test(text)
+      ? scopes.bindingsAt(text, at)
+      : [{ text, at }]
+    const children = values.map((value) =>
+      value
+        ? /^([^]+?)\s*\.\s*parent(?:Element|Node)$/.exec(value.text.trim())
+        : null,
+    )
+    if (beside || !values.length || !children.every(Boolean)) {
+      const into = selectorOf(receiver, at)
+      return into === undefined ? undefined : { into, beside }
+    }
+    const into = join(
+      children.map((child, index) => selectorOf(child![1]!, values[index]!.at)),
+    )
+    return into === undefined ? undefined : { into, beside: true }
+  }
+  /**
+   * The name a factory call returns: `make(…)` where `make` is a function
+   * whose every `return` gives the same name.
+   */
+  const madeBy = (call: string): string | undefined => {
+    const text = call.trim()
+    const head = /^([A-Za-z_$][\w$]*)\s*\(/.exec(text)
+    if (!head || closing(text, head[0].length - 1) !== text.length - 1)
+      return undefined
+    const fn = escapeName(head[1]!)
+    const declared = new RegExp(
+      `(?:function\\s+${fn}\\s*\\([^()]*\\)|(?:const|let|var)\\s+${fn}\\s*=\\s*(?:async\\s*)?(?:function\\s*\\([^()]*\\)|\\([^()]*\\)\\s*=>|[A-Za-z_$][\\w$]*\\s*=>))\\s*\\{`,
+    ).exec(code)
+    if (!declared) return undefined
+    const open = declared.index + declared[0].length - 1
+    const body = code.slice(open, closing(code, open))
+    const names = new Set(
+      [...body.matchAll(/\breturn\b\s*([^;\n}]*)/g)].map((ret) =>
+        ret[1]!.trim(),
+      ),
+    )
+    const [name] = names
+    return names.size === 1 && name && /^[A-Za-z_$][\w$]*$/.test(name)
+      ? name
+      : undefined
+  }
   const consumed: [number, number][] = []
   /** Where each constructed element goes; undefined where the import cannot follow. */
   const placements = new Map<string, (Omit<Placed, 'html'> | undefined)[]>()
@@ -570,12 +679,7 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     if (!MARKUP.test(html)) return
     const into = constructed(receiver.trim())
     if (into && !beside) into.inner.push(html)
-    else
-      places.fragments.push({
-        html,
-        into: selectorOf(receiver, from),
-        beside,
-      })
+    else places.fragments.push({ html, ...target(receiver, from, beside) })
   }
   for (const match of code.matchAll(HTML_WRITE)) {
     const receiver = code.slice(receiverStart(code, match.index), match.index)
@@ -601,16 +705,16 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     }
     const parent = beside ? undefined : constructed(receiver.trim())
     for (const arg of match[1] === 'insertBefore' ? args.slice(0, 1) : args) {
-      if (!constructed(arg)) continue
+      const name = madeBy(arg) ?? arg
+      if (!constructed(name)) continue
       // An element put in one the script built goes where that one goes.
       if (parent) {
-        parent.children.push(arg)
+        parent.children.push(name)
         continue
       }
-      const into = selectorOf(receiver, match.index)
-      placements.set(arg, [
-        ...(placements.get(arg) ?? []),
-        into === undefined ? undefined : { into, beside },
+      placements.set(name, [
+        ...(placements.get(name) ?? []),
+        target(receiver, match.index, beside),
       ])
     }
   }
@@ -658,6 +762,49 @@ function readPlaces(code: string, places: BuiltPlaces): void {
       if (anywhere) places.fragments.push({ html })
       else for (const place of where) places.fragments.push({ html, ...place })
     }
+  }
+  // An element constructed where the import does not follow it may go
+  // anywhere, with the classes the script writes on its name: one built inline
+  // as a call's argument, or one whose name a function returns or passes on.
+  // One only bound, given properties and kept, as a preloaded image is, never
+  // reaches the page.
+  const passedOn = (name: string, at: number) => {
+    const escaped = name.replace(/\$/g, '\\$')
+    return [
+      ...code.matchAll(
+        new RegExp(
+          `\\breturn\\s+${escaped}\\b|[(,]\\s*${escaped}\\s*[,)]`,
+          'g',
+        ),
+      ),
+    ].some(
+      (use) =>
+        !DRAWS.test(calleeOf(code, use.index)) &&
+        scopes
+          .bindingsAt(name, use.index)
+          .some(
+            (value) =>
+              !!value && value.at <= at && at <= value.at + value.text.length,
+          ),
+    )
+  }
+  for (const match of code.matchAll(
+    new RegExp(`${CREATE_ELEMENT.source}|${CONSTRUCTOR.source}`, 'g'),
+  )) {
+    const name = /([A-Za-z_$][\w$]*)\s*=\s*$/.exec(
+      code.slice(0, match.index).replace(/document\s*\.\s*$/, ''),
+    )?.[1]
+    if (name && (built.has(name) || !passedOn(name, match.index))) continue
+    if (
+      !name &&
+      !/[(,]\s*(?:document\s*\.\s*)?$/.test(code.slice(0, match.index))
+    )
+      continue
+    const tag = match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!
+    const classNames = name ? classesOf(name) : new Set<string>()
+    places.fragments.push({
+      html: `<${tag}${classNames.size ? ` class="${[...classNames].join(' ')}"` : ''}></${tag}>`,
+    })
   }
   // A class written on an element the script did not build here may land on a built one.
   for (const match of code.matchAll(

@@ -417,6 +417,7 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
       ),
     },
     scope,
+    page.root,
   )
   const plannedOf = new Map<number, PlannedRule>(
     planned.map((rule) => [rule.rule.id, rule]),
