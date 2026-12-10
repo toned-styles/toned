@@ -776,6 +776,55 @@ function partRules(
  *  provider itself: a descendant branch inside the part's own `:where()`
  *  (`.p.p:where(.cx *)`) made Chrome restyle the whole page whenever any
  *  node under a `:has()` provider changed. */
+const ALL = '*'
+
+/** The property families a rule sets, on the element or the pseudo-element
+ *  it draws: two rules that share none cannot override each other, so their
+ *  order does not matter. A shorthand and its longhands are one family, as
+ *  are the logical and physical names of one box side or size. */
+function reachOf(rule: {
+  after?: string
+  body: string
+}): readonly string[] | 'all' {
+  const target = rule.after?.match(/::[\w-]+/)?.[0] ?? ''
+  const families = new Set<string>()
+  for (const [name] of declarationList(rule.body)) {
+    if (name === 'all') return 'all'
+    families.add(`${target}${propertyFamily(name)}`)
+  }
+  return [...families]
+}
+
+const FAMILIES: Record<string, string> = {
+  column: 'columns',
+  inset: 'inset',
+  top: 'inset',
+  right: 'inset',
+  bottom: 'inset',
+  left: 'inset',
+  font: 'font',
+  line: 'font',
+  place: 'align',
+  align: 'align',
+  justify: 'align',
+  white: 'text',
+  text: 'text',
+  width: 'size',
+  height: 'size',
+  min: 'size',
+  max: 'size',
+  inline: 'size',
+  block: 'size',
+}
+
+function propertyFamily(name: string): string {
+  if (name.startsWith('--')) return name
+  const bare = name.replace(/^-(webkit|moz|ms|o)-/, '')
+  if (bare === 'row-gap' || bare === 'column-gap') return 'gap'
+  const head = bare.split('-')[0]!
+  return FAMILIES[head] ?? head
+}
+
 function writeParts(
   names: readonly string[],
   parts: readonly PartRules[],
@@ -818,7 +867,10 @@ function writeParts(
     const base = bases.get(part.body) ?? []
     base.push(name)
     bases.set(part.body, base)
-    let last = -1
+    // Only rules that can set the same property on the same element need
+    // the part's order: each property family keeps the place of the last
+    // rule that set it, and a rule goes after every place its own reach.
+    const last = new Map<string, number>()
     for (const condition of part.conditions) {
       const key = JSON.stringify([
         condition.at,
@@ -827,14 +879,21 @@ function writeParts(
         condition.after,
         condition.body,
       ])
-      const found = open.get(key)?.find((at) => at > last)
-      if (found === undefined) {
-        last = groups.push({ ...condition, members: [name] }) - 1
-        open.set(key, [...(open.get(key) ?? []), last])
-      } else {
-        groups[found]!.members.push(name)
-        last = found
-      }
+      const reach = reachOf(condition)
+      const after = Math.max(
+        -1,
+        ...(reach === 'all'
+          ? last.values()
+          : reach.map((family) => last.get(family) ?? last.get(ALL) ?? -1)),
+      )
+      let place = open.get(key)?.find((at) => at > after)
+      if (place === undefined) {
+        place = groups.push({ ...condition, members: [name] }) - 1
+        open.set(key, [...(open.get(key) ?? []), place])
+      } else groups[place]!.members.push(name)
+      if (reach === 'all')
+        for (const family of [ALL, ...last.keys()]) last.set(family, place)
+      else for (const family of reach) last.set(family, place)
     }
   })
   // A condition two or more parts hold is written once, under a class of its

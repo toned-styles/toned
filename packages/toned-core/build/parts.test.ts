@@ -623,6 +623,61 @@ describe('parts that share a condition', () => {
   })
 })
 
+describe('a part whose own condition comes before a shared one', () => {
+  const sh = defineSystem({
+    id: 'so',
+    tokens: {
+      opacity: defineToken({
+        values: [0, 1],
+        resolve: (opacity: number) => ({ opacity }),
+      }),
+      gap: defineToken({
+        values: [0, 4, 12],
+        resolve: (gap: number) => ({ gap }),
+      }),
+    },
+    conditions: {
+      media: { md: 768 },
+      states: { on: '[data-on]', off: '[data-off]' },
+    },
+  })
+  const sheet = sh.stylesheet({
+    A: { gap: 0, ':on': { opacity: 1 }, '@md': { gap: 12 } },
+    E: {
+      gap: 0,
+      ':off': { gap: 4 },
+      ':on': { opacity: 1 },
+      '@md': { gap: 12 },
+    },
+  })
+  const subset = buildStyles(sh, { subset: { sheets: [sheet] } })
+  const resolved = createWebRenderer(sh, { manifest: subset.manifest }).resolve(
+    sheet,
+  )
+  const classes = (name: 'A' | 'E') => resolved[name].className!.split(' ')
+  const lines = subset.css.split('\n')
+  const ruleOf = (name: 'A' | 'E', condition: string) =>
+    lines.findIndex(
+      (line) =>
+        line.includes(condition) &&
+        classes(name).some(
+          (c) =>
+            /^so--_[pq]/.test(c) && new RegExp(`\\.${c}[,.):{]`).test(line),
+        ),
+    )
+
+  it('shares a later condition that sets none of the properties its own one sets', () => {
+    expect(
+      lines.filter((line) => line.includes('[data-on]){opacity:1}')),
+    ).toHaveLength(1)
+    expect(ruleOf('E', '[data-on]')).toBe(ruleOf('A', '[data-on]'))
+  })
+
+  it('keeps a later condition that sets the same property after its own one', () => {
+    expect(ruleOf('E', '{gap:12px}')).toBeGreaterThan(ruleOf('E', '[data-off]'))
+  })
+})
+
 describe('a part whose every rule is shared', () => {
   const bare = defineSystem({
     id: 'br',
