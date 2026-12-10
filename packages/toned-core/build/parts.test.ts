@@ -47,10 +47,10 @@ describe('a subset build compiles each part style its sheets render', () => {
     const [name] = compiled
       .resolve(card)
       .Label.className!.split(' ')
-      .filter((c) => c.startsWith('pt--p_'))
+      .filter((c) => c.startsWith('pt--_p'))
     const rule = subset.css.indexOf(`.${name}.${name}{opacity:1}`)
     expect(rule).toBeGreaterThan(subset.css.indexOf('.pt--opacity_1{'))
-    expect(full.css).not.toContain('.pt--p_')
+    expect(full.css).not.toContain('.pt--_p')
   })
 
   it('renders that part with the class instead of an inline style', () => {
@@ -62,11 +62,20 @@ describe('a subset build compiles each part style its sheets render', () => {
         const [added] = (after[part].className ?? '')
           .split(' ')
           .filter((name) => !before[part].className?.split(' ').includes(name))
-        expect(added).toMatch(/^pt--p_[0-9a-z]+$/)
+        expect(added).toMatch(/^pt--_p[0-9a-z]+$/)
         expect(subset.css).toContain(`.${added}.${added}{`)
       }
       expect(after.Root).toEqual(before.Root)
     }
+  })
+
+  it('names each part by its place in the parts list, so the class stays short', () => {
+    const parts = subset.manifest.subset?.parts ?? []
+    const names = parts.map((_, i) => `pt--_p${i.toString(36)}`)
+    for (const name of names) expect(subset.css).toContain(`.${name}.${name}{`)
+    for (const hash of parts) expect(subset.css).not.toContain(hash)
+    const label = compiled.resolve(card).Label.className!.split(' ')
+    expect(names).toContain(label.find((c) => c.startsWith('pt--_p')))
   })
 
   it('keeps inline a style the build never rendered', () => {
@@ -74,7 +83,7 @@ describe('a subset build compiles each part style its sheets render', () => {
       Label: { opacity: 0.5, ':focus': { opacity: 1 } },
     })
     const label = compiled.resolve(other).Label
-    expect(label.className ?? '').not.toContain('pt--p_')
+    expect(label.className ?? '').not.toContain('pt--_p')
     expect(label).toEqual(inline.resolve(other).Label)
   })
 
@@ -136,7 +145,7 @@ describe('a compiled part writes its conditions as native CSS', () => {
   const renderer = createWebRenderer(nt, { manifest: subset.manifest })
   const resolved = renderer.resolve(sheet)
   const part = (name: 'Root' | 'Faq' | 'Mark' | 'Card' | 'Wash' | 'Tint') =>
-    resolved[name].className!.split(' ').find((c) => c.startsWith('nt--p_'))!
+    resolved[name].className!.split(' ').find((c) => c.startsWith('nt--_p'))!
   const rules = (name: string) =>
     subset.css
       .split('\n')
@@ -231,7 +240,7 @@ describe('a context any enclosing provider answers is a descendant selector', ()
   const name = createWebRenderer(any, { manifest: subset.manifest })
     .resolve(sheet)
     .Root.className!.split(' ')
-    .find((c) => c.startsWith('na--p_'))!
+    .find((c) => c.startsWith('na--_p'))!
   const self = `.${name}.${name}`
 
   it('writes the state and the value as the provider selector, the provider included', () => {

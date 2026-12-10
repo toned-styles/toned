@@ -12,7 +12,7 @@ import {
   assertManifestConditions,
   systemDefinition,
 } from '../build/manifest.ts'
-import { partHash, partMarkers, partPrefix } from '../build/parts.ts'
+import { partClass, partHash, partMarkers, partPrefix } from '../build/parts.ts'
 import { assertPlanInSubset } from '../build/subset.ts'
 import {
   type CompiledPlan,
@@ -230,7 +230,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
   // (build/parts.ts); any other style stays inline.
   const compiledParts =
     backend.id === 'css-vars' && manifest?.subset?.parts?.length
-      ? new Set(manifest.subset.parts)
+      ? new Map(manifest.subset.parts.map((hash, index) => [hash, index]))
       : undefined
   const prefix = partPrefix(system)
   // An atom only compiled parts carry has no rule of its own: a rendering
@@ -262,14 +262,15 @@ export function createRenderer<S extends TokenStyleDeclaration>(
       return {
         className: [
           ...partMarkers(props.className ?? '', system.id),
-          `${prefix}${carrying}`,
+          partClass(prefix, compiledParts!.get(carrying)!),
         ].join(' '),
         style: EMPTY_STYLE,
       }
     if (!compiledParts!.has(hash)) return loose(props)
     loose(props)
     return {
-      className: `${props.className ?? ''} ${prefix}${hash}`.trim(),
+      className:
+        `${props.className ?? ''} ${partClass(prefix, compiledParts!.get(hash)!)}`.trim(),
       style: EMPTY_STYLE,
     }
   }

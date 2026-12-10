@@ -42,9 +42,16 @@ type Style = Readonly<Record<string, unknown>>
 /** Variant combinations resolved per sheet before only its defaults are. */
 const MAX_COMBINATIONS = 64
 
-/** The class prefix of a compiled part in this system's namespace. */
+/** The class prefix of a compiled part in this system's namespace. An
+ *  atom's name starts with its field, never `_`, so no atom shares it. */
 export const partPrefix = (system: { id?: string }) =>
-  `${system.id ? `${system.id}--` : 'toned-'}p_`
+  `${system.id ? `${system.id}--` : 'toned-'}_p`
+
+/** A compiled part's class: the prefix and the part's place in the build's
+ *  sorted parts list. The CSS and the manifest come from one build, so a
+ *  page must load the CSS of the build that rendered it. */
+export const partClass = (prefix: string, index: number) =>
+  `${prefix}${index.toString(36)}`
 
 function fnv(text: string, seed: number): string {
   let hash = seed
@@ -565,7 +572,7 @@ export function compileParts(
   const carriedClasses = new Set<string>()
   const loose = new Set<string>()
   const capped: CompiledPlan[] = []
-  const rules = new Map<string, { key: string; css: string }>()
+  const rules = new Map<string, { key: string; style: Style; body: string }>()
   const prefix = partPrefix(system)
   // A scoped system's toggles hold only under its scope: its chains stay.
   const toggles = scope
@@ -616,18 +623,20 @@ export function compileParts(
             )
           continue
         }
-        const name = `.${prefix}${hash}`
-        rules.set(hash, {
-          key,
-          css: partRules(style, `${name}${name}`, toggles, body),
-        })
+        rules.set(hash, { key, style, body })
       }
     }
   }
   const hashes = [...rules.keys()].sort()
   return {
     hashes,
-    css: hashes.map((hash) => rules.get(hash)!.css).join('\n'),
+    css: hashes
+      .map((hash, index) => {
+        const { style, body } = rules.get(hash)!
+        const name = `.${partClass(prefix, index)}`
+        return partRules(style, `${name}${name}`, toggles, body)
+      })
+      .join('\n'),
     carried: carriedClasses,
     loose,
     capped,

@@ -41,7 +41,7 @@ test('a part the subset build compiled renders as its class, with no inline styl
   expect(inline).toContain('style=')
   const html = markup(subset.manifest)
   expect(html).not.toContain('style=')
-  const [name] = html.match(/cp--p_[0-9a-z]+/) ?? []
+  const [name] = html.match(/cp--_p[0-9a-z]+/) ?? []
   expect(name).toBeDefined()
   expect(subset.css).toContain(`.${name}.${name}{`)
 })
