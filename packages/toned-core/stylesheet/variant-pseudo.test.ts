@@ -24,10 +24,11 @@ function expectPaint(
 ) {
   const actual = cssTestValue(style, 'backgroundColor', toggles)
   // With no alpha change, a literal theme reference and its identity-alpha
-  // wrapper have the same paint. Conditional alpha must retain its multiplier.
+  // wrapper have the same paint. Conditional alpha must retain its multiplier;
+  // a condition's opaque colour carries alpha 1, not the rest's wash.
   expect(
     alpha || requireWrapper
-      ? [wrapped(name, alpha)]
+      ? [wrapped(name, alpha ?? '1')]
       : [`var(--${name})`, wrapped(name)],
   ).toContain(actual)
 }

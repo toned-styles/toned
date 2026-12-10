@@ -230,6 +230,8 @@ const mix = (colour: string, alpha: number) =>
 /** An alpha colour a style writes as one value, scaled by its parameter. */
 const SCALED =
   /^rgb\(from (.+) r g b \/ calc\(alpha \* var\((--[\w-]*toned-alpha-[\w-]+), 1\)\)\)$/
+/** A colour a condition paints at its own fixed alpha. */
+const FIXED = /^rgb\(from (.+) r g b \/ calc\(alpha \* (\d+\.?\d*|\.\d+)\)\)$/
 
 /**
  * The declarations a part carries for its atoms, in the order the CSS wrote
@@ -518,6 +520,9 @@ function partRules(
       )
         constants.set(name, Number(value))
     const plain = (value: unknown) => {
+      const fixed = typeof value === 'string' && FIXED.exec(value.trim())
+      if (fixed)
+        return +fixed[2]! === 1 ? fixed[1]! : mix(fixed[1]!, +fixed[2]!)
       const match = typeof value === 'string' && SCALED.exec(value.trim())
       if (!match) return value
       const constant = constants.get(match[2]!)

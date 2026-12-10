@@ -472,6 +472,10 @@ function lowerCssOperations(
       }
     }
   }
+  // Both paint in the form the class paints, so they serialize alike. The
+  // resting value reads the wash parameter its class sets; a condition's
+  // colour carries its own alpha (an alpha value resolves to its own scaled
+  // form, an opaque one to 1), so a washed rest never dims it.
   const chainValue = (operation: ResolvedOperation): unknown => {
     const tokenConfig = config[operation.origin.token]
     return tokenConfig?.alphaChannel &&
@@ -483,7 +487,9 @@ function lowerCssOperations(
       !String(operation.value).startsWith('rgb(from ')
       ? withAlphaExpr(
           String(operation.value),
-          `var(${alphaVarName(operation.field)}, 1)`,
+          unconditional(operation.predicate)
+            ? `var(${alphaVarName(operation.field)}, 1)`
+            : '1',
         )
       : operation.value
   }

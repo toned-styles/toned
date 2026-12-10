@@ -203,9 +203,10 @@ describe('a compiled part writes its conditions as native CSS', () => {
     expect(rules(glow)).toContain(
       `.${glow}.${glow}:where([data-on]){background-color:blue}`,
     )
-    // The base's constant alpha washes the condition's colour too.
-    expect(rules(part('Fade'))).toContain(
-      'color-mix(in oklab, blue 50%, transparent)',
+    // The base's wash is the base's own: the condition paints blue opaque.
+    const fade = part('Fade')
+    expect(rules(fade)).toContain(
+      `.${fade}.${fade}:where([data-on]){background-color:blue}`,
     )
   })
 
