@@ -91,6 +91,11 @@ export const STEPS = [
   28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120, 160,
 ] as const
 
+/** The steps below zero, for a margin that overlaps a neighbour. */
+export const NEGATIVE_STEPS = [
+  -0.5, -1, -1.5, -2, -2.5, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12, -14, -16,
+] as const
+
 const TRANSITIONS = {
   colors: 'color, background-color, border-color',
   opacity: 'opacity',
@@ -270,6 +275,17 @@ export function defineSiteSystem<
         Object.fromEntries(fields.map((field) => [field, spaceOf(value)])),
     })
 
+  type Offset = Space | (typeof NEGATIVE_STEPS)[number]
+  const offset = (...fields: (keyof CSSProperties)[]) =>
+    defineToken({
+      values: [...spaceValues, ...NEGATIVE_STEPS] as readonly Offset[],
+      properties: fields,
+      resolve: (value) =>
+        Object.fromEntries(
+          fields.map((field) => [field, spaceOf(value as Space)]),
+        ),
+    })
+
   const paint = (field: keyof CSSProperties) =>
     defineToken({
       values: brand.colors as readonly Color[],
@@ -388,11 +404,19 @@ export function defineSiteSystem<
     paddingBottom: space('paddingBottom'),
     paddingLeft: space('paddingLeft'),
     paddingRight: space('paddingRight'),
-    /** Centring only: spacing between elements is gap, never margin. */
-    marginX: defineToken({
-      values: ['auto'],
-      resolve: () => ({ marginLeft: 'auto', marginRight: 'auto' }),
-    }),
+    /**
+     * Gap spaces a run of siblings evenly. Margin is for what gap cannot say:
+     * one element of a document offset from its flow (a lead set further
+     * from its heading), a reset of a default, an overlap (a negative step),
+     * and centring (`marginX: 'auto'`).
+     */
+    margin: offset('margin'),
+    marginX: offset('marginLeft', 'marginRight'),
+    marginY: offset('marginTop', 'marginBottom'),
+    marginTop: offset('marginTop'),
+    marginBottom: offset('marginBottom'),
+    marginLeft: offset('marginLeft'),
+    marginRight: offset('marginRight'),
     contentWidth: record(brand.widths, (maxWidth) => ({
       width: '100%',
       maxWidth: maxWidth as string,

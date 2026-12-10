@@ -288,6 +288,28 @@ describe('declared properties', () => {
   })
 })
 
+describe('margin', () => {
+  test('a document offsets one element from its flow on the space scale', () => {
+    expect(run({ marginTop: 7, marginBottom: 0 })).toMatchObject({
+      marginTop: '1.75rem',
+      marginBottom: '0rem',
+    })
+    expect(run({ marginLeft: -2 })).toMatchObject({ marginLeft: '-0.5rem' })
+    expect(run({ marginY: 4 })).toMatchObject({
+      marginTop: '1rem',
+      marginBottom: '1rem',
+    })
+    expect(run({ margin: 0 })).toMatchObject({ marginTop: '0rem' })
+  })
+
+  test('marginX still centres', () => {
+    expect(run({ marginX: 'auto' })).toMatchObject({
+      marginLeft: 'auto',
+      marginRight: 'auto',
+    })
+  })
+})
+
 describe('parameters', () => {
   test('a part sets a custom property the brand declares, typed: any number, or one of the listed values', () => {
     expect(run({ '--i': 3, '--c': '#8FAABA' })).toMatchObject({

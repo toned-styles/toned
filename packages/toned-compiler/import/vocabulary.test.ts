@@ -111,7 +111,7 @@ test('every declaration gets a token or a reason', () => {
     'typeRole=type-1',
     'typeRole=type-1',
     'raw: its rule has no measurable font size, so no type role',
-    'raw: the site system spaces with gap, not margin',
+    'marginTop=2',
     'display=grid',
     'raw: display contents is not one of the site values',
     'material=material-1',
@@ -142,6 +142,26 @@ test('a 3- or 4-value padding is named side by side', () => {
     'paddingY + paddingRight + paddingLeft=2.5 3 2.5',
   )
   expect(name('10px 13px 50% 10px')).toMatch(/^raw: 50% is not a step/)
+})
+
+test('a margin is a step, negative for an overlap, sides named like padding', () => {
+  const roles = new Map<number, string | undefined>()
+  const name = (property: string, value: string) => {
+    const o = classify(decl(property, value), vocab, roles)
+    return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+  }
+  expect(name('margin', '0')).toBe('margin=0')
+  expect(name('marginTop', '28px')).toBe('marginTop=7')
+  expect(name('marginLeft', '-8px')).toBe('marginLeft=-2')
+  expect(name('marginInline', 'auto')).toBe('marginX=auto')
+  expect(name('margin', '0 auto')).toBe('marginY + marginX=0 auto')
+  expect(name('margin', '32px 0 0')).toBe(
+    'marginTop + marginBottom + marginX=8 0 0',
+  )
+  expect(name('margin', '-15px 0 0 -15px')).toBe(
+    'marginTop + marginBottom + marginRight + marginLeft=-4 0 0 -4',
+  )
+  expect(name('marginTop', '-200px')).toMatch(/^raw: /)
 })
 
 test('a property with no site token is declared with the values the page uses', () => {

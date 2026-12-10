@@ -13,7 +13,7 @@ import { defineAnimations } from '@toned/core'
  * @module import/vocabulary
  */
 import { DEFAULT_TOLERANCE, deltaE, type Rgba } from '@toned/core/nearest'
-import { defineSiteSystem, STEPS } from '@toned/systems/site'
+import { defineSiteSystem, NEGATIVE_STEPS, STEPS } from '@toned/systems/site'
 import { expandPadding } from '@toned/systems/site/sketch'
 
 import { splitList } from './css.ts'
@@ -136,6 +136,16 @@ const SPACE: Record<string, string> = {
   minHeight: 'minHeight',
   maxWidth: 'maxWidth',
   maxHeight: 'maxHeight',
+}
+/** Margin properties and the site prop each sets. */
+const MARGIN: Record<string, string> = {
+  margin: 'margin',
+  marginInline: 'marginX',
+  marginBlock: 'marginY',
+  marginTop: 'marginTop',
+  marginBottom: 'marginBottom',
+  marginLeft: 'marginLeft',
+  marginRight: 'marginRight',
 }
 const OFFSETS = new Set(['top', 'left', 'right', 'bottom'])
 const TYPE_PROPS = new Set([
@@ -625,6 +635,22 @@ const describe = (hit: Hit | undefined) =>
     ? `; nearest ${hit.token} at ${hit.distance}${hit.unit === 'ΔE' ? ' ΔE' : hit.unit}`
     : ''
 
+/** A margin: a space step, or below zero the negative of one. */
+const nearestOffset = (vocab: Vocabulary, raw: string): Hit | undefined => {
+  const value = raw.trim()
+  if (value === '100%') return undefined
+  if (!value.startsWith('-')) return nearestSpace(vocab, value)
+  const px = toPx(value.slice(1))
+  if (px === undefined) return undefined
+  let best: Hit | undefined
+  for (const step of NEGATIVE_STEPS) {
+    const distance = Math.abs(step * 4 + px)
+    if (!best || distance < best.distance)
+      best = { token: String(step), distance, unit: 'px' }
+  }
+  return best
+}
+
 const within = (hit: Hit) =>
   hit.distance <=
   (hit.unit === 'ΔE' ? T.color : hit.unit === 'ms' ? T.duration : T.length)
@@ -748,16 +774,30 @@ export function classify(
       : token(property, { token: value })
   }
 
-  if (property === 'margin' || property.startsWith('margin')) {
-    if (
-      /^(0 auto|auto)$/.test(value) ||
-      (/^margin(Left|Right|Inline)$/.test(property) && value === 'auto')
-    )
-      return token('marginX', { token: 'auto' })
-    return {
-      kind: 'raw',
-      reason: 'the site system spaces with gap, not margin',
-    }
+  if (MARGIN[property]) {
+    const sides =
+      property === 'margin'
+        ? Object.entries(expandPadding(value)).map(
+            ([side, part]) =>
+              [MARGIN[side.replace('padding', 'margin')]!, part] as const,
+          )
+        : words(value).length === 1
+          ? [[MARGIN[property]!, value] as const]
+          : []
+    if (!sides.length)
+      return { kind: 'raw', reason: `${property} ${value} has no token` }
+    const hits = sides.map(([, part]) => nearestOffset(vocab, part))
+    const lost = sides.find((_, index) => !hits[index])
+    if (lost)
+      return {
+        kind: 'raw',
+        reason: `margin ${lost[1]} is not a step, a negative step, a fluid clamp or auto`,
+      }
+    const off = hits.find((hit) => !within(hit!))
+    if (off) return drift('margin', off)
+    return token(sides.map(([side]) => side).join(' + '), {
+      token: hits.map((hit) => hit!.token).join(' '),
+    })
   }
 
   if (property === 'borderRadius') {
