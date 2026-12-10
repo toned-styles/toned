@@ -327,6 +327,7 @@ export function importPage(options: ImportOptions): ImportResult {
   files['effects.ts'] = effectsSource(options.page, effects)
   const states = Object.assign({}, ...sections.map((s) => s.states))
   const contexts = Object.assign({}, ...sections.map((s) => s.contexts))
+  const media = Object.assign({}, ...sections.map((s) => s.media))
   if (!options.system) {
     files['vocabulary.ts'] = vocabularySource(vocab)
     files['brand.ts'] = brandSource(
@@ -334,6 +335,7 @@ export function importPage(options: ImportOptions): ImportResult {
       options.page.replace(/\.html?$/, '').replace(/[^\w-]+/g, '-'),
       contexts,
       states,
+      media,
     )
   }
 
@@ -385,7 +387,7 @@ export function importPage(options: ImportOptions): ImportResult {
     mapping: mappings(records),
     raw: tally(records, 'raw'),
     structural: tally(records, 'structural'),
-    media: [...new Set(sections.flatMap((section) => section.rawMedia))],
+    media: Object.assign({}, ...sections.map((section) => section.media)),
     scripts: { inline: inlineScripts.length, rewritten, unrewritten },
     unreadStylesheets,
     notes,

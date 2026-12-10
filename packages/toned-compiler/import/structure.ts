@@ -45,12 +45,36 @@ const SITE_MEDIA: Record<string, string> = {
   '(hover:hover)': '@can-hover',
 }
 
-export type MediaPlan = { keys: string[]; raw: string[] } | { reason: string }
+export type MediaPlan =
+  | { keys: string[]; added: Record<string, string> }
+  | { reason: string }
+
+/**
+ * A brand media key for a query the site keys do not cover, read from the
+ * query itself: `(max-width: 640px)` is `max-640`, a min and max width range
+ * `641-980`, reduced motion `reduced-motion`, a height `max-height-780`.
+ */
+export function mediaName(query: string): string {
+  const parts = query.split(/\s+and\s+/i).map((part) => {
+    const feature = /^\(\s*([\w-]+)\s*:\s*([^)]+?)\s*\)$/.exec(part.trim())
+    if (!feature) return part.replace(/[^\w]+/g, '-')
+    const [, name, value] = feature as unknown as [string, string, string]
+    const px = /^(\d+(?:\.\d+)?)px$/.exec(value)?.[1]
+    if (name === 'prefers-reduced-motion' && value === 'reduce')
+      return 'reduced-motion'
+    if (name === 'max-width' && px) return `max-${px}`
+    if (name === 'min-width' && px) return `min-${px}`
+    if (px) return `${name}-${px}`
+    return `${name}-${value}`.replace(/[^\w-]+/g, '-')
+  })
+  const range = parts.join('-').replace(/^min-(\d+)-max-(\d+)$/, '$1-$2')
+  return range.replace(/-+/g, '-').replace(/^-|-$/g, '').toLowerCase()
+}
 
 /** The sketch keys for a rule's enclosing at-rules, or why it has none. */
 export function mediaKeys(atRules: string[]): MediaPlan {
   const keys: string[] = []
-  const raw: string[] = []
+  const added: Record<string, string> = {}
   for (const prelude of atRules) {
     const match = /^@media\s+(.*)$/i.exec(prelude)
     if (!match) return { reason: `${prelude.split(/\s/)[0]} has no toned form` }
@@ -64,11 +88,12 @@ export function mediaKeys(atRules: string[]): MediaPlan {
     if (!query.includes(',') && site.length && site.every(Boolean))
       keys.push(...(site as string[]))
     else {
-      keys.push(`@media ${query}`)
-      raw.push(query)
+      const name = mediaName(query)
+      keys.push(`@${name}`)
+      added[name] = query
     }
   }
-  return { keys, raw }
+  return { keys, added }
 }
 
 export interface Applied {
@@ -83,7 +108,8 @@ export interface PlannedRule {
   /** Set when the whole rule goes to the structural stylesheet. */
   reason?: string
   media: string[]
-  rawMedia: string[]
+  /** Queries the site keys do not cover, by the brand key they get. */
+  addedMedia: Record<string, string>
   applied: Applied[]
 }
 
@@ -102,7 +128,7 @@ export function planRules(
     const planned: PlannedRule = {
       rule,
       media: [],
-      rawMedia: [],
+      addedMedia: {},
       applied: [],
     }
     if (rule.kind !== 'style') {
@@ -117,7 +143,7 @@ export function planRules(
       return planned
     }
     planned.media = media.keys
-    planned.rawMedia = media.raw
+    planned.addedMedia = media.added
     for (const selector of parseSelectorList(rule.selector)) {
       const plan = planSelector(selector, dynamic)
       if (plan.structural) {
@@ -165,8 +191,8 @@ export interface SketchSection {
   >
   states: Record<string, string>
   contexts: Record<string, ContextPlan>
-  /** Media queries with no site key, written as raw `'@media …'` keys. */
-  rawMedia: string[]
+  /** Media queries with no site key, by the brand key the sketch uses. */
+  media: Record<string, string>
 }
 
 export interface StructureResult {
@@ -253,7 +279,7 @@ export function buildSections(
       generated: new Map(),
       states: {},
       contexts: {},
-      rawMedia: [],
+      media: {},
     }
     const elements = [...walk(section.element)]
     const contributionsOf = new Map<HtmlElement, Contribution[]>()
@@ -276,8 +302,7 @@ export function buildSections(
                 ...new Set([...(known.states ?? []), ...context.states]),
               ]
           }
-          for (const query of rule.rawMedia)
-            if (!sketch.rawMedia.includes(query)) sketch.rawMedia.push(query)
+          Object.assign(sketch.media, rule.addedMedia)
           const pseudo = plan.pseudoElement
             ? `::${plan.pseudoElement.replace(/^:+/, '')}`
             : undefined

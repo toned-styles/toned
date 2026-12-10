@@ -59,18 +59,43 @@ const setup = (sheet: string, page = html) => {
   return { read, planned, result, dynamic }
 }
 
-test('media keys name the site queries and keep the rest raw', () => {
+test('media keys name the site queries and name the rest for the brand', () => {
   expect(mediaKeys(['@media (min-width: 48rem)'])).toEqual({
     keys: ['@md'],
-    raw: [],
+    added: {},
   })
   expect(mediaKeys(['@media screen and (min-width:1024px)'])).toEqual({
     keys: ['@lg'],
-    raw: [],
+    added: {},
   })
   expect(mediaKeys(['@media (max-width: 600px)'])).toEqual({
-    keys: ['@media (max-width: 600px)'],
-    raw: ['(max-width: 600px)'],
+    keys: ['@max-600'],
+    added: { 'max-600': '(max-width: 600px)' },
+  })
+  expect(
+    mediaKeys(['@media (min-width: 641px) and (max-width: 980px)']),
+  ).toEqual({
+    keys: ['@641-980'],
+    added: { '641-980': '(min-width: 641px) and (max-width: 980px)' },
+  })
+  expect(
+    mediaKeys([
+      '@media (prefers-reduced-motion: reduce) and (max-width: 760px)',
+    ]),
+  ).toEqual({
+    keys: ['@reduced-motion-max-760'],
+    added: {
+      'reduced-motion-max-760':
+        '(prefers-reduced-motion: reduce) and (max-width: 760px)',
+    },
+  })
+  expect(
+    mediaKeys(['@media (max-width: 640px) and (max-height: 780px)']),
+  ).toEqual({
+    keys: ['@max-640-max-height-780'],
+    added: {
+      'max-640-max-height-780': '(max-width: 640px) and (max-height: 780px)',
+    },
   })
   expect(mediaKeys(['@supports (display: grid)'])).toEqual({
     reason: '@supports has no toned form',

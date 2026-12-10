@@ -281,6 +281,12 @@ export function sketchSource(
       `export const states = ${literal(section.states)} as const`,
       '',
     )
+  if (Object.keys(section.media).length)
+    head.push(
+      '/** Media queries the brand declares, by the key the styles use. */',
+      `export const media = ${literal(section.media)} as const`,
+      '',
+    )
   if (Object.keys(section.contexts).length)
     head.push(
       '/** Contexts the `@within` keys read. */',
@@ -396,6 +402,7 @@ export function brandSource(
   id: string,
   contexts: Record<string, unknown>,
   states: Record<string, string>,
+  media: Record<string, string> = {},
 ): string {
   const durations = { ...vocab.durations }
   if (durations.base === undefined) durations.base = 320
@@ -434,6 +441,8 @@ export function brandSource(
     .slice(0, -2)
     .concat(
       `\n  animations: defineAnimations({}),${
+        Object.keys(media).length ? `\n  media: ${literal(media, '  ')},` : ''
+      }${
         Object.keys(states).length
           ? `\n  states: ${literal(states, '  ')},`
           : ''

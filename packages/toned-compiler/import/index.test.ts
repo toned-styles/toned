@@ -87,7 +87,9 @@ test('outcomes carry tokens, drift distances and reasons', () => {
     token: 'ink',
   })
   expect(report.unreadStylesheets).toEqual(['https://fonts.example/css'])
-  expect(report.media).toEqual(['(prefers-reduced-motion: reduce)'])
+  expect(report.media).toEqual({
+    'reduced-motion': '(prefers-reduced-motion: reduce)',
+  })
 })
 
 test('files: a sketch per section, structural CSS, effects and the brand', () => {
@@ -108,7 +110,11 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     "export const contexts = {\n  js: {\n    root: '[data-js]',",
   )
   expect(hero).toContain("padding: 'clamp(1.25rem, 1rem + 1vw, 2.5rem)'")
-  expect(hero).toContain("'@media (prefers-reduced-motion: reduce)': {")
+  expect(hero).toContain("'@reduced-motion': {")
+  expect(hero).toContain("'reduced-motion': '(prefers-reduced-motion: reduce)'")
+  expect(files['brand.ts']).toContain(
+    "media: {\n    'reduced-motion': '(prefers-reduced-motion: reduce)',",
+  )
   expect(files['menu.sketch.tsx']).toContain('<div className="card">')
   expect(files['structural.css']).toContain(
     '.menu[data-open]:where([data-toned-import], [data-toned-import] *) {\n  display: block !important;',
