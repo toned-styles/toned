@@ -27,8 +27,16 @@ export interface DocumentLayer {
     radius?: string
   }
   reducedMotion?: ReducedMotionStop[]
+  reducedMotionPseudoElements?: boolean
 }
 
+/** `*, *::before, *::after`, in any order: every element and its pseudo-elements. */
+const reachesPseudoElements = (selector: string) =>
+  selector
+    .split(',')
+    .map((item) => item.trim())
+    .sort()
+    .join() === '*,*::after,*::before'
 const REDUCED = /^@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)$/
 const RING_STYLES = new Set(['solid', 'dashed', 'dotted', 'double'])
 const STOPS: Record<string, [string, ReducedMotionStop]> = {
@@ -50,6 +58,8 @@ export function documentLayer(
   const document: DocumentLayer = {}
   const outcomes = new Map<number, Outcome>()
   const stops = new Set<ReducedMotionStop>()
+  // Stops written for `*, *::before, *::after`, by declaration.
+  const pseudoStops = new Map<number, ReducedMotionStop>()
   for (const rule of rules) {
     if (rule.kind !== 'style') continue
     const selector = rule.selector.trim()
@@ -66,14 +76,16 @@ export function documentLayer(
           outcomes.set(declaration.id, token('boxSizing', value))
         }
       } else if (
-        selector === '*' &&
+        (selector === '*' || reachesPseudoElements(selector)) &&
         rule.atRules.length === 1 &&
         REDUCED.test(rule.atRules[0]!)
       ) {
         const stop = STOPS[declaration.property]
         if (stop && declaration.important && value === stop[0]) {
-          stops.add(stop[1])
-          outcomes.set(declaration.id, token('reducedMotion', stop[1]))
+          if (selector === '*') {
+            stops.add(stop[1])
+            outcomes.set(declaration.id, token('reducedMotion', stop[1]))
+          } else pseudoStops.set(declaration.id, stop[1])
         }
       } else if (selector === ':focus-visible' && plain) {
         if (declaration.important) continue
@@ -110,6 +122,20 @@ export function documentLayer(
       ...(offset && { offset }),
       ...(radius && { radius }),
     }
+  }
+  // The layer's stop reaches pseudo-elements for every stop it makes, or for
+  // none: a narrower pseudo-element stop stays as written.
+  const reach = new Set(pseudoStops.values())
+  const all = new Set([...stops, ...reach])
+  if (
+    reach.size &&
+    [...all].every((stop) => stop === 'smooth-scroll' || reach.has(stop))
+  ) {
+    for (const [id, stop] of pseudoStops) {
+      stops.add(stop)
+      outcomes.set(id, token('reducedMotion', stop))
+    }
+    document.reducedMotionPseudoElements = true
   }
   if (stops.size)
     document.reducedMotion = (

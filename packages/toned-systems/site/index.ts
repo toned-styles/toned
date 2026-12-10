@@ -74,7 +74,11 @@ const round = (value: number) => Number(value.toFixed(4))
  * A size that grows linearly from `min` rem at a 360px viewport to `max` rem
  * at 1440px, and holds outside that range.
  */
-export { siteDocumentCss, type SiteDocument } from './document.ts'
+export {
+  siteDocumentCss,
+  type SiteDocument,
+  type SiteDocumentLayer,
+} from './document.ts'
 
 export function fluid(min: number, max: number): string {
   if (!(min <= max)) {
