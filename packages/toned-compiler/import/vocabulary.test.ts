@@ -8,7 +8,7 @@ import {
 } from './vocabulary.ts'
 
 let id = 0
-const use = (property: string, value: string, rule = 0): Use => ({
+const decl = (property: string, value: string, rule = 0): Use => ({
   id: id++,
   property,
   value,
@@ -24,33 +24,33 @@ const root = new Map([
   ['--sans', '"Instrument Sans", system-ui, sans-serif'],
 ])
 const uses: Use[] = [
-  use('color', '#1e1b19'),
-  use('color', '#1f1c1a'), // ΔE < 2 from ink
-  use('backgroundColor', 'rgba(30,27,25,.12)'),
-  use('backgroundColor', '#f6f1ea'),
-  use('backgroundColor', '#c0392b'),
-  use('borderColor', '#c0392b'),
-  use('padding', '17px'), // 16px step 4 within 2px
-  use('padding', '0 clamp(1.25rem, 1rem + 1vw, 2.5rem)'),
-  use('gap', '23px'), // 24px within, but 23 is 1px off
-  use('gap', '13px'), // 12 or 14: 1px
-  use('maxWidth', '1280px'),
-  use('borderRadius', '12px'),
-  use('borderRadius', '13px'),
-  use('borderRadius', '999px'),
-  use('boxShadow', '0 10px 30px -10px rgba(0,0,0,.3)'),
-  use('boxShadow', '0 11px 30px -10px rgba(0,0,0,.32)'),
-  use('transition', 'opacity .4s cubic-bezier(.2,.7,.1,1)'),
-  use('transition', 'opacity 420ms cubic-bezier(.2,.7,.1,1)'),
-  use('transition', 'transform .9s ease'),
-  use('fontSize', '2rem', 1),
-  use('lineHeight', '1.1', 1),
-  use('fontFamily', '"Instrument Sans", system-ui, sans-serif', 1),
-  use('lineHeight', '1.4', 2),
-  use('marginTop', '8px'),
-  use('display', 'grid'),
-  use('display', 'contents'),
-  use('backdropFilter', 'blur(18px) saturate(1.4)'),
+  decl('color', '#1e1b19'),
+  decl('color', '#1f1c1a'), // ΔE < 2 from ink
+  decl('backgroundColor', 'rgba(30,27,25,.12)'),
+  decl('backgroundColor', '#f6f1ea'),
+  decl('backgroundColor', '#c0392b'),
+  decl('borderColor', '#c0392b'),
+  decl('padding', '17px'), // 16px step 4 within 2px
+  decl('padding', '0 clamp(1.25rem, 1rem + 1vw, 2.5rem)'),
+  decl('gap', '23px'), // 24px within, but 23 is 1px off
+  decl('gap', '13px'), // 12 or 14: 1px
+  decl('maxWidth', '1280px'),
+  decl('borderRadius', '12px'),
+  decl('borderRadius', '13px'),
+  decl('borderRadius', '999px'),
+  decl('boxShadow', '0 10px 30px -10px rgba(0,0,0,.3)'),
+  decl('boxShadow', '0 11px 30px -10px rgba(0,0,0,.32)'),
+  decl('transition', 'opacity .4s cubic-bezier(.2,.7,.1,1)'),
+  decl('transition', 'opacity 420ms cubic-bezier(.2,.7,.1,1)'),
+  decl('transition', 'transform .9s ease'),
+  decl('fontSize', '2rem', 1),
+  decl('lineHeight', '1.1', 1),
+  decl('fontFamily', '"Instrument Sans", system-ui, sans-serif', 1),
+  decl('lineHeight', '1.4', 2),
+  decl('marginTop', '8px'),
+  decl('display', 'grid'),
+  decl('display', 'contents'),
+  decl('backdropFilter', 'blur(18px) saturate(1.4)'),
 ]
 const vocab = buildVocabulary(uses, root)
 
@@ -119,12 +119,12 @@ test('every declaration gets a token or a reason', () => {
 
 test('against a given vocabulary, values outside tolerance are drift', () => {
   const roles = rolesByRule([], vocab)
-  const drift = classify(use('color', '#3366ff'), vocab, roles)
+  const drift = classify(decl('color', '#3366ff'), vocab, roles)
   expect(drift.kind).toBe('raw')
   expect(drift.kind === 'raw' && drift.reason).toMatch(
     /^colour #3366ff is outside tolerance; nearest \S+ at [\d.]+ ΔE$/,
   )
-  expect(classify(use('padding', '52px'), vocab, roles)).toEqual({
+  expect(classify(decl('padding', '52px'), vocab, roles)).toEqual({
     kind: 'raw',
     reason: 'length 52px is outside tolerance; nearest 12 at 4px',
   })
