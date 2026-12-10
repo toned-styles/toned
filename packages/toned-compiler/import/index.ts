@@ -29,6 +29,7 @@ import {
   stylesSource,
 } from './emit.ts'
 import { classes, readPage, walk, type HtmlElement } from './html.ts'
+import { mergeSectionPlans } from './merge.ts'
 import { brandParameters } from './parameters.ts'
 import {
   mappings,
@@ -564,9 +565,7 @@ export function importPage(input: ImportOptions): ImportResult {
     page.sections.filter((s) => !s.elements),
     page.body,
   )
-  const states = Object.assign({}, ...sections.map((s) => s.states))
-  const contexts = Object.assign({}, ...sections.map((s) => s.contexts))
-  const media = Object.assign({}, ...sections.map((s) => s.media))
+  const { states, contexts, media } = mergeSectionPlans(sections)
   if (!options.system) {
     files['vocabulary.ts'] = vocabularySource(vocab)
     files['brand.ts'] = brandSource(
@@ -632,7 +631,7 @@ export function importPage(input: ImportOptions): ImportResult {
     mapping: mappings(records),
     raw: tally(records, 'raw'),
     structural: tally(records, 'structural'),
-    media: Object.assign({}, ...sections.map((section) => section.media)),
+    media,
     scripts: { inline: inlineScripts.length, rewritten, unrewritten },
     unreadStylesheets,
     notes,
