@@ -283,8 +283,10 @@ type Candidate = {
 class Scopes {
   /** Each `{…}` block, as the index of its braces. */
   private readonly blocks: [number, number][] = []
+  private readonly code: string
 
-  constructor(private readonly code: string) {
+  constructor(code: string) {
+    this.code = code
     const open: number[] = []
     for (let i = 0; i < code.length; i++) {
       const c = code[i]!
