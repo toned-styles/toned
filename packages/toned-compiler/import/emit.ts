@@ -646,7 +646,7 @@ export function pageSource(
  * runs before first paint, so it stays a head script, rewritten like the
  * effects, and so does an external one that blocks parsing in the head. Any
  * other external script ran once the markup was parsed and may change it, so
- * the effects load it after hydration and the head only preloads it. A
+ * the effects load it after the inline scripts and the head only preloads it. A
  * stylesheet the import read is left out: its rules are the brand and the
  * structural CSS.
  */
@@ -855,7 +855,10 @@ export function effectsSource(
   return [
     '/**',
     ` * The inline scripts of ${page}, in document order. Class toggles on`,
-    ' * states are rewritten as data attributes. Run once after the page mounts.',
+    ' * states are rewritten as data attributes. Run them once the markup is in',
+    ' * the document: in a static page, as the page ran them, this text and',
+    ' * `runEffects()` in an inline module script at the end of the body; in a',
+    ' * page that hydrates, after it mounts.',
     " * The page's own JavaScript, as it ran there; a head script is in head.ts.",
     ' */',
     'const ran = new WeakSet()',
