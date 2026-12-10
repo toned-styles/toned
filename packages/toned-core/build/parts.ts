@@ -20,6 +20,7 @@
 import { resolveCssPlan } from '../backends/css/plan.ts'
 import type { CompiledPlan, Predicate } from '../core/plan.ts'
 import {
+  hostPart,
   PSEUDO_ELEMENTS,
   type PseudoElementSpec,
 } from '../core/pseudo-elements.ts'
@@ -942,30 +943,49 @@ function* variantAxes(
   } else for (const operand of predicate.operands) yield* variantAxes(operand)
 }
 
-/** Every variant combination a plan reads, or only its defaults when the
- *  combinations outnumber the cap (the rest stay inline), and whether the
- *  cap cut them. */
+/**
+ * The variant combinations a plan's parts read, or only its defaults when
+ * one part's combinations outnumber the cap (the rest stay inline), and
+ * whether the cap cut them. A part's style reads only the axes its own
+ * declarations name, so each part counts only those: axes that restyle
+ * different parts add their values rather than multiply them. Every other
+ * axis stays at its default, which leaves that part's style unchanged.
+ */
 function combinations(plan: CompiledPlan): {
   combos: Record<string, string>[]
   capped: boolean
 } {
-  const axes = new Map<string, Set<string>>()
-  for (const operation of [...plan.operations, ...plan.extensions])
+  const byPart = new Map<string, Map<string, Set<string>>>()
+  for (const operation of [...plan.operations, ...plan.extensions]) {
+    const part = hostPart(operation.origin.part)
+    const axes = byPart.get(part) ?? new Map<string, Set<string>>()
+    byPart.set(part, axes)
     for (const [axis, values] of variantAxes(operation.predicate)) {
       const known = axes.get(axis) ?? new Set()
       for (const value of values) known.add(value)
       axes.set(axis, known)
     }
-  let out: Record<string, string>[] = [{}]
-  for (const [axis, values] of axes) {
-    if (out.length * (values.size + 1) > MAX_COMBINATIONS)
-      return { combos: [{}], capped: true }
-    out = out.flatMap((combo) => [
-      combo,
-      ...[...values].map((value) => ({ ...combo, [axis]: value })),
-    ])
   }
-  return { combos: out, capped: false }
+  const seen = new Set<string>()
+  const out: Record<string, string>[] = []
+  for (const axes of byPart.values()) {
+    let combos: Record<string, string>[] = [{}]
+    for (const [axis, values] of axes) {
+      if (combos.length * (values.size + 1) > MAX_COMBINATIONS)
+        return { combos: [{}], capped: true }
+      combos = combos.flatMap((combo) => [
+        combo,
+        ...[...values].map((value) => ({ ...combo, [axis]: value })),
+      ])
+    }
+    for (const combo of combos) {
+      const key = plainKey(combo)!
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(combo)
+    }
+  }
+  return { combos: out.length ? out : [{}], capped: false }
 }
 
 /**

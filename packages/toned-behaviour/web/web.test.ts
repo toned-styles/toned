@@ -243,10 +243,14 @@ function fakeIntersection() {
   const observers = new Set<FakeObserver>()
   class FakeObserver {
     readonly targets = new Set<Element>()
+    readonly callback: IntersectionObserverCallback
+    readonly init?: IntersectionObserverInit
     constructor(
-      readonly callback: IntersectionObserverCallback,
-      readonly init?: IntersectionObserverInit,
+      callback: IntersectionObserverCallback,
+      init?: IntersectionObserverInit,
     ) {
+      this.callback = callback
+      this.init = init
       observers.add(this)
     }
     observe(target: Element) {

@@ -620,6 +620,12 @@ that needs a value the build left out, naming it, so a sheet missing from the
 list fails when it renders instead of drawing unstyled. Conditions, states,
 animations and the document layer are written in full, as without `subset`.
 
+Each part style a listed sheet renders compiles into one class rule, which the
+element carries instead of an inline style. A sheet with variants renders every
+combination of the axes a part's own declarations name: axes that restyle
+different parts add their values rather than multiply them. A part whose own
+combinations number more than 64 keeps its atoms and inline style.
+
 Deliver the asset before first paint. Namespaced systems prefix generated classes,
 condition variables and keyframes with their ID. Bridge parameters
 (`--toned-b-*`) are the exception: core writes and reads them under one name in
