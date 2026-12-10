@@ -797,8 +797,9 @@ export function resolveCssPlan(
  * A pseudo element's operations, lowered with no atomic classes (a generated
  * class styles the host, not its pseudo element), as host parameters: each
  * field becomes `--toned-<pseudo>-<field>` with its marker class, which the
- * generated `::<pseudo>` rule reads. The condition parameters keep their
- * names; the host resolves them, so a condition reads the host's state.
+ * generated `::<pseudo>` rule reads. The condition parameters (rule guards
+ * and the predicates a compound condition builds) keep their names; the host
+ * resolves them, so a condition reads the host's state.
  */
 function lowerPseudoElement(
   operations: readonly ResolvedOperation[],
@@ -811,7 +812,10 @@ function lowerPseudoElement(
   const classes = new Set<string>(['_'])
   const style: Record<string, unknown> = {}
   for (const [field, value] of Object.entries(lowered.style)) {
-    if (field.startsWith('--toned-rule-')) {
+    if (
+      field.startsWith('--toned-rule-') ||
+      field.startsWith('--toned-predicate-')
+    ) {
       style[field] = value
       continue
     }

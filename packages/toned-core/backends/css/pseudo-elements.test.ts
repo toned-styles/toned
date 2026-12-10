@@ -83,6 +83,36 @@ describe('pseudo-element blocks', () => {
     ).toBe(true)
   })
 
+  it('a compound condition keeps its predicate parameters on the host', () => {
+    const output = resolveCssPlan(
+      compilePlan(
+        system,
+        system.stylesheet({
+          Root: {
+            '::after': { opacity: 0 },
+            '@md': { ':hover': { '::after': { opacity: 1 } } },
+          },
+        } as never),
+        'web',
+      ),
+      system,
+      {},
+    )
+    const style = output['Root']!.style
+    const predicates = Object.entries(style).filter(([name]) =>
+      name.startsWith('--pe-toned-predicate-'),
+    )
+    expect(predicates.map(([, value]) => String(value))).toContainEqual(
+      expect.stringMatching(
+        /var\(--pe-media-md\).*var\(--pe-toned_hover\)|var\(--pe-toned_hover\).*var\(--pe-media-md\)/,
+      ),
+    )
+    const guard = Object.entries(style).find(([name]) =>
+      name.startsWith('--pe-toned-rule-'),
+    )
+    expect(String(guard?.[1])).toMatch(/^var\(--pe-toned-predicate-[\w-]+\) 1$/)
+  })
+
   it('generates one rule per pseudo element and field that reads the host parameter', () => {
     const css = generate(system.system, { id: 'pe' })
     expect(css).toContain(
