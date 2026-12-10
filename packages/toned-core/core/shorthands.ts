@@ -450,30 +450,8 @@ export function expandShorthand(
       return zip(longhands, [direction ?? 'row', wrap ?? 'nowrap'])
     }
     case 'background': {
-      // One layer of a colour, an image, or a colour and an image: every
-      // other longhand is its initial value. Positions, sizes and repeats
-      // stay unsplit.
-      if (split(value, ',').length !== 1) return undefined
-      let color: string | undefined
-      let image: string | undefined
-      for (const token of tokens) {
-        if (!image && (IMAGE.test(token) || token.toLowerCase() === 'none'))
-          image = token
-        else if (!color && isColor(token)) color = token
-        else return undefined
-      }
-      if (!color && !image) return undefined
-      return zip(longhands, [
-        color ?? 'transparent',
-        image ?? 'none',
-        '0%',
-        '0%',
-        'auto',
-        'repeat',
-        'scroll',
-        'padding-box',
-        'border-box',
-      ])
+      const layer = backgroundLayer(value)
+      return layer && zip(longhands, layer)
     }
     case 'textDecoration': {
       const lines: string[] = []
@@ -597,6 +575,85 @@ function backgroundPosition(
     return [tokens[1]!, tokens[0]!]
   }
   return [tokens[0]!, tokens[1]!]
+}
+
+const REPEATS = new Set(['repeat', 'no-repeat', 'space', 'round'])
+const REPEAT_AXES = new Set(['repeat-x', 'repeat-y'])
+const ATTACHMENTS = new Set(['scroll', 'fixed', 'local'])
+const BOXES = new Set(['border-box', 'padding-box', 'content-box'])
+
+/**
+ * The nine longhands of a one-layer `background`, each component at most
+ * once; an omitted one is its initial value. A size follows a position
+ * after `/`. A variable could stand for any component, so it refuses.
+ */
+function backgroundLayer(value: string): readonly string[] | undefined {
+  if (split(value, ',').length !== 1) return undefined
+  const halves = split(value, '/')
+  if (halves.length > 2) return undefined
+  const tokens = halves.flatMap((half, index) => [
+    ...(index ? ['/'] : []),
+    ...split(half.trim(), ' '),
+  ])
+  let color: string | undefined
+  let image: string | undefined
+  let position: readonly string[] | undefined
+  let size: string | undefined
+  let repeat: string | undefined
+  let attachment: string | undefined
+  const boxes: string[] = []
+  const isPosition = (token: string) =>
+    isLength(token) ||
+    ['center', ...HORIZONTAL, ...VERTICAL].includes(token.toLowerCase())
+  const isSize = (token: string) =>
+    isLength(token) || token.toLowerCase() === 'auto'
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!
+    const lower = token.toLowerCase()
+    if (!image && (IMAGE.test(token) || lower === 'none')) image = token
+    else if (!color && isColor(token)) color = token
+    else if (!repeat && REPEAT_AXES.has(lower)) repeat = token
+    else if (!repeat && REPEATS.has(lower)) {
+      const next = tokens[index + 1]
+      repeat =
+        next && REPEATS.has(next.toLowerCase())
+          ? `${token} ${tokens[++index]}`
+          : token
+    } else if (!attachment && ATTACHMENTS.has(lower)) attachment = token
+    else if (boxes.length < 2 && BOXES.has(lower)) boxes.push(token)
+    else if (!position && isPosition(token)) {
+      let end = index
+      while (end + 1 < tokens.length && isPosition(tokens[end + 1]!)) end++
+      position = backgroundPosition(tokens.slice(index, end + 1))
+      if (!position) return undefined
+      index = end
+      if (tokens[index + 1] === '/') {
+        const first = tokens[index + 2]
+        if (!first) return undefined
+        const lowerFirst = first.toLowerCase()
+        if (lowerFirst === 'cover' || lowerFirst === 'contain') {
+          size = first
+          index += 2
+        } else if (isSize(first)) {
+          const second = tokens[index + 3]
+          size = second && isSize(second) ? `${first} ${second}` : first
+          index += second && isSize(second) ? 3 : 2
+        } else return undefined
+      }
+    } else return undefined
+  }
+  if (!color && !image && !position && !repeat) return undefined
+  return [
+    color ?? 'transparent',
+    image ?? 'none',
+    position?.[0] ?? '0%',
+    position?.[1] ?? '0%',
+    size ?? 'auto',
+    repeat ?? 'repeat',
+    attachment ?? 'scroll',
+    boxes[0] ?? 'padding-box',
+    boxes[1] ?? boxes[0] ?? 'border-box',
+  ]
 }
 
 /** The `/`-separated lines of a grid placement shorthand, at most `max`. */
