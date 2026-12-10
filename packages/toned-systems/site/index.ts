@@ -107,7 +107,11 @@ export type SiteBrand<
   Fluid extends Record<string, string>,
   Grids extends Record<string, string>,
   Durations extends Record<string, number>,
-  Animations extends { animation: unknown; animations: unknown },
+  Animations extends {
+    animation: unknown
+    animations: unknown
+    tokens: unknown
+  },
   Media extends Record<string, `(${string})`>,
   States extends Record<string, string>,
   Contexts extends Record<string, ContextDeclaration> = {},
@@ -173,7 +177,7 @@ export function defineSiteSystem<
   const Grids extends Record<string, string>,
   const Durations extends Record<string, number>,
   // oxlint-disable-next-line typescript/no-explicit-any -- defineAnimations' result
-  const Animations extends { animation: any; animations: any },
+  const Animations extends { animation: any; animations: any; tokens: any },
   const Media extends Record<string, `(${string})`> = {},
   const States extends Record<string, string> = {},
   const Contexts extends Record<string, ContextDeclaration> = {},
@@ -400,7 +404,8 @@ export function defineSiteSystem<
         }
       },
     }),
-    animation: brand.animations.animation as Animations['animation'],
+    /** animation, with duration, delay, easing and reducedMotion beside it. */
+    ...(brand.animations.tokens as Animations['tokens']),
     /** Promote an overlay (grain, glow) to its own compositor layer. */
     layer: defineToken({
       values: ['own'],

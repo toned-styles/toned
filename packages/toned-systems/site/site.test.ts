@@ -242,6 +242,18 @@ describe('page behaviour', () => {
   })
 })
 
+describe('animation timing', () => {
+  test('a part can time its animation: duration, delay and easing beside it', () => {
+    expect(
+      run({ animation: 'fade', duration: 300, delay: 120, easing: 'ease-in' }),
+    ).toMatchObject({
+      animationDuration: '300ms',
+      animationDelay: '120ms',
+      animationTimingFunction: 'ease-in',
+    })
+  })
+})
+
 describe('typing', () => {
   test('brand names type-check and unknown names do not', () => {
     brand.stylesheet({
