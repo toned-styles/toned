@@ -218,7 +218,12 @@ describe('a subset build with animations', async () => {
     const ringed = moving.stylesheet({
       Root: { '::after': { animation: 'spin' } },
     })
-    const css = buildStyles(moving, { subset: { sheets: [ringed] } }).css
+    const built = buildStyles(moving, { subset: { sheets: [ringed] } })
+    const { css } = built
+    // The renderer keeps what the build recorded: it renders the sheet.
+    expect(() =>
+      createWebRenderer(moving, { manifest: built.manifest }).resolve(ringed),
+    ).not.toThrow()
     expect(css).toContain('mov-toned_spin')
     expect(css).toContain('@keyframes mov-toned_spin')
     expect(css).not.toContain('@keyframes mov-toned_rise')
