@@ -182,6 +182,13 @@ export function buildStyles<S extends TokenStyleDeclaration>(
         uses.states.filter((state) => !carriedStates.has(state)),
       ),
       parts: Object.freeze(parts.hashes),
+      ...(parts.shared.some((list) => list.length)
+        ? {
+            shared: Object.freeze(
+              parts.shared.map((list) => Object.freeze([...list])),
+            ),
+          }
+        : {}),
       ...(carried.size ? { carried: Object.freeze([...carried].sort()) } : {}),
       ...(carriedStates.size
         ? { carriedStates: Object.freeze([...carriedStates].sort()) }

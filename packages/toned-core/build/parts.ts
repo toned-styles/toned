@@ -57,6 +57,10 @@ const MAX_COMBINATIONS = 64
 export const partPrefix = (system: { id?: string }) =>
   `${system.id ? `${system.id}--` : 'toned-'}_p`
 
+/** The class prefix of a condition several compiled parts share. */
+export const sharePrefix = (system: { id?: string }) =>
+  `${system.id ? `${system.id}--` : 'toned-'}_q`
+
 /** A compiled part's class: the prefix and the part's place in the build's
  *  parts list. The CSS and the manifest come from one build, so a
  *  page must load the CSS of the build that rendered it. */
@@ -671,7 +675,11 @@ function partRules(
  *  provider itself: a descendant branch inside the part's own `:where()`
  *  (`.p.p:where(.cx *)`) made Chrome restyle the whole page whenever any
  *  node under a `:has()` provider changed. */
-function writeParts(names: readonly string[], parts: readonly PartRules[]) {
+function writeParts(
+  names: readonly string[],
+  parts: readonly PartRules[],
+  shareName: (group: number) => string,
+): { css: string; shared: readonly (readonly number[])[] } {
   const selector = (
     members: readonly string[],
     where = '',
@@ -721,15 +729,32 @@ function writeParts(names: readonly string[], parts: readonly PartRules[]) {
       }
     }
   })
-  return [
-    ...[...bases].map(([body, members]) => `${selector(members)}{${body}}`),
-    ...groups.map(({ at, where, within, body, members }) =>
-      at.reduceRight(
-        (rule, wrap) => `${wrap}{${rule}}`,
-        `${selector(members, where, within)}{${body}}`,
-      ),
-    ),
-  ].join('\n')
+  // A condition two or more parts hold is written once, under a class of its
+  // own that each of their elements carries: its selector stays one doubled
+  // class however many parts share it, and its place in the list keeps every
+  // part's order. A part's own condition keeps the part's class.
+  const shared: number[][] = parts.map(() => [])
+  const place = new Map(names.map((name, index) => [name, index]))
+  let count = 0
+  const rules = groups.map(({ at, where, within, body, members }) => {
+    let named = members
+    if (members.length > 1) {
+      const group = count++
+      for (const member of members) shared[place.get(member)!]!.push(group)
+      named = [shareName(group)]
+    }
+    return at.reduceRight(
+      (rule, wrap) => `${wrap}{${rule}}`,
+      `${selector(named, where, within)}{${body}}`,
+    )
+  })
+  return {
+    css: [
+      ...[...bases].map(([body, members]) => `${selector(members)}{${body}}`),
+      ...rules,
+    ].join('\n'),
+    shared,
+  }
 }
 
 function* variantAxes(
@@ -784,6 +809,8 @@ export function compileParts(
 ): {
   hashes: readonly string[]
   css: string
+  /** For each part, the shared condition classes it carries. */
+  shared: readonly (readonly number[])[]
   /** The classes compiled parts carry. */
   carried: ReadonlySet<string>
   /** The classes a rendering leaves on its element. */
@@ -855,15 +882,19 @@ export function compileParts(
   // order the sheets render them in keeps like rules together, which
   // compresses far better than a hash order.
   const hashes = [...rules.keys()]
+  const shares = sharePrefix(system)
+  const { css, shared } = writeParts(
+    hashes.map((_, index) => `.${partClass(prefix, index)}`),
+    hashes.map((hash) => {
+      const { style, body, known } = rules.get(hash)!
+      return partRules(style, toggles, body, known)
+    }),
+    (group) => `.${partClass(shares, group)}`,
+  )
   return {
     hashes,
-    css: writeParts(
-      hashes.map((_, index) => `.${partClass(prefix, index)}`),
-      hashes.map((hash) => {
-        const { style, body, known } = rules.get(hash)!
-        return partRules(style, toggles, body, known)
-      }),
-    ),
+    css,
+    shared,
     carried: carriedClasses,
     loose,
     capped,

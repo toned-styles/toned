@@ -7,8 +7,13 @@ import { buildStyles } from './index.ts'
 import { foldableAtoms } from './parts.ts'
 
 /** The rules that reach one part, a rule it shares read as its own: only
- *  that part's selector from the rule's list. */
-function ownRules(css: string, name: string): string {
+ *  that part's selector from the rule's list, and a rule under a shared
+ *  condition class it carries spelled with the part's class. */
+function ownRules(
+  css: string,
+  name: string,
+  shared: readonly string[] = [],
+): string {
   const members = (list: string) => {
     const out: string[] = []
     let depth = 0
@@ -30,9 +35,16 @@ function ownRules(css: string, name: string): string {
         /^((?:@[^{]*\{)*)([^{]*)(\{.*)$/.exec(line) ?? []
       // A part is the subject of its own selectors, on its own or under a
       // provider (`:where(.cx) .p.p`, `:where(.cx).p.p`).
-      const own = members(list).filter((member) =>
-        new RegExp(`(^|[\\s)])\\.${name}\\.${name}(?![\\w-])`).test(member),
-      )
+      const own = members(list)
+        .map((member) =>
+          shared.reduce(
+            (spelt, group) => spelt.replaceAll(`.${group}`, `.${name}`),
+            member,
+          ),
+        )
+        .filter((member) =>
+          new RegExp(`(^|[\\s)])\\.${name}\\.${name}(?![\\w-])`).test(member),
+        )
       return own.length ? `${wraps}${own.join(',')}${rest}` : ''
     })
     .filter(Boolean)
@@ -189,7 +201,15 @@ describe('a compiled part writes its conditions as native CSS', () => {
   const part = (
     name: 'Root' | 'Faq' | 'Mark' | 'Card' | 'Wash' | 'Tint' | 'Glow' | 'Fade',
   ) => resolved[name].className!.split(' ').find((c) => c.startsWith('nt--_p'))!
-  const rules = (name: string) => ownRules(subset.css, name)
+  const rules = (name: string) =>
+    ownRules(
+      subset.css,
+      name,
+      Object.values(resolved)
+        .map(({ className = '' }) => className.split(' '))
+        .find((classes) => classes.includes(name))!
+        .filter((c) => c.startsWith('nt--_q')),
+    )
 
   it('writes each condition as a rule after the base declarations, in the order the chain read them', () => {
     const root = part('Root')
@@ -213,11 +233,13 @@ describe('a compiled part writes its conditions as native CSS', () => {
     }
   })
 
-  it('carries its atoms: the element keeps only its markers and the part class', () => {
+  it('carries its atoms: the element keeps only its markers, the part class and the conditions it shares', () => {
     const card = part('Card')
-    expect(resolved.Card.className!.split(' ').sort()).toEqual(
+    const classes = resolved.Card.className!.split(' ')
+    expect(classes.filter((c) => !c.startsWith('nt--_q')).sort()).toEqual(
       ['_', 'nt--_cx_card', card].sort(),
     )
+    expect(classes.filter((c) => c.startsWith('nt--_q'))).not.toHaveLength(0)
     expect(resolved.Card.style).toEqual({})
     const self = `.${card}.${card}`
     expect(rules(card)).toContain(`${self}{opacity:0;gap:4px}`)
@@ -532,29 +554,50 @@ describe('parts that share a condition', () => {
   const resolved = createWebRenderer(sh, { manifest: subset.manifest }).resolve(
     sheet,
   )
+  const classes = (name: 'A' | 'B' | 'C' | 'D') =>
+    resolved[name].className!.split(' ')
   const part = (name: 'A' | 'B' | 'C' | 'D') =>
-    resolved[name].className!.split(' ').find((c) => c.startsWith('sh--_p'))!
+    classes(name).find((c) => c.startsWith('sh--_p'))!
+  const shared = (...names: ('A' | 'B' | 'C' | 'D')[]) =>
+    classes(names[0]!).filter(
+      (c) =>
+        c.startsWith('sh--_q') &&
+        names.every((name) => classes(name).includes(c)),
+    )
   const lines = subset.css.split('\n')
-  const ruleOf = (name: string, condition: string) =>
+  /** The rule for a condition that reaches this part: one naming its own
+   *  class or a shared class it carries. */
+  const ruleOf = (name: 'A' | 'B' | 'C' | 'D', condition: string) =>
     lines.findIndex(
       (line) =>
-        line.includes(condition) && new RegExp(`\\.${name}[,.)]`).test(line),
+        line.includes(condition) &&
+        classes(name).some(
+          (c) =>
+            /^sh--_[pq]/.test(c) && new RegExp(`\\.${c}[,.):{]`).test(line),
+        ),
     )
 
-  it('writes a condition they share once, naming every part, with the specificity each part has alone', () => {
-    const [a, b, c] = [part('A'), part('B'), part('C')]
-    // A plain list of doubled classes, not `:is(…):is(…)`: a browser files a
-    // rule by its last compound's class, and one `:is()` of several is filed
-    // with the rules it tries on every element.
-    const on = [a, b, c].map((p) => `.${p}.${p}:where([data-on])`).join(',')
-    expect(lines).toContain(`${on}{opacity:1}`)
-    expect(lines).toContain(
-      `@media (min-width: 768px){.${a}.${a},.${b}.${b}{gap:12px}}`,
-    )
+  it('writes a condition they share once, under one class every sharing part carries, with the specificity each part has alone', () => {
+    const [on] = shared('A', 'B', 'C')
+    const md = shared('A', 'B').find((c) => !classes('C').includes(c))
+    expect(on).toBeDefined()
+    expect(md).toBeDefined()
+    expect(on).not.toBe(md)
+    // One doubled class, as a part's own rule has: the rule names it, not
+    // every part, so its selector stays as short with a hundred parts as with one.
+    expect(lines).toContain(`.${on}.${on}:where([data-on]){opacity:1}`)
+    expect(lines).toContain(`@media (min-width: 768px){.${md}.${md}{gap:12px}}`)
+    expect(classes('D')).not.toContain(on)
+    expect(classes('C')).not.toContain(md)
     expect(subset.css).not.toContain(':is(')
     expect(
       lines.filter((line) => line.includes('[data-on]){opacity:1}')),
     ).toHaveLength(2)
+  })
+
+  it('names a condition only one part has by that part', () => {
+    const d = part('D')
+    expect(subset.css).toContain(`.${d}.${d}:where([data-on]){opacity:1}`)
   })
 
   it('keeps each part’s rules in its own order, after its base rule', () => {
@@ -562,10 +605,9 @@ describe('parts that share a condition', () => {
       const id = part(name)
       const base = lines.findIndex((line) => line.startsWith(`.${id}.${id}{`))
       expect(base, name).toBeGreaterThanOrEqual(0)
-      expect(ruleOf(id, '[data-on]'), name).toBeGreaterThan(base)
+      expect(ruleOf(name, '[data-on]'), name).toBeGreaterThan(base)
     }
-    const [c, d] = [part('C'), part('D')]
-    expect(ruleOf(c, '[data-on]')).toBeLessThan(ruleOf(c, '[data-off]'))
-    expect(ruleOf(d, '[data-off]')).toBeLessThan(ruleOf(d, '[data-on]'))
+    expect(ruleOf('C', '[data-on]')).toBeLessThan(ruleOf('C', '[data-off]'))
+    expect(ruleOf('D', '[data-off]')).toBeLessThan(ruleOf('D', '[data-on]'))
   })
 })

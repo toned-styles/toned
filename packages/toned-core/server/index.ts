@@ -18,6 +18,7 @@ import {
   partHash,
   partMarkers,
   partPrefix,
+  sharePrefix,
 } from '../build/parts.ts'
 import { assertPlanInSubset } from '../build/subset.ts'
 import {
@@ -164,6 +165,13 @@ export function createRenderer<S extends TokenStyleDeclaration>(
               ...(sourceManifest.subset.parts
                 ? { parts: [...sourceManifest.subset.parts] }
                 : {}),
+              ...(sourceManifest.subset.shared
+                ? {
+                    shared: sourceManifest.subset.shared.map((list) => [
+                      ...list,
+                    ]),
+                  }
+                : {}),
               ...(sourceManifest.subset.carried
                 ? { carried: [...sourceManifest.subset.carried] }
                 : {}),
@@ -249,6 +257,14 @@ export function createRenderer<S extends TokenStyleDeclaration>(
       ? new Map(manifest.subset.parts.map((hash, index) => [hash, index]))
       : undefined
   const prefix = partPrefix(system)
+  const shared = compiledParts && manifest?.subset?.shared
+  const sharedPrefix = sharePrefix(system)
+  /** A part's class, and the classes of the conditions it shares. */
+  const partClasses = (index: number) =>
+    [
+      partClass(prefix, index),
+      ...(shared?.[index] ?? []).map((group) => partClass(sharedPrefix, group)),
+    ].join(' ')
   // An atom only compiled parts carry has no rule of its own: a rendering
   // the build never compiled that needs one would lose its style.
   const carried =
@@ -281,7 +297,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
       return {
         className: [
           ...partMarkers(props.className ?? '', system.id),
-          partClass(prefix, compiledParts!.get(carrying)!),
+          partClasses(compiledParts!.get(carrying)!),
         ].join(' '),
         style: EMPTY_STYLE,
       }
@@ -289,7 +305,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
     loose(props)
     return {
       className:
-        `${props.className ?? ''} ${partClass(prefix, compiledParts!.get(hash)!)}`.trim(),
+        `${props.className ?? ''} ${partClasses(compiledParts!.get(hash)!)}`.trim(),
       style: EMPTY_STYLE,
     }
   }
