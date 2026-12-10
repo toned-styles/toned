@@ -1675,5 +1675,6 @@ document.querySelector('#finishes').innerHTML = ['a', 'b'].map((f) => \`<label c
   expect(files['effects.js']).toContain(
     '<span class="${tonedBuilt(\'box\')}" data-hook="box">',
   )
-  expect(files['public/grain.js'] ?? '').toContain("g.className = 'grain box'")
+  // The script that styles its own names is served as it was.
+  expect(files['public/grain.js']).toBeUndefined()
 })

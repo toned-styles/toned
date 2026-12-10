@@ -1276,17 +1276,23 @@ export function scriptSelectorClasses(code: Scripts): Set<string> {
 
 /**
  * Each selector's `.name` for a hook in `hooks` rewritten as the attribute the
- * markup carries instead, `[data-hook~=name]`. Everything else is left byte
- * for byte.
+ * markup carries instead, `[data-hook~=name]`. A name the script styles
+ * itself is its own and stays. Everything else is left byte for byte.
  */
 export function hookScriptClasses(
   code: string,
   hooks: ReadonlySet<string>,
+  own = scriptOwnClasses(code),
 ): string {
   let out = ''
   let at = 0
   for (const place of classPlaces(code)) {
-    if (place.kind !== 'selector' || !hooks.has(place.name)) continue
+    if (
+      place.kind !== 'selector' ||
+      !hooks.has(place.name) ||
+      own.has(place.name)
+    )
+      continue
     out += `${code.slice(at, place.start - 1)}[data-hook~=${place.name}]`
     at = place.end
   }

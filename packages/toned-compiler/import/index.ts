@@ -943,8 +943,18 @@ export function emitPage(
       if (effect.code) effect.code = hookScriptClasses(effect.code, hookClasses)
     for (const [line, code] of inlineHead)
       inlineHead.set(line, hookScriptClasses(code, hookClasses))
-    for (const [src, code] of externalCode)
-      externalCode.set(src, hookScriptClasses(code, hookClasses))
+    for (const script of external) {
+      const code = externalCode.get(script.src)
+      if (code !== undefined)
+        externalCode.set(
+          script.src,
+          hookScriptClasses(
+            code,
+            hookClasses,
+            scriptOwnClasses(script.text ?? code),
+          ),
+        )
+    }
     const unplaced = (origin: string, code: string, firstLine: number) => {
       for (const { line, name } of unplacedClassMentions(code, hookClasses))
         unrewritten.push({
