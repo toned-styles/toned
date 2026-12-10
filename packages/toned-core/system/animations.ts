@@ -32,6 +32,7 @@ import type {
 import { isAnimationDefinition } from '../types/tokens.ts'
 import { serializeCssValue } from '../utils/css-value.ts'
 import { camelToKebab } from '../utils/css.ts'
+import { valueClassName } from '../utils/value-class.ts'
 
 /** The media condition toned owns for reduced motion. */
 export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
@@ -265,6 +266,29 @@ export function animationTokens(
         animations: animations as Record<string, AnimationDefinition>,
       }
     : undefined
+}
+
+/**
+ * The animations a subset build plays: those whose `animation` token value
+ * (`rise`, or an override `rise~keep`) is among the atoms its sheets use.
+ * Every other animation's keyframes and reduced-motion forms stay out.
+ */
+export function playedAnimations(
+  animations: Readonly<Record<string, AnimationInput>>,
+  tokens: Readonly<Record<string, unknown>> | undefined,
+  atoms: ReadonlySet<string>,
+): Record<string, AnimationInput> {
+  const key = animationTokens(tokens, animations)?.keys.animation
+  const values = new Set<string>()
+  if (key)
+    for (const atom of atoms)
+      if (atom.startsWith(`${key}_`))
+        values.add(atom.slice(key.length + 1).split('~')[0]!)
+  return Object.fromEntries(
+    Object.entries(animations).filter(([name]) =>
+      values.has(valueClassName(name)),
+    ),
+  )
 }
 
 /** The token value a part's override folds into: `pulse~keep`. */

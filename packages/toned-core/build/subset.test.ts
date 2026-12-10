@@ -108,3 +108,51 @@ describe('a subset build', () => {
     )
   })
 })
+
+describe('a subset build with animations', async () => {
+  const { defineAnimations } = await import('../system/index.ts')
+  const motion = defineAnimations({
+    rise: {
+      keyframes: { from: { opacity: 0 }, to: { opacity: 1 } },
+      duration: 100,
+      reducedMotion: 'end',
+    },
+    sweep: {
+      keyframes: { from: { opacity: 0 }, to: { opacity: 1 } },
+      duration: 100,
+      timeline: 'view()',
+      reducedMotion: 'none',
+    },
+    spin: {
+      keyframes: { '50%': { opacity: 0.5 }, to: { opacity: 1 } },
+      duration: 100,
+      reducedMotion: { at: '50%' },
+    },
+  })
+  const moving = defineSystem({
+    id: 'mov',
+    tokens: { ...motion.tokens },
+    conditions: { animations: motion.animations },
+  })
+  const sheet = moving.stylesheet({ Root: { animation: 'rise' } })
+  const full = buildStyles(moving)
+  const subset = buildStyles(moving, { subset: { sheets: [sheet] } })
+
+  it('writes the keyframes and reduced-motion forms of only the animations its sheets play', () => {
+    for (const name of ['rise', 'sweep', 'spin'])
+      expect(full.css).toContain(`@keyframes mov-toned_${name}`)
+    expect(subset.css).toContain('@keyframes mov-toned_rise')
+    expect(subset.css).not.toContain('mov-toned_sweep')
+    expect(subset.css).not.toContain('mov-toned_spin')
+    expect(subset.css).not.toContain('@supports (animation-timeline')
+  })
+
+  it('keeps an animation a part plays under its own reduced-motion override', () => {
+    const overridden = moving.stylesheet({
+      Root: { animation: 'spin', reducedMotion: 'keep' },
+    })
+    const css = buildStyles(moving, { subset: { sheets: [overridden] } }).css
+    expect(css).toContain('@keyframes mov-toned_spin')
+    expect(css).not.toContain('mov-toned_rise')
+  })
+})

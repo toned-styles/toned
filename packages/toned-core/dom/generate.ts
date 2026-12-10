@@ -8,7 +8,7 @@ import {
   resolveConfiguredToken,
 } from '../core/resolve.ts'
 import { SHORTHANDS } from '../core/shorthands.ts'
-import { animationCss } from '../system/animations.ts'
+import { animationCss, playedAnimations } from '../system/animations.ts'
 import { type Contexts, contextCss } from '../system/contexts.ts'
 import { namespaceCss } from '../system/namespace.ts'
 import { responsivePairs } from '../system/responsive.ts'
@@ -298,7 +298,12 @@ export function generate<const S extends TokenStyleDeclaration>(
   // Named animations and their reduced-motion behaviour, from the
   // declaration alone (system/animations.ts). The `.animation_<name>` classes
   // come from the `animation` token through the ordinary token loop below.
-  if (animations) styles += animationCss(animations)
+  if (animations)
+    styles += animationCss(
+      opts?.subset
+        ? playedAnimations(animations, system, opts.subset.atoms)
+        : animations,
+    )
 
   {
     // Interaction state toggles exist independently of viewport breakpoints.
