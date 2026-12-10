@@ -152,6 +152,7 @@ export type SiteBrand<
   Properties extends DeclaredProperties = {},
   Parameters extends DeclaredParameters = {},
   Steps extends readonly number[] = [],
+  Backgrounds extends Record<string, string> = {},
 > = {
   id: string
   colors: Colors
@@ -205,7 +206,18 @@ export type SiteBrand<
    * size and margin token, so a page's exact lengths stay exact.
    */
   steps?: Steps
+  /**
+   * Named background images: the page's gradients and pictures
+   * (`glow: 'radial-gradient(…)'`). `bg` sets the `background` shorthand,
+   * `bgImage` only the image, so each glow is a named brand decision.
+   */
+  backgrounds?: Backgrounds
 }
+
+/** CSS colours every site has beside its brand colours. */
+export const COLOR_KEYWORDS = ['transparent', 'currentColor'] as const
+/** SVG paints add `none`, which no CSS colour property takes. */
+export const PAINT_KEYWORDS = ['none', ...COLOR_KEYWORDS] as const
 
 /** A 1px solid rule on one side, or on every side, or none. */
 const hairline = (side: 'border' | 'borderTop' | 'borderBottom') =>
@@ -240,6 +252,7 @@ export function defineSiteSystem<
   const Properties extends DeclaredProperties = {},
   const Parameters extends DeclaredParameters = {},
   const Steps extends readonly number[] = [],
+  const Backgrounds extends Record<string, string> = {},
 >(
   brand: SiteBrand<
     Colors,
@@ -259,7 +272,8 @@ export function defineSiteSystem<
     Variables,
     Properties,
     Parameters,
-    Steps
+    Steps,
+    Backgrounds
   >,
 ) {
   type Color = Colors[number]
@@ -295,10 +309,15 @@ export function defineSiteSystem<
         ),
     })
 
-  const paint = (field: keyof CSSProperties) =>
+  const paint = <const K extends readonly string[]>(
+    field: keyof CSSProperties,
+    keywords: K,
+  ) =>
     defineToken({
-      values: brand.colors as readonly Color[],
-      resolve: (value) => ({ [field]: `var(--color-${value})` }),
+      values: [...brand.colors, ...keywords] as readonly (Color | K[number])[],
+      resolve: (value) => ({
+        [field]: keywords.includes(value) ? value : `var(--color-${value})`,
+      }),
       alphaChannel: [field],
     })
 
@@ -451,11 +470,23 @@ export function defineSiteSystem<
     }),
 
     // Paint.
-    bgColor: paint('backgroundColor'),
-    textColor: paint('color'),
-    borderColor: paint('borderColor'),
-    svgFill: paint('fill'),
-    svgStroke: paint('stroke'),
+    bgColor: paint('backgroundColor', COLOR_KEYWORDS),
+    textColor: paint('color', COLOR_KEYWORDS),
+    borderColor: paint('borderColor', COLOR_KEYWORDS),
+    svgFill: paint('fill', PAINT_KEYWORDS),
+    svgStroke: paint('stroke', PAINT_KEYWORDS),
+    bg: record(
+      { none: 'none', ...brand.backgrounds } as { none: string } & Backgrounds,
+      (b) => ({
+        background: b as string,
+      }),
+    ),
+    bgImage: record(
+      { none: 'none', ...brand.backgrounds } as { none: string } & Backgrounds,
+      (b) => ({
+        backgroundImage: b as string,
+      }),
+    ),
     borderWidth: hairline('border'),
     borderTopWidth: hairline('borderTop'),
     borderBottomWidth: hairline('borderBottom'),
@@ -465,7 +496,13 @@ export function defineSiteSystem<
     elevation: record({ none: 'none', ...brand.shadows }, (s) => ({
       boxShadow: s as string,
     })),
-    material: record(brand.materials, (m) => m as Declarations),
+    material: record(
+      {
+        none: { backdropFilter: 'none', WebkitBackdropFilter: 'none' },
+        ...brand.materials,
+      } as { none: Declarations } & Materials,
+      (m) => m as Declarations,
+    ),
     typeRole: record(brand.type, (t) => t as unknown as Declarations),
 
     // Motion.

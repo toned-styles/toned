@@ -177,3 +177,24 @@ test('exact: no token sits any distance from its value, and the brand carries th
   ).toMatchObject({ kind: 'token', prop: 'textColor' })
   expect(files['brand.ts']).toMatch(/\n  steps: \[[^\]]+\],/)
 })
+
+test('a gradient becomes a named brand background the sketch names', () => {
+  const { files, report } = importPage({
+    page: 'glow.html',
+    html: `<!doctype html><html><head><style>
+.glow { background: radial-gradient(closest-side, #fff, transparent) no-repeat }
+.ring circle { fill: none; stroke: currentColor }
+</style></head><body><section class="glow"><svg class="ring"><circle r="4"/></svg></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['brand.ts']).toContain(
+    "  backgrounds: {\n    'bg-1': 'radial-gradient(closest-side, #fff, transparent) no-repeat',\n  },",
+  )
+  expect(
+    report.declarations.map((d) =>
+      d.outcome.kind === 'token'
+        ? `${d.outcome.prop}=${d.outcome.token}`
+        : 'raw',
+    ),
+  ).toEqual(['bg=bg-1', 'svgFill=none', 'svgStroke=currentColor'])
+})

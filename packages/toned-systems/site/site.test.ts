@@ -22,6 +22,9 @@ const brand = defineSiteSystem({
   properties: { translate: ['0 -4px', '-50% 0'], visibility: ['hidden'] },
   parameters: { '--i': 'number', '--c': ['#46677A', '#8FAABA'] },
   steps: [0.25, 3.5],
+  backgrounds: {
+    glow: 'radial-gradient(closest-side, #fff, transparent)',
+  },
   animations: defineAnimations({
     fade: {
       keyframes: { from: { opacity: '0' }, to: { opacity: '1' } },
@@ -286,6 +289,37 @@ describe('declared properties', () => {
         properties: { display: ['contents'] },
       }),
     ).toThrow(/display is a site token/)
+  })
+})
+
+describe('paint keywords and backgrounds', () => {
+  test('colours take transparent and currentColor; SVG paints also take none', () => {
+    expect(brand.tokens.svgFill.values).toEqual(
+      expect.arrayContaining(['paper', 'none', 'transparent', 'currentColor']),
+    )
+    expect(run({ svgFill: 'none', svgStroke: 'currentColor' })).toEqual({
+      fill: 'none',
+      stroke: 'currentColor',
+    })
+    expect(brand.tokens.bgColor.values).not.toContain('none')
+    expect(run({ bgColor: 'transparent' })).toEqual({
+      backgroundColor: 'transparent',
+    })
+  })
+
+  test('a brand names its gradients and images; bg sets the shorthand, bgImage the image', () => {
+    expect(brand.tokens.bg.values).toEqual(['none', 'glow'])
+    expect(run({ bg: 'glow' })).toEqual({
+      background: 'radial-gradient(closest-side, #fff, transparent)',
+    })
+    expect(run({ bg: 'none' })).toEqual({ background: 'none' })
+    expect(run({ material: 'none' })).toEqual({
+      backdropFilter: 'none',
+      WebkitBackdropFilter: 'none',
+    })
+    expect(run({ bgImage: 'glow' })).toEqual({
+      backgroundImage: 'radial-gradient(closest-side, #fff, transparent)',
+    })
   })
 })
 

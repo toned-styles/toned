@@ -67,6 +67,11 @@ export interface Vocabulary {
    * tolerance of: `defineSiteSystem`'s `steps`. Negative ones are margins.
    */
   steps?: number[]
+  /**
+   * Named gradients and images, `defineSiteSystem`'s `backgrounds`: `bg`
+   * names a `background` shorthand, `bgImage` a `background-image`.
+   */
+  backgrounds?: Record<string, string>
   /** How far a value may sit from its token; zero keeps every value exact. */
   tolerance?: Tolerance
 }
@@ -126,6 +131,16 @@ const PAINT: Record<string, string> = {
   fill: 'svgFill',
   stroke: 'svgStroke',
 }
+/** The site's background tokens, by the property a page wrote. */
+const BACKGROUNDS: Record<string, string> = {
+  background: 'bg',
+  backgroundImage: 'bgImage',
+}
+const isImage = (value: string) => /gradient\(|url\(/.test(value)
+/** CSS colours every paint takes; SVG paints also take `none`. */
+const COLOR_KEYWORDS = new Set(['transparent', 'currentColor'])
+const SVG_PAINTS = new Set(['fill', 'stroke'])
+
 const BORDERS: Record<string, string> = {
   border: 'borderWidth',
   borderTop: 'borderTopWidth',
@@ -475,6 +490,18 @@ export function buildVocabulary(
   ))
     materials[`material-${++materialIndex}`] = raw
 
+  // Backgrounds: every gradient or image, exactly as written.
+  const backgrounds: Record<string, string> = {}
+  let backgroundIndex = 0
+  for (const [raw] of tally(
+    live.flatMap((use) =>
+      BACKGROUNDS[use.property] && isImage(use.value)
+        ? [squash(use.value)]
+        : [],
+    ),
+  ))
+    backgrounds[`bg-${++backgroundIndex}`] = raw
+
   // Durations: the most used is `base`.
   const durationUses = live.flatMap((use) => {
     if (use.property === 'transition')
@@ -570,6 +597,7 @@ export function buildVocabulary(
   return {
     ...(steps.size ? { steps: [...steps].sort((a, b) => a - b) } : {}),
     ...(tolerance === T ? {} : { tolerance }),
+    ...(backgroundIndex ? { backgrounds } : {}),
     colors,
     alphas,
     fonts,
@@ -736,6 +764,26 @@ export function classify(
   if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value))
     return { kind: 'raw', reason: `CSS-wide keyword ${value} has no token` }
 
+  const background = BACKGROUNDS[property] && isImage(value)
+  if (background) {
+    const name = Object.keys(vocab.backgrounds ?? {}).find(
+      (key) => vocab.backgrounds![key] === value,
+    )
+    if (name) return token(BACKGROUNDS[property]!, { token: name })
+  }
+  if (BACKGROUNDS[property] && value === 'none')
+    return token(BACKGROUNDS[property]!, { token: 'none' })
+  if (
+    PAINT[property] &&
+    (COLOR_KEYWORDS.has(value) ||
+      (value === 'none' && SVG_PAINTS.has(property)))
+  )
+    return token(PAINT[property]!, { token: value })
+
+  // An SVG paint server (`url(#grad)`) is markup's, so the brand declares it.
+  if (SVG_PAINTS.has(property) && value.startsWith('url('))
+    return { kind: 'raw', reason: `no site token for ${property}` }
+
   if (PAINT[property]) {
     const hit = nearestColor(vocab, value)
     if (!hit) {
@@ -875,6 +923,7 @@ export function classify(
   }
 
   if (/^(Webkit)?[bB]ackdropFilter$/.test(property)) {
+    if (value === 'none') return token('material', { token: 'none' })
     const name = Object.keys(vocab.materials).find(
       (key) => vocab.materials[key] === value,
     )

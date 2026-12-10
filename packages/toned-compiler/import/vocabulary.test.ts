@@ -242,3 +242,33 @@ test('exact: values a rounding would merge keep their own names', () => {
   )
   expect(v.radii).toEqual({ r2: '2px', 'r2.5': '2.5px' })
 })
+
+test('paint keywords are tokens; gradients and images are named brand backgrounds', () => {
+  const glow = 'radial-gradient(closest-side, #fff, transparent) no-repeat'
+  const page = [
+    decl('fill', 'none'),
+    decl('stroke', 'currentColor'),
+    decl('backgroundColor', 'transparent'),
+    decl('background', glow),
+    decl('backgroundImage', 'url(/a.jpg)'),
+    decl('background', glow),
+    decl('fill', 'url(#tmpg)'),
+    decl('background', 'none'),
+    decl('backdropFilter', 'none'),
+  ]
+  const v = buildVocabulary(page, root)
+  expect(v.backgrounds).toEqual({ 'bg-1': glow, 'bg-2': 'url(/a.jpg)' })
+  const roles = rolesByRule(page, v)
+  expect(page.map((u) => nameIn(v)(u.property, u.value))).toEqual([
+    'svgFill=none',
+    'svgStroke=currentColor',
+    'bgColor=transparent',
+    'bg=bg-1',
+    'bgImage=bg-2',
+    'bg=bg-1',
+    'raw: no site token for fill',
+    'bg=none',
+    'material=none',
+  ])
+  expect(declaredProperties(page, v, roles)).toEqual({ fill: ['url(#tmpg)'] })
+})
