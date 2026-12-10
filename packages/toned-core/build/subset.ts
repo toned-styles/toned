@@ -9,10 +9,10 @@ import { valueClassName } from '../utils/value-class.ts'
  * written as atomic classes (`gap_4`) and the pseudo element fields their
  * blocks set (`after:content`), and the pseudo and declared states whose
  * toggles their condition chains read (`hover`, `open`, `src-open`), and the
- * colour tokens they wash with an alpha (`bgColor` for `'ink/50'`), and the
+ * colour values they wash with an alpha (`bgColor_ink` for `'ink/50'`), and the
  * named media conditions they read (`wide`). A subset
  * build writes only these, and plain colour rules for every other colour
- * token; the full build writes everything the declaration can produce.
+ * value; the full build writes everything the declaration can produce.
  */
 export interface BuildSubset {
   readonly atoms: readonly string[]
@@ -93,9 +93,9 @@ function* planUses(
       const part = operation.origin.part
       yield {
         kind: 'alpha',
-        key: operation.token,
+        key: `${operation.token}_${valueClassName(alpha.base)}`,
         part,
-        label: `an alpha on '${operation.token}'`,
+        label: `an alpha on ${operation.token} '${String(alpha.base)}'`,
       }
       // A listed step is a class; any other alpha is an inline parameter.
       if ((config.alphaSteps ?? DEFAULT_ALPHA_STEPS).includes(alpha.alpha)) {

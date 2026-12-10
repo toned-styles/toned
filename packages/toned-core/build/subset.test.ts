@@ -233,16 +233,18 @@ describe('a subset build with alpha colours', () => {
   })
   const sheet = painted.stylesheet({
     Root: { bgColor: 'red/50', textColor: 'blue' },
+    Plain: { bgColor: 'blue' },
   } as never)
   const full = buildStyles(painted)
   const subset = buildStyles(painted, { subset: { sheets: [sheet] } })
 
-  it('writes the alpha machinery only for the colours its sheets wash', () => {
+  it('writes the alpha machinery only for the colour values its sheets wash', () => {
     for (const used of [
       'color-mix(in oklab, red calc(var(--al-toned-alpha-background-color',
       '@property --al-toned-alpha-background-color',
       '.al--bgColor\\$50{',
       '.al--textColor_blue{color:blue;}',
+      '.al--bgColor_blue{background-color:blue;}',
     ])
       expect(subset.css).toContain(used)
     for (const unused of [
@@ -253,7 +255,7 @@ describe('a subset build with alpha colours', () => {
       expect(full.css).toContain(unused)
       expect(subset.css).not.toContain(unused)
     }
-    expect(subset.manifest.subset?.alphas).toEqual(['bgColor'])
+    expect(subset.manifest.subset?.alphas).toEqual(['bgColor_red'])
   })
 
   it('refuses a sheet that washes a colour the subset left plain', () => {
@@ -266,6 +268,18 @@ describe('a subset build with alpha colours', () => {
         tokens: {},
       }).resolve(other),
     ).toThrow(/alpha.*textColor.*left out/)
+  })
+
+  it('refuses a sheet that washes a value the subset left plain, though it washes another', () => {
+    const other = painted.stylesheet({
+      Root: { bgColor: 'blue/50' },
+    } as never)
+    expect(() =>
+      createWebRenderer(painted, {
+        manifest: subset.manifest,
+        tokens: {},
+      }).resolve(other),
+    ).toThrow(/alpha on bgColor 'blue'.*left out/)
   })
 })
 

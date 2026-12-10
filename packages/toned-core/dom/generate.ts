@@ -483,10 +483,15 @@ export function generate<const S extends TokenStyleDeclaration>(
 
     const authoredAlphaChannel = (token as { alphaChannel?: readonly string[] })
       .alphaChannel
-    // A subset whose sheets never wash this token writes its colours plain:
-    // no parameter can reach them.
+    // A subset writes a colour plain unless its sheets wash that value: no
+    // parameter can reach it. `washes` holds the token's washed value classes.
+    const washes = opts?.subset
+      ? new Set(
+          [...opts.subset.alphas].filter((wash) => wash.startsWith(`${key}_`)),
+        )
+      : undefined
     const alphaChannel =
-      authoredAlphaChannel && (!opts?.subset || opts.subset.alphas.has(key))
+      authoredAlphaChannel && (!washes || washes.size)
         ? resolveAlphaChannels(authoredAlphaChannel, {
             ...layout,
             canonicalFields: !!opts?.id,
@@ -550,7 +555,11 @@ export function generate<const S extends TokenStyleDeclaration>(
         // An alpha-capable colour routes through relative colour syntax with
         // its non-inheriting parameter, so `.bgColor$50` (or an inline
         // parameter) can wash it without a token x alpha rule explosion.
-        if (alphaChannel?.includes(cssProp) && alphaWrappable(cssValue)) {
+        if (
+          alphaChannel?.includes(cssProp) &&
+          (!washes || washes.has(`${key}_${valueClassName(value)}`)) &&
+          alphaWrappable(cssValue)
+        ) {
           alphaProps.add(cssProp)
           // Keep an ordinary color when the browser cannot parse relative
           // colors. color-mix preserves source alpha and the modifier on
