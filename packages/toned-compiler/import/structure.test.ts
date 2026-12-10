@@ -295,3 +295,25 @@ test('branches that each hold an !important value keep their order', () => {
     ':nth-child(3)',
   ])
 })
+
+test('a context found by position is provided by the elements that hold its readers', () => {
+  const sheet = `.dots [aria-current="true"] i { opacity: 1 }`
+  const page = `<!doctype html><html><body>
+<section class="hero"><div class="dots">
+<button aria-current="true"><i></i></button><button><i></i></button><span>x</span>
+</div></section>
+<script>document.querySelector('button').setAttribute('aria-current', 'true')</script>
+</body></html>`
+  const { result } = setup(sheet, page)
+  const [hero] = result.sections
+  expect(hero!.contexts).toEqual({
+    'dots-aria-current': { states: ['aria-current-true'] },
+  })
+  expect(hero!.styles).toEqual({
+    Root: {},
+    Button: { $context: 'dots-aria-current' },
+    I: { '@within dots-aria-current:aria-current-true': { opacity: '1' } },
+  })
+  const parts = [...hero!.partOf.entries()].map(([el, part]) => [el.tag, part])
+  expect(parts.filter(([tag]) => tag === 'span')).toEqual([])
+})

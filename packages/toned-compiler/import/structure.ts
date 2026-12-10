@@ -398,6 +398,11 @@ export function buildSections(
     const elements = section.elements ?? [...walk(section.element)]
     const contributionsOf = new Map<HtmlElement, Contribution[]>()
     const signatureOf = new Map<HtmlElement, string>()
+    // Contexts found by position: their provider match and their readers.
+    const placed = new Map<
+      string,
+      { match: string; readers: Set<HtmlElement> }
+    >()
 
     for (const element of elements) {
       const contributions: Contribution[] = []
@@ -410,6 +415,14 @@ export function buildSections(
           Object.assign(sketch.states, plan.states)
           for (const [name, context] of Object.entries(plan.contexts)) {
             const known = (sketch.contexts[name] ??= {})
+            if (context.match) {
+              const entry = placed.get(name) ?? {
+                match: context.match,
+                readers: new Set(),
+              }
+              entry.readers.add(element)
+              placed.set(name, entry)
+            }
             if (context.root) known.root = context.root
             if (context.states)
               known.states = [
@@ -456,9 +469,18 @@ export function buildSections(
     const providers = new Map<HtmlElement, string[]>()
     for (const [name, context] of Object.entries(sketch.contexts)) {
       if (context.root) continue
+      const position = placed.get(name)
+      const atPosition = position && compileMatcher(position.match)
+      const readers = position ? [...position.readers] : []
       for (const element of elements) {
-        const names = classes(element).map(stateName)
-        if (!names.includes(name)) continue
+        if (atPosition) {
+          // At its position, and holding one of its readers.
+          if (
+            !atPosition(element) ||
+            !readers.some((reader) => holds(element, reader))
+          )
+            continue
+        } else if (!classes(element).map(stateName).includes(name)) continue
         providers.set(element, [...(providers.get(element) ?? []), name])
         signatureOf.set(
           element,
@@ -634,4 +656,11 @@ export function structuralSelector(
     return `${combinator}${body}`
   })
   return text.join('')
+}
+
+/** Whether `ancestor` holds `element` below it. */
+function holds(ancestor: HtmlElement, element: HtmlElement): boolean {
+  for (let node = element.parent; node; node = node.parent)
+    if (node === ancestor) return true
+  return false
 }

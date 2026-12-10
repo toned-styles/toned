@@ -248,6 +248,11 @@ export interface Dynamic {
 export interface ContextPlan {
   root?: string
   states?: string[]
+  /**
+   * The static selector of the elements that provide the context, when no
+   * class names them; only those that hold a reader take part.
+   */
+  match?: string
 }
 
 export interface SelectorPlan {
@@ -444,6 +449,11 @@ export function planSelector(
           matchParts.push({ combinator: '>', text: staticText })
           continue
         }
+        const placedClass = dynamicSimples.find((s) => s.kind === 'class')
+        if (placedClass && !statics.length)
+          return fail(
+            `no markup carries ${placedClass.text}; only a script adds it, so no part says which element it styles`,
+          )
         if (compounds.length === 1 || documentLevel)
           return fail(
             statics.length || !dynamicSimples.length
@@ -473,6 +483,50 @@ export function planSelector(
         `ancestor ${compound.simples.map((s) => s.text).join('')} holds more than one state; @within reads one state`,
       )
     const state = dynamicSimples[0]
+    // The state an ancestor context declares, by alias.
+    const ancestorAlias = (state: Simple): string | { reason: string } => {
+      if (
+        state.kind === 'pseudo-class' &&
+        BUILT_IN_CONTEXT_STATES.has(state.name) &&
+        state.arg === undefined
+      )
+        return state.name
+      const condition = subjectCondition(state, dynamic, plan)
+      if (typeof condition === 'object') return condition
+      if (state.kind === 'pseudo-class' && state.name !== 'has') {
+        // Any other pseudo-class (`:nth-child(2)`, `:not(.in)`) is a state the
+        // ancestor declares, named after the selector it matches. `:has()`
+        // declares its own.
+        const alias = stateName(condition)
+        plan.states[alias] = condition
+        return alias
+      }
+      return condition.slice(1)
+    }
+    if (
+      state &&
+      !statics.length &&
+      matchParts.length &&
+      !(state.kind === 'class' && dynamic.documentClasses.has(state.name))
+    ) {
+      // An ancestor known only by its state (`.dots [aria-current] i`): the
+      // elements at its position that hold a reader provide the context.
+      const alias = ancestorAlias(state)
+      if (typeof alias === 'object') return fail(alias.reason)
+      const before = compounds[index - 1]!.simples.filter(
+        (s) => s.kind === 'class' || s.kind === 'id' || s.kind === 'type',
+      )
+      const context = stateName(
+        `${before.length ? primaryName(before) : 'item'}-${state.name}`,
+      )
+      matchParts.push({ combinator: compound.combinator, text: '*' })
+      plan.contexts[context] = {
+        match: joinMatch(matchParts),
+        states: [alias],
+      }
+      plan.within.push(`@within ${context}:${alias}`)
+      continue
+    }
     if (state) {
       if (!statics.length || documentLevel) {
         // A document context: the root element provides it.
@@ -514,44 +568,28 @@ export function planSelector(
         continue
       }
       const context = stateName(primaryName(statics))
-      let alias: string
-      if (
-        state.kind === 'pseudo-class' &&
-        BUILT_IN_CONTEXT_STATES.has(state.name) &&
-        state.arg === undefined
-      )
-        alias = state.name
-      else if (state.kind === 'pseudo-class') {
-        // Any other pseudo-class (`:nth-child(2)`, `:not(.in)`) is a state the
-        // ancestor declares, named after the selector it matches. `:has()`
-        // declares its own.
-        const condition = subjectCondition(state, dynamic, plan)
-        if (typeof condition === 'object') return fail(condition.reason)
-        if (state.name === 'has') alias = condition.slice(1)
-        else {
-          alias = stateName(condition)
-          plan.states[alias] = condition
-        }
-      } else {
-        const condition = subjectCondition(state, dynamic, plan)
-        if (typeof condition === 'object') return fail(condition.reason)
-        alias = condition.slice(1)
-      }
+      const alias = ancestorAlias(state)
+      if (typeof alias === 'object') return fail(alias.reason)
       const declared = (plan.contexts[context] ??= {})
       declared.states = [...new Set([...(declared.states ?? []), alias])]
       plan.within.push(`@within ${context}:${alias}`)
     }
     matchParts.push({ combinator: compound.combinator, text: staticText })
   }
-  plan.match = matchParts
+  plan.match = joinMatch(matchParts)
+  return plan
+}
+
+const joinMatch = (
+  parts: { combinator: Compound['combinator']; text: string }[],
+) =>
+  parts
     .map((part, i) =>
       i === 0
         ? part.text
         : `${part.combinator === ' ' ? ' ' : ` ${part.combinator} `}${part.text}`,
     )
     .join('')
-  return plan
-}
 
 function primaryName(statics: Simple[]): string {
   const named =

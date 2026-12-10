@@ -139,9 +139,10 @@ test('a state class the markup already carries is the element itself, under that
     match: '.trace .on',
     conditions: [':on', ':hover'],
   })
-  // A state the markup never carries still has no element of its own.
-  expect(planned('.trace .in').structural).toMatch(/no element of its own/)
-  expect(plan('.trace .on').structural).toMatch(/no element of its own/)
+  // A state the markup never carries has no element of its own: a script
+  // places it.
+  expect(planned('.trace .in').structural).toMatch(/^no markup carries \.in;/)
+  expect(plan('.trace .on').structural).toMatch(/^no markup carries \.on;/)
 })
 
 test('an ancestor pseudo-class toned has no name for is a state the ancestor declares', () => {
@@ -226,4 +227,33 @@ test(':has() on the subject is a state named after what it holds', () => {
     states: { 'has-input-checked': ':has(input:checked)' },
     contexts: { opt: { states: ['has-input-checked'] } },
   })
+})
+
+test('an ancestor with only a state is a context its static position provides', () => {
+  expect(plan('.dots [aria-current="true"] i')).toMatchObject({
+    match: '.dots * i',
+    within: ['@within dots-aria-current:aria-current-true'],
+    states: { 'aria-current-true': '[aria-current="true"]' },
+    contexts: {
+      'dots-aria-current': {
+        match: '.dots *',
+        states: ['aria-current-true'],
+      },
+    },
+  })
+  expect(plan('.dots > [aria-current="true"] > i')).toMatchObject({
+    match: '.dots > * > i',
+    contexts: { 'dots-aria-current': { match: '.dots > *' } },
+  })
+  // With no static ancestor before it, nothing places the provider.
+  expect(plan('[aria-current="true"] i').structural).toMatch(
+    /no element to provide it/,
+  )
+})
+
+test('a subject only a script gives its class to is reported as the script placing it', () => {
+  expect(plan('.on').structural).toBe(
+    'no markup carries .on; only a script adds it, so no part says which element it styles',
+  )
+  expect(plan('.on::after').structural).toMatch(/^no markup carries \.on;/)
 })
