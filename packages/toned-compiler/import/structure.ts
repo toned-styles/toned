@@ -166,7 +166,8 @@ function builtByScript(
 /**
  * Whether an element a script builds can be the subject of a selector in a
  * list: its tag, when it names one, and every class of the subject compound
- * are ones a script writes. A subject with an id is markup's.
+ * are ones a script writes. A subject with an id is markup's. A subject that
+ * names nothing counts when a combinator places it in a context.
  */
 export function scriptBuildsSubject(
   selectors: string,
@@ -187,7 +188,7 @@ export function scriptBuildsSubject(
           named = true
         }
       }
-      return named
+      return named || selector.compounds.length > 1
     })
 }
 

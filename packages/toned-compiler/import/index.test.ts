@@ -916,6 +916,27 @@ test('an inline element keeps the space at its edge: "$11.99<small> a month</sma
   expect(sketch).toMatch(/<span[^>]*>first<\/span>/)
 })
 
+test('an element a script builds gets a contextual rule whose subject is any element', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.stage { position: relative }
+.stage > * { position: absolute; inset: 0 }
+.stage .layer { opacity: 0 }
+</style></head><body>
+<section class="hero"><div class="stage"><img class="still" src="a.png" alt=""></div></section>
+<script>
+const el = new Image()
+el.className = 'layer'
+document.querySelector('.stage').append(el)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(files['structural.css']!)?.[1] ?? ''
+  expect(layer).toMatch(/\.stage:where\([^{]*\) > \* \{[^}]*position: absolute;/)
+})
+
 test('an element a script builds gets every rule its subject matches, below the parts, with root values substituted', () => {
   const { files } = importPage({
     page: 'index.html',
