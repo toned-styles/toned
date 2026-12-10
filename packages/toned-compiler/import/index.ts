@@ -38,6 +38,7 @@ import {
   type DeclarationRecord,
   type Report,
 } from './report.ts'
+import { routePages } from './routes.ts'
 import {
   readDynamic,
   relativeImports,
@@ -98,6 +99,11 @@ export interface ImportOptions {
    * app's own class rules allow, such as `hq-`.
    */
   classPrefix?: string
+  /**
+   * Each imported page's path to the route that serves it in the port. Links
+   * to those pages, in the markup and in every script, take the route.
+   */
+  routes?: Readonly<Record<string, string>>
 }
 
 export interface ImportResult {
@@ -110,7 +116,18 @@ const SCRIPT_TYPES = /^(|text\/javascript|application\/javascript|module)$/i
 const EXACT = { color: 0, length: 0, duration: 0 }
 const ROOT_SELECTOR = /^\s*(:root|html)\s*$/
 
-export function importPage(options: ImportOptions): ImportResult {
+export function importPage(input: ImportOptions): ImportResult {
+  const routes = input.routes ?? {}
+  const options: ImportOptions = {
+    ...input,
+    html: routePages(input.html, routes),
+    readAsset: (href) => {
+      const text = input.readAsset(href)
+      return text === undefined || !/\.m?js([?#]|$)/.test(href)
+        ? text
+        : routePages(text, routes)
+    },
+  }
   const page = readPage(options.html)
   const notes: string[] = []
   const unreadStylesheets: string[] = []
