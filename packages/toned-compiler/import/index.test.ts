@@ -254,3 +254,30 @@ test('a value a script drives is a brand value of its site token', () => {
   )
   expect(files['brand.ts']).toContain("'--p': 'number',")
 })
+
+test('a class the markup carries and a script also toggles elsewhere is a part under that state', () => {
+  const { files, report } = importPage({
+    page: 'run.html',
+    html: `<!doctype html><html><head><style>
+.trace .run { opacity: 0 }
+.tabs .prog.run { opacity: 1 }
+.phone.ios { opacity: .5 }
+</style></head><body><section class="feats"><svg class="trace"><path class="run" d="M0 0"/></svg>
+<div class="tabs"><span class="prog"></span></div><div class="phone ios"></div></section>
+<script>
+document.querySelector('.prog').classList.add('run')
+if (document.querySelector('.phone').classList.contains('ios')) go()
+</script></body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(report.declarations.map((d) => d.outcome.kind)).toEqual([
+    'token',
+    'token',
+    'token',
+  ])
+  const sketch = files['feats.sketch.tsx']!
+  expect(sketch).toMatch(/':run': \{\s+opacity: '0'/)
+  expect(sketch).toContain('data-run=""')
+  expect(sketch).toContain('phone ios')
+  expect(files['effects.ts']).toContain("classList.contains('ios')")
+})

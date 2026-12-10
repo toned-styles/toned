@@ -131,3 +131,21 @@ test('an attribute operator with a bar is not part of the name', () => {
   const [simple] = parseSelectorList('[lang|=en]')[0]!.compounds[0]!.simples
   expect([simple!.name, simple!.arg]).toEqual(['lang', '|=en'])
 })
+
+test('a state class the markup already carries is the element itself, under that state', () => {
+  const withMarkup = { ...dynamic, markupStates: new Set(['on']) }
+  const planned = (selector: string) =>
+    planSelector(parseSelectorList(selector)[0]!, withMarkup)
+  expect(planned('.trace .on')).toMatchObject({
+    match: '.trace .on',
+    conditions: [':on'],
+  })
+  expect(planned('.trace .on').structural).toBeUndefined()
+  expect(planned('.trace .on:hover')).toMatchObject({
+    match: '.trace .on',
+    conditions: [':on', ':hover'],
+  })
+  // A state the markup never carries still has no element of its own.
+  expect(planned('.trace .in').structural).toMatch(/no element of its own/)
+  expect(plan('.trace .on').structural).toMatch(/no element of its own/)
+})

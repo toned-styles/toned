@@ -236,6 +236,11 @@ export interface Dynamic {
   dynamicAttributes: ReadonlySet<string>
   /** What a script may build: `.class` names and tag names. */
   built?: ReadonlySet<string>
+  /**
+   * State classes some element already carries in the markup. Such an element
+   * starts in that state, and a rule naming only the class matches it.
+   */
+  markupStates?: ReadonlySet<string>
 }
 
 export interface ContextPlan {
@@ -358,6 +363,24 @@ export function planSelector(
         !statics.length ||
         (statics.length === 1 && statics[0]!.kind === 'universal')
       ) {
+        // A state the markup already sets names the elements that carry it:
+        // they are the subject, under that state.
+        const carried = dynamicSimples.find(
+          (simple) =>
+            simple.kind === 'class' && dynamic.markupStates?.has(simple.name),
+        )
+        if (carried && !statics.length) {
+          for (const simple of dynamicSimples) {
+            const condition = subjectCondition(simple, dynamic, plan)
+            if (typeof condition === 'object') return fail(condition.reason)
+            plan.conditions.push(condition)
+          }
+          matchParts.push({
+            combinator: compound.combinator,
+            text: carried.text,
+          })
+          continue
+        }
         // A child of a part is each child the markup gives that part: few,
         // and known. A descendant at any depth is not.
         const parent = matchParts[matchParts.length - 1]

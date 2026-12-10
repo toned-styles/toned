@@ -198,6 +198,8 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
     }
     for (const call of classListCalls(code)) {
       const documentLevel = isDocument(call.receiver)
+      // A read writes nothing: a class only tested with `contains` stays a class.
+      if (call.method === 'contains') continue
       const names = call.method === 'toggle' ? call.args.slice(0, 1) : call.args
       for (const arg of names) {
         const name = literal(arg)

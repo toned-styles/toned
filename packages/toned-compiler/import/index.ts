@@ -197,7 +197,17 @@ export function importPage(options: ImportOptions): ImportResult {
 
   // 4. Plan every rule against the sections' markup.
   const scope = page.sections.flatMap((section) => [...walk(section.element)])
-  const planned = planRules(rules, dynamic, scope)
+  const carried = new Set(scope.flatMap((element) => classes(element)))
+  const planned = planRules(
+    rules,
+    {
+      ...dynamic,
+      markupStates: new Set(
+        [...dynamic.stateClasses].filter((name) => carried.has(name)),
+      ),
+    },
+    scope,
+  )
   const plannedOf = new Map<number, PlannedRule>(
     planned.map((rule) => [rule.rule.id, rule]),
   )
