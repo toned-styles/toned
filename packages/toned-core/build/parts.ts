@@ -758,7 +758,7 @@ function partRules(
         .map((item) => `:where(${item})`)
         .join(''),
       within,
-      body: declarations(group),
+      body: declarations(group) ?? '',
     })
   }
   return out

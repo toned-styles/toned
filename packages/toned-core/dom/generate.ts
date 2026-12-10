@@ -167,6 +167,8 @@ export function generate<const S extends TokenStyleDeclaration>(
       /** Atoms only compiled parts write: no rule of their own, but an
        *  animation one plays keeps its keyframes. */
       readonly carried?: ReadonlySet<string>
+      /** Animations a pseudo element plays: their keyframes stay. */
+      readonly pseudoAnimations?: ReadonlySet<string>
     }
   },
 ) {

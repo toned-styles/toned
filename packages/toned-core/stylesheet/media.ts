@@ -4,6 +4,9 @@
 import type { TokenStyleDeclaration, TokenSystem } from '../types/index.ts'
 import { isMediaCondition, supportsQuery } from '../utils/media-query.ts'
 
+/** The part of a MediaQueryList the toggles read. */
+type Query = Pick<MediaQueryList, 'matches' | 'addListener' | 'removeListener'>
+
 export const initMedia = <S extends TokenStyleDeclaration>(
   { config }: TokenSystem<S>,
   additional: Readonly<Record<string, number>> = {},
@@ -18,7 +21,7 @@ export const initMedia = <S extends TokenStyleDeclaration>(
       // A number is px; a string length passes through as-is (appending px to
       // '30rem' would produce the invalid '30rempx'); a parenthesised string is
       // a raw condition and IS the query.
-      ([key, value]) => {
+      ([key, value]): [string, Query | null | undefined] => {
         const supports =
           typeof value === 'string' ? supportsQuery(value) : undefined
         // A feature query is fixed for the page's life: asked once, never

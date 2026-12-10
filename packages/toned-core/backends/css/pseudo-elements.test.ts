@@ -226,9 +226,11 @@ describe('pseudo-element blocks', () => {
     expect(css).not.toContain('--toned-before-border-radius--inherit')
     // A compiled part keeps the keyword marker on the element.
     const rendered = createWebRenderer(kw, { manifest }).resolve(kwSheet)
-    expect(rendered['Root']!.className!.split(' ')).toContain(
-      'pek--toned-after-border-radius--inherit',
-    )
+    expect(
+      (rendered as Record<string, { className?: string }>)[
+        'Root'
+      ]!.className!.split(' '),
+    ).toContain('pek--toned-after-border-radius--inherit')
   })
 
   it('a keyword under a condition on a pseudo element is refused', () => {
