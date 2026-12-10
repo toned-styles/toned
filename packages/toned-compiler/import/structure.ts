@@ -14,6 +14,8 @@
  *
  * @module import/structure
  */
+import { SHORTHANDS } from '@toned/core/core'
+
 import type { SourceDeclaration, SourceRule } from './css.ts'
 import { classes, walk, type HtmlElement, type Page } from './html.ts'
 import { compileMatcher } from './match.ts'
@@ -273,12 +275,49 @@ const propertyKey = (property: string) =>
 
 const isPseudoKey = (key: string) => key.startsWith('::')
 
+const LONGHANDS_OF: Record<string, readonly string[]> = SHORTHANDS
+
+/** The properties a field sets: itself and, for a shorthand, its longhands. */
+const fieldsOf = (key: string): string[] => [
+  key,
+  ...(LONGHANDS_OF[key] ?? []).flatMap(fieldsOf),
+]
+
+const overlaps = (a: string, b: string) => {
+  const fields = new Set(fieldsOf(a))
+  return fieldsOf(b).some((field) => fields.has(field))
+}
+
+/** Every field a branch writes without importance, at any depth. */
+const normalFieldsIn = (
+  rules: Rules,
+  important: WeakMap<Rules, Set<string>>,
+): string[] =>
+  Object.entries(rules).flatMap(([key, value]) =>
+    typeof value === 'object'
+      ? normalFieldsIn(value, important)
+      : important.get(rules)?.has(key)
+        ? []
+        : [key],
+  )
+
+/**
+ * Fold contributions into a part's nested rules, by weight. Toned lets the
+ * later of two blocks that both apply win; the cascade lets an `!important`
+ * value win wherever it is written. So a branch holding an important value
+ * moves after each sibling branch that writes an overlapping property
+ * without importance, and
+ * the move is noted, since the branch's other values move with it.
+ */
 function fold(
   contributions: Contribution[],
   valueOf: (declaration: SourceDeclaration) => string,
+  note: (text: string) => void = () => {},
 ): Rules {
   const out: Rules = {}
-  for (const contribution of [...contributions].sort(byWeight)) {
+  const important = new WeakMap<Rules, Set<string>>()
+  const sorted = [...contributions].sort(byWeight)
+  for (const contribution of sorted) {
     let node = out
     for (const key of contribution.path) {
       const next = node[key]
@@ -287,6 +326,33 @@ function fold(
     const key = propertyKey(contribution.declaration.property)
     delete node[key]
     node[key] = valueOf(contribution.declaration)
+    const marked = important.get(node) ?? new Set<string>()
+    if (contribution.declaration.important) marked.add(key)
+    else marked.delete(key)
+    important.set(node, marked)
+  }
+  for (const contribution of sorted) {
+    if (!contribution.declaration.important) continue
+    const field = propertyKey(contribution.declaration.property)
+    let parent = out
+    for (const key of contribution.path) {
+      const branch = parent[key] as Rules
+      const keys = Object.keys(parent)
+      const after = keys.slice(keys.indexOf(key) + 1).filter((other) => {
+        const value = parent[other]
+        return typeof value === 'object'
+          ? normalFieldsIn(value, important).some((f) => overlaps(f, field))
+          : false
+      })
+      if (after.length) {
+        delete parent[key]
+        parent[key] = branch
+        note(
+          `\`${key}\` moved after \`${after.join('`, `')}\` so its !important ${contribution.declaration.property} wins`,
+        )
+      }
+      parent = branch
+    }
   }
   return out
 }
@@ -465,7 +531,7 @@ export function buildSections(
         generated[side] = { part: name, text }
         sketch.generated.set(element, generated)
       }
-      return fold(keep, valueOf)
+      return fold(keep, valueOf, (text) => notes.push(`${part}: ${text}`))
     }
 
     return sketch

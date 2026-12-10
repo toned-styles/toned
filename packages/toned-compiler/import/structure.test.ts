@@ -257,3 +257,33 @@ test('an !important declaration takes part in the cascade above every normal one
     /Btn: `.btn:hover` color is overridden in the source by `.btn`/,
   )
 })
+
+test('a branch holding an !important value comes after every sibling branch that writes the same property', () => {
+  const { result } = setup(`
+.btn:hover { padding: 1px }
+.js .btn { color: green; transition: color .2s }
+.btn:hover { color: blue !important; transition-delay: .1s !important }
+`)
+  const btn = result.sections[0]!.styles.Btn!
+  expect(Object.keys(btn)).toEqual(['@within js', ':hover'])
+  expect(btn[':hover']).toEqual({
+    padding: '1px',
+    color: 'blue',
+    transitionDelay: '.1s',
+  })
+  expect(result.notes.join('\n')).toMatch(
+    /Btn: `:hover` moved after `@within js` so its !important color wins/,
+  )
+})
+
+test('branches that each hold an !important value keep their order', () => {
+  const { result } = setup(`
+.hero > :nth-child(2) { opacity: .5 !important }
+.hero > :nth-child(3) { opacity: .6 !important }
+`)
+  expect(result.notes.filter((n) => n.includes('moved'))).toEqual([])
+  expect(Object.keys(result.sections[0]!.styles.Title!)).toEqual([
+    ':nth-child(2)',
+    ':nth-child(3)',
+  ])
+})
