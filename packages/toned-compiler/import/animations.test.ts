@@ -124,6 +124,18 @@ test('a page that stops every animation under reduced motion gives each one redu
   expect(result.animations.rise?.reducedMotion).toBe('none')
 })
 
+test('a `*` stop reaches elements, not their pseudo-elements: an animation only a pseudo-element plays keeps running', () => {
+  const { result } = read(`
+    @keyframes rise { to { opacity: 1 } }
+    @keyframes breathe { to { scale: 2 } }
+    .a { animation: rise 1s }
+    .hs::after { content: ''; animation: breathe 2.8s infinite }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+  `)
+  expect(result.animations.rise?.reducedMotion).toBe('none')
+  expect(result.animations.breathe?.reducedMotion).toBe('keep')
+})
+
 test('animation longhands join the animation that plays on the same elements: a scroll timeline, its fill and easing', () => {
   const { rules, declarations } = parseStylesheet(
     `

@@ -44,6 +44,8 @@ const DIRECTION = /^(normal|reverse|alternate|alternate-reverse)$/
 const FILL = /^(none|forwards|backwards|both)$/
 const REDUCED = /prefers-reduced-motion:\s*reduce/
 const MOTION_ONLY = /prefers-reduced-motion:\s*no-preference/
+/** The pseudo-element a selector targets: `::name`, or a legacy `:before`. */
+const PSEUDO_ELEMENT = /::?(before|after|first-line|first-letter)$|::([\w-]+)$/
 
 /**
  * The longhands an animation carries in its definition, by the field they
@@ -187,13 +189,15 @@ export function brandAnimations(input: {
       for (const selector of rule.selector.split(','))
         stopped.add(selector.trim())
   const selectorOf = new Map(input.rules.map((r) => [r.id, r.selector]))
-  /** Whether the page stops what a rule plays under reduced motion. */
+  /** Whether the page stops what a rule plays under reduced motion. A `*`
+   *  stop matches elements only: a pseudo-element needs `*::before`. */
   const stops = (rule: number) =>
-    stopped.has('*') ||
-    (selectorOf.get(rule) ?? '')
-      .split(',')
-      .some((s) => stopped.has(s.trim())) ||
-    (atRulesOf.get(rule) ?? []).some((a) => MOTION_ONLY.test(a))
+    (selectorOf.get(rule) ?? '').split(',').some((s) => {
+      const selector = s.trim()
+      const match = PSEUDO_ELEMENT.exec(selector)
+      const pseudo = match?.[1] ?? match?.[2]
+      return stopped.has(selector) || stopped.has(pseudo ? `*::${pseudo}` : '*')
+    }) || (atRulesOf.get(rule) ?? []).some((a) => MOTION_ONLY.test(a))
 
   const atRulesOf = new Map(input.rules.map((r) => [r.id, r.atRules]))
   const longhands = input.uses.filter(
