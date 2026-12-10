@@ -11,7 +11,12 @@
  * Colours and fonts are CSS custom properties the site sets itself
  * (`--color-<name>`, `--font-<name>`), declared as external variables.
  */
-import { defineSystem, defineToken, type TokenConfig } from '@toned/core'
+import {
+  DEFAULT_ALPHA_STEPS,
+  defineSystem,
+  defineToken,
+  type TokenConfig,
+} from '@toned/core'
 import type { ContextDeclaration } from '@toned/core/system'
 import type { CSSProperties } from 'react'
 
@@ -298,6 +303,12 @@ export type SiteBrand<
    */
   steps?: Steps
   /**
+   * Alpha percentages the shared scale (every 5%) lacks: `[12, 84]` lets
+   * `bgColor: 'ink/12'` compile to a class like `'ink/10'` does, instead of
+   * an inline parameter, so a page's exact washes stay exact.
+   */
+  alphas?: readonly number[]
+  /**
    * Exact lengths the steps cannot say, written as CSS writes them
    * (`'100svh'`, `'72%'`, `'calc(100svh - var(--nav))'`). They join every
    * space, size and margin token as static values, so the page's geometry
@@ -496,6 +507,9 @@ export function defineSiteSystem<
       },
     })
 
+  const alphaSteps = [
+    ...new Set([...DEFAULT_ALPHA_STEPS, ...(brand.alphas ?? [])]),
+  ]
   const paint = <const K extends readonly string[]>(
     field: keyof CSSProperties,
     keywords: K,
@@ -506,6 +520,7 @@ export function defineSiteSystem<
         [field]: keywords.includes(value) ? value : `var(--color-${value})`,
       }),
       alphaChannel: [field],
+      alphaSteps,
     })
 
   const record = <R extends Record<string, unknown>>(

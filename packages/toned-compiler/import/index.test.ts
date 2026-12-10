@@ -214,6 +214,20 @@ test('exact: no token sits any distance from its value, and the brand carries th
   expect(files['brand.ts']).toMatch(/\n  steps: \[[^\]]+\],/)
 })
 
+test('exact: the brand declares the washes the shared alpha scale lacks', () => {
+  const { files } = importPage({
+    page: 'wash.html',
+    html: `<!doctype html><html><head><style>
+:root { --ink: #1e1b19 }
+.a { color: var(--ink); background-color: rgba(30, 27, 25, .12) }
+.b { border: 1px solid rgba(30, 27, 25, .5) }
+</style></head><body><p class="a">a</p><p class="b">b</p></body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['brand.ts']).toContain('\n  alphas: [12],')
+})
+
 test('a gradient becomes a named brand background the sketch names', () => {
   const { files, report } = importPage({
     page: 'glow.html',

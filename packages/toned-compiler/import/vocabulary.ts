@@ -387,7 +387,12 @@ const TRANSITIONS: Record<string, string> = {
 const squash = (value: string) => value.replace(/\s+/g, ' ').trim()
 const hex = ({ r, g, b }: Rgba) =>
   `#${[r, g, b].map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`
-const alphaStep = (a: number) => Math.round(a * 20) * 5
+/**
+ * An alpha in percent: the nearest 5% step the shared scale has, or, at zero
+ * colour tolerance, the page's own value to a tenth of a percent.
+ */
+const alphaStep = (a: number, exact = false) =>
+  exact ? Math.round(a * 1000) / 10 : Math.round(a * 20) * 5
 
 const tally = <K>(items: K[]) => {
   const counts = new Map<K, number>()
@@ -554,7 +559,7 @@ export function buildVocabulary(
       colorUses
         .map((raw) => measureColor(raw)!.a)
         .filter((a) => a < 1)
-        .map(alphaStep),
+        .map((a) => alphaStep(a, tolerance.color === 0)),
     ),
   ].sort((a, b) => a - b)
 
@@ -851,7 +856,7 @@ const nearestColor = (vocab: Vocabulary, raw: string): Hit | undefined => {
     if (!own) continue
     const distance = deltaE(own, color)
     if (!best || distance < best.distance) {
-      const pct = alphaStep(color.a)
+      const pct = alphaStep(color.a, vocab.tolerance?.color === 0)
       best = {
         token: color.a >= 1 ? name : `${name}/${pct}`,
         distance,

@@ -137,7 +137,7 @@ export type {
   PortableTokenStyle,
   WebInlineStyle,
 } from './types/style.ts'
-export { alpha } from './utils/alpha.ts'
+export { alpha, DEFAULT_ALPHA_STEPS } from './utils/alpha.ts'
 export { bridgeVarName } from './utils/css.ts'
 export {
   compileWebRules,

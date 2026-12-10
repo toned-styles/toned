@@ -4,6 +4,8 @@
  *
  * @module import/emit
  */
+import { DEFAULT_ALPHA_STEPS } from '@toned/core'
+
 import type { SourceDeclaration, SourceRule } from './css.ts'
 import {
   attr,
@@ -767,6 +769,9 @@ export function brandSource(
       },
     ]),
   )
+  const offScale = vocab.alphas.filter(
+    (alpha) => !DEFAULT_ALPHA_STEPS.includes(alpha),
+  )
   const brand = {
     id,
     colors: Object.keys(vocab.colors),
@@ -784,6 +789,7 @@ export function brandSource(
       ? { properties: vocab.properties }
       : {}),
     ...(vocab.steps?.length ? { steps: vocab.steps } : {}),
+    ...(offScale.length ? { alphas: offScale } : {}),
     ...(vocab.backgrounds ? { backgrounds: vocab.backgrounds } : {}),
     ...(vocab.transitions ? { transitions: vocab.transitions } : {}),
     ...(vocab.rules ? { rules: vocab.rules } : {}),

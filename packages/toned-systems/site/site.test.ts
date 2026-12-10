@@ -609,6 +609,22 @@ describe('steps', () => {
   })
 })
 
+describe('alphas', () => {
+  test('a brand adds the wash steps the shared alpha scale lacks, so they compile to classes', () => {
+    const site = defineSiteSystem({
+      ...bare,
+      id: 'washes',
+      colors: ['ink'],
+      alphas: [12, 84],
+    })
+    const sheet = site.stylesheet({ Veil: { bgColor: 'ink/12' } })
+    const { css, manifest } = buildStyles(site, { sheets: [sheet] })
+    const veil = createWebRenderer(site, { manifest }).resolve(sheet).Veil
+    expect(JSON.stringify(veil.style ?? {})).not.toContain('toned-alpha')
+    expect(css).toContain('0.12')
+  })
+})
+
 describe('margin', () => {
   test('a document offsets one element from its flow on the space scale', () => {
     expect(run({ marginTop: 7, marginBottom: 0 })).toMatchObject({

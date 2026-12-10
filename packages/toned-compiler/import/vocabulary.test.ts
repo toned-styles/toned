@@ -227,6 +227,23 @@ test('exact: zero tolerance keeps every value, adding the steps the scale lacks'
   expect(name('gap', '15px')).toMatch(/^raw: length 15px is outside tolerance/)
 })
 
+test('exact: a wash keeps its own alpha, not the nearest 5% step', () => {
+  const page = [
+    decl('color', '#1e1b19'),
+    decl('backgroundColor', 'rgba(30,27,25,.12)'),
+    decl('borderColor', 'rgba(30,27,25,.075)'),
+  ]
+  const exact = buildVocabulary(page, root, {
+    color: 0,
+    length: 0,
+    duration: 0,
+  })
+  expect(exact.alphas).toEqual([7.5, 12])
+  const name = nameIn(exact)
+  expect(name('backgroundColor', 'rgba(30,27,25,.12)')).toBe('bgColor=ink/12')
+  expect(buildVocabulary(page, root).alphas).toEqual([10])
+})
+
 test('a length no step is near becomes a brand step at the default tolerance', () => {
   const v = buildVocabulary([decl('gap', '52px'), decl('gap', '14px')], root)
   expect(v.steps).toEqual([13])
