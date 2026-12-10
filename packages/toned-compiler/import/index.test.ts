@@ -1639,3 +1639,41 @@ ${script}
     ),
   ).toMatch(/@layer toned-built[\s\S]*animation-play-state: paused !important/)
 })
+
+test('a name a script writes only into the parts it builds, and selects, leaves the markup as a hook; another script that styles the same name itself does not keep it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.opt { display: block }
+.opt input:checked + .box { padding: 2px }
+.sw .opt .box { margin: 1px }
+</style>
+<script type="module" src="/grain.js"></script>
+</head><body>
+<section class="hero"><div class="devs"><label class="opt"><input type="radio" name="d" value="ring"><span class="box"><img src="a.png" alt=""></span></label></div>
+<div class="sw" id="finishes"></div></section>
+<script>
+const d = 'ring'
+document.querySelectorAll(\`.devs input[value="\${d}"] + .box img\`).forEach((im) => { im.alt = d })
+document.querySelector('#finishes').innerHTML = ['a', 'b'].map((f) => \`<label class="opt"><input type="radio" name="f" value="\${f}"><span class="box"></span></label>\`).join('')
+</script>
+</body></html>`,
+    readAsset: (href) =>
+      href === '/grain.js'
+        ? "const css = '.grain.box { inset: 0 }'\nconst g = document.createElement('span')\ng.className = 'grain box'\nif (!document.querySelector(':scope > .grain.box')) document.body.append(g)\n"
+        : undefined,
+    classPrefix: 'hq-',
+  })
+  const markup = Object.entries(files)
+    .filter(([path]) => path.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(markup).not.toMatch(/hq-(?:opt|box)/)
+  expect(markup).toContain('data-hook="box"')
+  expect(files['effects.js']).toContain('+ [data-hook~=box] img')
+  expect(files['effects.js']).not.toMatch(/hq-(?:opt|box)/)
+  expect(files['effects.js']).toContain(
+    '<span class="${tonedBuilt(\'box\')}" data-hook="box">',
+  )
+  expect(files['public/grain.js'] ?? '').toContain("g.className = 'grain box'")
+})

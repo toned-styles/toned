@@ -241,11 +241,16 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   (`el.classList.add('on')`) is no part of the value: it becomes `data-on`
   on the part, and a rule on `.fill.on` is the part's `:on` state. A name a script only selects goes on
   the built element as `data-hook="fill"` beside the part's class, and the
-  script's selectors read the hook, as they do for markup; a name a script
-  both sets and selects stays beside the part's class as it is. A name a
-  script writes and styles itself, in a stylesheet it injects, is that
-  script's own: a class prefix leaves it as it is there, though the markup
-  carries the same name. Every copy of a value
+  script's selectors read the hook, as they do for markup. A name a script
+  writes only into whole values that are parts is a hook too when it also
+  selects it, and the markup's elements of that name carry the hook instead
+  of the class; a name it writes only into parts and never selects leaves
+  the markup altogether. A name a script both sets and selects any other way
+  stays beside the part's class as it is. A name a script writes and styles
+  itself, in a stylesheet it injects, is that script's own: a class prefix
+  leaves it as it is there, though the markup carries the same name, and the
+  import reads none of that script's mentions of it as the page's class.
+  Every copy of a value
   is one part. A copy that matches more rules than the others reads them
   under a valued context, `@within built-fill=v1`, that the page element
   holding it provides with `$context: 'built-fill=v1'`; copies a rule's list

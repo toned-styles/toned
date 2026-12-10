@@ -639,7 +639,6 @@ export function emitPage(
     external,
     dynamic,
     rootDeclaration,
-    scriptText,
     scope,
     parted,
     structural,
@@ -854,11 +853,15 @@ export function emitPage(
         for (const compound of complex.compounds)
           for (const simple of compound.simples)
             if (simple.kind === 'class') keptClasses.add(simple.name)
-  const references = scriptClassReferences(scriptText)
+  const scriptTexts = [
+    ...inlineScripts.map((script) => script.text),
+    ...external.map((script) => script.text ?? ''),
+  ]
+  const references = scriptClassReferences(scriptTexts)
   const markupClasses = new Set(scope.flatMap((element) => classes(element)))
   // A class no kept rule reads and a script only selects is a hook: the
   // element carries it as `data-hook`, which no stylesheet can reach.
-  const selected = scriptSelectorClasses(scriptText)
+  const selected = scriptSelectorClasses(scriptTexts)
   const hookClasses = new Set(
     [...markupClasses].filter(
       (name) =>
@@ -870,13 +873,18 @@ export function emitPage(
   // A built part's name a script selects is a hook too, when every value the
   // scripts write it in is a part's: the parts carry it as the hook.
   const builtKeys = new Set(parted.values())
+  // A name a script styles itself is its own, not a loose page name.
   const looseNames = new Set(
-    [...builtClassValues(scriptText)]
-      .filter((value) => !builtKeys.has(value))
-      .flatMap((value) => value.split(' ')),
+    scriptTexts.flatMap((text) => {
+      const own = scriptOwnClasses(text)
+      return [...builtClassValues(text)]
+        .filter((value) => !builtKeys.has(value))
+        .flatMap((value) => value.split(' '))
+        .filter((name) => !own.has(name))
+    }),
   )
-  const listed = scriptListedClasses(scriptText)
-  const scriptSelected = scriptSelectedClasses(scriptText)
+  const listed = scriptListedClasses(scriptTexts)
+  const scriptSelected = scriptSelectedClasses(scriptTexts)
   for (const key of builtKeys)
     for (const name of key.startsWith('<') ? [] : key.split(' '))
       if (
@@ -914,8 +922,21 @@ export function emitPage(
     for (const [src, code] of externalCode)
       externalCode.set(src, writeBuiltClasses(code, parts))
   }
+  // A name the scripts write only into the parts they build is the parts'
+  // class there: the markup need not keep it.
+  const partNames = new Set(
+    [...builtKeys].flatMap((key) =>
+      key.startsWith('<') ? [] : key.split(' '),
+    ),
+  )
+  const partOnly = (name: string) =>
+    partNames.has(name) &&
+    !looseNames.has(name) &&
+    !listed.has(name) &&
+    !scriptSelected.has(name)
   for (const name of markupClasses)
-    if (references.has(name) && !hookClasses.has(name)) keptClasses.add(name)
+    if (references.has(name) && !hookClasses.has(name) && !partOnly(name))
+      keptClasses.add(name)
   for (const name of dynamic.stateClasses) keptClasses.delete(name)
   if (hookClasses.size) {
     for (const effect of effects)

@@ -1214,17 +1214,32 @@ function classPlaces(code: string): Place[] {
   return places
 }
 
+/** One script's code, or each of a page's scripts. */
+type Scripts = string | readonly string[]
+
+/**
+ * Where the scripts read or write the page's classes. Each script is read on
+ * its own, and the names it styles itself (see {@link scriptOwnClasses}) are
+ * its own, not the page's.
+ */
+function pageClassPlaces(code: Scripts): Place[] {
+  return (typeof code === 'string' ? [code] : code).flatMap((text) => {
+    const own = scriptOwnClasses(text)
+    return classPlaces(text).filter((place) => !own.has(place.name))
+  })
+}
+
 /**
  * The class names a script reads or writes: in a selector string, in class
  * markup it builds, or as a `className` it sets. Prose and comments name none.
  */
-export const scriptClassReferences = (code: string): Set<string> =>
-  new Set(classPlaces(code).map((place) => place.name))
+export const scriptClassReferences = (code: Scripts): Set<string> =>
+  new Set(pageClassPlaces(code).map((place) => place.name))
 
 /** The class names a script sets, lists or tests through `className` or `classList`. */
-export const scriptListedClasses = (code: string): Set<string> =>
+export const scriptListedClasses = (code: Scripts): Set<string> =>
   new Set(
-    classPlaces(code)
+    pageClassPlaces(code)
       .filter((place) => place.kind === 'list')
       .map((place) => place.name),
   )
@@ -1250,10 +1265,10 @@ export function scriptOwnClasses(code: string): Set<string> {
  * The class names a script reads only through selectors: it never sets them,
  * lists them or writes them into markup it builds.
  */
-export function scriptSelectorClasses(code: string): Set<string> {
+export function scriptSelectorClasses(code: Scripts): Set<string> {
   const selected = new Set<string>()
   const other = new Set<string>()
-  for (const place of classPlaces(code))
+  for (const place of pageClassPlaces(code))
     (place.kind === 'selector' ? selected : other).add(place.name)
   for (const name of other) selected.delete(name)
   return selected
@@ -1433,9 +1448,9 @@ export const unsureBuiltTags = (code: string): Set<string> =>
   )
 
 /** The class names a script selects, wherever else it names them. */
-export const scriptSelectedClasses = (code: string): Set<string> =>
+export const scriptSelectedClasses = (code: Scripts): Set<string> =>
   new Set(
-    classPlaces(code)
+    pageClassPlaces(code)
       .filter((place) => place.kind === 'selector')
       .map((place) => place.name),
   )
