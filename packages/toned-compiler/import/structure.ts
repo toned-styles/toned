@@ -698,6 +698,13 @@ export function planRules(
   parted?: ReadonlySet<HtmlElement>,
 ): PlannedRule[] {
   let animated: Map<HtmlElement, Set<string>> | undefined
+  const stopsAll = rules.some(
+    (rule) =>
+      rule.kind === 'style' &&
+      rule.atRules.some((at) => /prefers-reduced-motion:\s*reduce/.test(at)) &&
+      rule.selector.split(',').some((selector) => selector.trim() === '*') &&
+      rule.declarations.some(stopsAnimation),
+  )
   return rules.map((rule) => {
     const planned: PlannedRule = {
       rule,
@@ -718,9 +725,11 @@ export function planRules(
     }
     planned.media = media.keys
     planned.addedMedia = media.added
-    const animatedOnly = rule.declarations.every(
-      (declaration) => declaration.property === 'animation-play-state',
-    )
+    // A stop the page's own `*` stop already makes is the brand's
+    // reducedMotion (see index.ts), not a style of each part.
+    const animatedOnly =
+      rule.declarations.every(readsOnlyAnimations) &&
+      !(stopsAll && rule.declarations.every(stopsAnimation))
     for (const written of parseSelectorList(rule.selector))
       for (const selector of expandIs(written)) {
         const plan = planSelector(selector, dynamic, { animatedOnly })
@@ -770,6 +779,23 @@ export function planRules(
     return planned
   })
 }
+
+/**
+ * Whether a declaration changes only an element's animation: pausing it
+ * (`animation-play-state`) or stopping it (`animation: none`). On an element
+ * nothing animates it does nothing.
+ */
+const readsOnlyAnimations = (declaration: {
+  property: string
+  value: string
+}) =>
+  declaration.property === 'animation-play-state' || stopsAnimation(declaration)
+
+/** `animation: none` or `animation-name: none`. */
+const stopsAnimation = (declaration: { property: string; value: string }) =>
+  (declaration.property === 'animation' ||
+    declaration.property === 'animation-name') &&
+  declaration.value.trim() === 'none'
 
 /**
  * The elements some rule gives an animation, with the pseudo-elements

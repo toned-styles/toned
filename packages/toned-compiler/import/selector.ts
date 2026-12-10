@@ -493,7 +493,8 @@ export function planSelector(
   dynamic: Dynamic,
   options: {
     /**
-     * The rule sets only what an animation reads (`animation-play-state`),
+     * The rule sets only what an animation reads (`animation-play-state`,
+     * or `animation: none`),
      * which does nothing on an element with no animation. A universal
      * subject under a named ancestor then stands for the descendants that
      * animate, which the markup and the stylesheet name.

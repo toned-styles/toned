@@ -229,7 +229,12 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   and only passes on, to a call or a `return` the import does not follow, may
   go anywhere; one only kept, drawn or given to a constructor, like a
   preloaded image or a canvas made into a texture, never reaches the page.
-  A rule that only sets `animation-play-state` reaches a built element only
+  A rule that only pauses or stops animations (`animation-play-state`,
+  `animation: none`) on every descendant of a part (`.viz *`, `.viz *::after`)
+  is a style of each descendant something animates, under the rule's
+  conditions (`'@reduced-motion': { animation: 'none' }` on that part); when
+  the page's own `*` stop already covers it, it is the animation's
+  `reducedMotion` instead. Such a rule reaches a built element only
   when a rule may give it an animation or a script writes CSS animation text
   (`@keyframes`, `animation:`, `el.style.animation =`). A built element the
   browser renders no box for (`<link>`, `<meta>`, `<template>`, the
