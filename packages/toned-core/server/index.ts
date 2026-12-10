@@ -159,6 +159,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
             subset: {
               atoms: [...sourceManifest.subset.atoms],
               pseudoElements: [...sourceManifest.subset.pseudoElements],
+              states: [...sourceManifest.subset.states],
             },
           }
         : {}),

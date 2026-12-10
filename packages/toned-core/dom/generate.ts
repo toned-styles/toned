@@ -140,12 +140,14 @@ export function generate<const S extends TokenStyleDeclaration>(
      */
     conditions?: readonly string[]
     /**
-     * Write only these token values (`gap_4`) and pseudo element fields
-     * (`after:content`); `buildStyles({ subset })` collects them from sheets.
+     * Write only these token values (`gap_4`), pseudo element fields
+     * (`after:content`) and state toggles (`hover`, `src-open`);
+     * `buildStyles({ subset })` collects them from sheets.
      */
     subset?: {
       readonly atoms: ReadonlySet<string>
       readonly pseudoElements: ReadonlySet<string>
+      readonly states: ReadonlySet<string>
     }
   },
 ) {
@@ -190,14 +192,21 @@ export function generate<const S extends TokenStyleDeclaration>(
   const declaredStates = (states ?? {}) as Record<string, StateDeclaration>
   validateStates(declaredStates)
   const stateInits: string[] = []
+  // A subset build writes only the toggles its sheets' chains read: each
+  // unread one is an `@property`, an html init and selectors every styled
+  // element is matched against.
+  const keep = (name: string) => !opts?.subset || opts.subset.states.has(name)
+  const pseudoStates = PSEUDO_STATES.filter(keep)
   // Complement channels make q.not(state) equivalent on CSS and native: every
   // bound element rests at "not in the state" (valid-empty `-not`), so a
   // parent's state never answers for a child. ONE resting rule carries every
   // complement, and it precedes every toggle, so a toggle whose selector adds
   // no specificity (`:where(…)`) still wins on order.
-  styles += `${scope}._ {${[...PSEUDO_STATES, ...Object.keys(declaredStates)]
-    .map((name) => `--toned_${name}-not: ;`)
-    .join('')}}`
+  const resting = [...pseudoStates, ...Object.keys(declaredStates).filter(keep)]
+  if (resting.length)
+    styles += `${scope}._ {${resting
+      .map((name) => `--toned_${name}-not: ;`)
+      .join('')}}`
   {
     let stateToggles = ''
     for (const [alias, declaration] of Object.entries(declaredStates)) {
@@ -209,16 +218,19 @@ export function generate<const S extends TokenStyleDeclaration>(
       const name = `--toned_${alias}`
       const element = isElementSelector(selector)
       const sel = element ? `._${selector}` : `._ ${selector}`
-      let rules = `@property ${name} {syntax:'*';inherits:false;}`
-      rules += element
-        ? `${scope}${sel} {${name}: ;${name}-not: initial;}`
-        : `${scope}${sel} {${name}: ;} ${scope}._${selector} {${name}-not: initial;}`
+      let rules = ''
+      if (keep(alias)) {
+        rules += `@property ${name} {syntax:'*';inherits:false;}`
+        rules += element
+          ? `${scope}${sel} {${name}: ;${name}-not: initial;}`
+          : `${scope}${sel} {${name}: ;} ${scope}._${selector} {${name}-not: initial;}`
+      }
 
       // Cross-element source channel: a `_s` source IN this state sets
       // `--toned_src-<alias>` for its DOM descendants, so a target styled via a
       // base-level `'Source:<alias>'` key answers its NEAREST such source (a
       // nested `_s` resets it). The state analogue of the `._s:hover` channel.
-      if (relations.includes('ancestor')) {
+      if (relations.includes('ancestor') && keep(`src-${alias}`)) {
         const srcName = `--toned_src-${alias}`
         const ssel = `._s${selector}`
         stateInits.push(`${srcName}: initial;`)
@@ -230,12 +242,12 @@ export function generate<const S extends TokenStyleDeclaration>(
       // of peer-recolor css), self-scoped by registration. Each element
       // checks every earlier sibling for it, so a long flat list pays for it
       // quadratically: only states that declare it get it.
-      if (relations.includes('sibling')) {
+      if (relations.includes('sibling') && keep(`sib-${alias}`)) {
         const sibName = `--toned_sib-${alias}`
         rules += `@property ${sibName} {syntax:'*';inherits:false;}`
         rules += `${scope}._s${selector} ~ ._ {${sibName}: ;}`
       }
-      stateToggles += gate(rules)
+      if (rules) stateToggles += gate(rules)
     }
     styles += stateToggles
   }
@@ -312,7 +324,7 @@ export function generate<const S extends TokenStyleDeclaration>(
     let rootRule = ''
     let rules = ''
 
-    PSEUDO_STATES.forEach((pseudo) => {
+    pseudoStates.forEach((pseudo) => {
       const name = `--toned_${pseudo}`
       rootRule += `${name}: initial;`
       // Reset under a pseudo-active element so its nested elements do not
@@ -328,29 +340,35 @@ export function generate<const S extends TokenStyleDeclaration>(
     // The cross-element hover channel: a source element (marker class `_s`)
     // toggles `--toned_src-hover` for its DOM descendants; a nested source
     // resets it, so a target answers its NEAREST cross-element source.
-    rootRule += '--toned_src-hover: initial;'
-    rules +=
-      `@media (hover: hover) {${scope}._s:hover {--toned_src-hover: ;} ` +
-      `${scope}._s:hover ._s {--toned_src-hover: initial;} ` +
-      `${scope}._s:hover ._s:hover {--toned_src-hover: ;}}`
+    if (keep('src-hover')) {
+      rootRule += '--toned_src-hover: initial;'
+      rules +=
+        `@media (hover: hover) {${scope}._s:hover {--toned_src-hover: ;} ` +
+        `${scope}._s:hover ._s {--toned_src-hover: initial;} ` +
+        `${scope}._s:hover ._s:hover {--toned_src-hover: ;}}`
+    }
 
     // Its focus-within twin (a container's focus revealing a descendant —
     // e.g. a list row's actions): pure css, no JS event, never hover-gated.
-    rootRule += '--toned_src-focus-within: initial;'
-    rules +=
-      `${scope}._s:focus-within {--toned_src-focus-within: ;} ` +
-      `${scope}._s:focus-within ._s {--toned_src-focus-within: initial;} ` +
-      `${scope}._s:focus-within ._s:focus-within {--toned_src-focus-within: ;}`
+    if (keep('src-focus-within')) {
+      rootRule += '--toned_src-focus-within: initial;'
+      rules +=
+        `${scope}._s:focus-within {--toned_src-focus-within: ;} ` +
+        `${scope}._s:focus-within ._s {--toned_src-focus-within: initial;} ` +
+        `${scope}._s:focus-within ._s:focus-within {--toned_src-focus-within: ;}`
+    }
 
     // The SIBLING hover channel: a hovered source toggles
     // `--toned_sib-hover` on its FOLLOWING SIBLINGS (`~`), self-scoped to the
     // sibling element itself — the peer-recolor shape (`.button:hover ~
     // .action`) the descendant channel cannot say. Registered non-inheriting
     // rather than reset on the subtree, as the sibling state toggles above.
-    rootRule += '--toned_sib-hover: initial;'
-    rules +=
-      `@property --toned_sib-hover {syntax:'*';inherits:false;}` +
-      `@media (hover: hover) {${scope}._s:hover ~ ._ {--toned_sib-hover: ;}}`
+    if (keep('sib-hover')) {
+      rootRule += '--toned_sib-hover: initial;'
+      rules +=
+        `@property --toned_sib-hover {syntax:'*';inherits:false;}` +
+        `@media (hover: hover) {${scope}._s:hover ~ ._ {--toned_sib-hover: ;}}`
+    }
 
     for (const [key, value] of Object.entries(bpValues)) {
       const varName = `--media-${camelToKebab(key).replace('@', '')}`
@@ -377,13 +395,13 @@ export function generate<const S extends TokenStyleDeclaration>(
       rules += `@media (min-width: ${atom.min}) { html { ${variable}: ; ${variable}-not: initial; } }`
     }
     rootRule += stateInits.join('')
-    styles += `html {${rootRule}}`
+    if (rootRule) styles += `html {${rootRule}}`
     styles += rules
   }
 
   // The pseudo-state complements' `initial` (their resting value is set with
   // the declared states' above; a declared state's rides its toggle).
-  for (const name of PSEUDO_STATES) {
+  for (const name of pseudoStates) {
     const rule = `${scope}._:${name} {--toned_${name}-not: initial;}`
     styles += name === 'hover' ? `@media (hover: hover) {${rule}}` : rule
   }

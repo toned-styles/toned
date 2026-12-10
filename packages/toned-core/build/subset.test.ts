@@ -66,6 +66,7 @@ describe('a subset build', () => {
     expect(subset.manifest.subset).toEqual({
       atoms: ['gap_12', 'gap_4', 'opacity_0.5', 'opacity_1'],
       pseudoElements: ['after:content'],
+      states: ['hover'],
     })
     expect(full.manifest.subset).toBeUndefined()
   })
@@ -154,5 +155,60 @@ describe('a subset build with animations', async () => {
     const css = buildStyles(moving, { subset: { sheets: [overridden] } }).css
     expect(css).toContain('@keyframes mov-toned_spin')
     expect(css).not.toContain('mov-toned_rise')
+  })
+})
+
+describe('a subset build with states', () => {
+  const stated = defineSystem({
+    id: 'st',
+    tokens: {
+      opacity: defineToken({
+        values: [0, 1],
+        resolve: (opacity: number) => ({ opacity }),
+      }),
+    },
+    conditions: {
+      states: {
+        open: '[data-open]',
+        shut: '[data-shut]',
+        lit: { selector: '[data-lit]', relations: ['ancestor'] },
+      },
+    },
+  })
+  const sheet = stated.stylesheet({
+    Root: { opacity: 1, ':open': { opacity: 0 } },
+    Label: { opacity: 1, ':focus-visible': { opacity: 0 } },
+  } as never)
+  const full = buildStyles(stated)
+  const subset = buildStyles(stated, { subset: { sheets: [sheet] } })
+
+  it('writes the toggles of only the states its sheets read', () => {
+    for (const used of ['--st-toned_open', '--st-toned_focus-visible'])
+      expect(subset.css).toContain(used)
+    for (const unused of [
+      '--st-toned_shut',
+      '--st-toned_lit',
+      '--st-toned_src-lit',
+      '--st-toned_hover',
+      '--st-toned_active',
+      '--st-toned_src-hover',
+      '--st-toned_sib-hover',
+    ]) {
+      expect(full.css).toContain(unused)
+      expect(subset.css).not.toContain(unused)
+    }
+    expect(subset.manifest.subset?.states).toEqual(['focus-visible', 'open'])
+  })
+
+  it('refuses a sheet that reads a state the subset left out', () => {
+    const other = stated.stylesheet({
+      Root: { opacity: 1, ':shut': { opacity: 0 } },
+    } as never)
+    expect(() =>
+      createWebRenderer(stated, {
+        manifest: subset.manifest,
+        tokens: {},
+      }).resolve(other),
+    ).toThrow(/state 'shut'.*left out/)
   })
 })
