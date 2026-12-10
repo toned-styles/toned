@@ -3,6 +3,7 @@ import type { Predicate, ResolvedOperation } from '../core/plan.ts'
 import {
   needsHover,
   type StateDeclaration,
+  stateBranches,
   stateSelector,
 } from '../system/states.ts'
 import type { TokenSystem } from '../types/index.ts'
@@ -111,7 +112,9 @@ export function compileTailwindPlan(
         throw new Error(
           `Toned Tailwind build: state ${fact.name} is a descendant selector; declare an explicit host relation`,
         )
-      const rule = `${selector}${state}{${on}}`
+      const rule = `${stateBranches(state)
+        .map((branch) => `${selector}${branch}`)
+        .join(',')}{${on}}`
       css += needsHover(state) ? `@media (hover:hover){${rule}}` : rule
     } else if (fact.kind === 'media') {
       const value =

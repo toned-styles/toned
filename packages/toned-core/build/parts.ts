@@ -29,6 +29,7 @@ import {
   isElementSelector,
   needsHover,
   type StateDeclaration,
+  stateBranches,
   stateSelector,
 } from '../system/states.ts'
 import type { TokenSystem, Tokens } from '../types/index.ts'
@@ -352,7 +353,9 @@ function nativeToggles(
       declaration.root !== undefined
         ? `:root${declaration.root}`
         : `.${marker(`_cx_${name}`)}`
-    const under = (selector: string) => [`${selector},${selector} *`]
+    const under = (...selectors: string[]) => [
+      [...selectors, ...selectors.map((selector) => `${selector} *`)].join(','),
+    ]
     toggles.set(variable(withinVariable({ name })), {
       at: [],
       where: under(provider),
@@ -367,7 +370,9 @@ function nativeToggles(
       const selector = stateSuffix(state, config.states)
       toggles.set(variable(withinVariable({ name, state })), {
         at: needsHover(selector) ? [HOVER] : [],
-        where: under(`${provider}${selector}`),
+        where: under(
+          ...stateBranches(selector).map((branch) => `${provider}${branch}`),
+        ),
       })
     }
   }
@@ -628,14 +633,15 @@ function partRules(
 
 /** Writes the parts' rules, one rule for the parts that share it. Every
  *  element carries one part class, so only a part's own rules ever meet on
- *  an element: a shared rule names each part in a doubled `:is()`, which
- *  keeps the specificity the doubled class had, and a part's conditions
- *  keep their order after its base rule. */
+ *  an element: a shared rule lists each part's doubled class, which keeps
+ *  the specificity the doubled class had, and a part's conditions keep their
+ *  order after its base rule. A list, not one `:is()` of the parts: a
+ *  browser files a rule under its last compound's class and tries only the
+ *  rules filed under an element's classes, while an `:is()` of several is
+ *  filed with the rules it tries on every element. */
 function writeParts(names: readonly string[], parts: readonly PartRules[]) {
-  const selector = (members: readonly string[]) => {
-    const one = members.length === 1 ? members[0]! : `:is(${members.join(',')})`
-    return `${one}${one}`
-  }
+  const selector = (members: readonly string[], where = '') =>
+    members.map((member) => `${member}${member}${where}`).join(',')
   const bases = new Map<string, string[]>()
   type Group = {
     at: readonly string[]
@@ -672,7 +678,7 @@ function writeParts(names: readonly string[], parts: readonly PartRules[]) {
     ...groups.map(({ at, where, body, members }) =>
       at.reduceRight(
         (rule, wrap) => `${wrap}{${rule}}`,
-        `${selector(members)}${where}{${body}}`,
+        `${selector(members, where)}{${body}}`,
       ),
     ),
   ].join('\n')

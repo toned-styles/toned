@@ -216,15 +216,12 @@ function Tag() {
         flips the variable from <code {...s.code}>initial</code> (off) to an
         empty value (on):
       </p>
-      <CodeBlock>{`@media (hover: hover) {
+      <CodeBlock>{`/* Registered as not inheriting, so hover doesn't leak down */
+@property --toned_hover { syntax: '*'; inherits: false; }
+
+@media (hover: hover) {
   /* Activate on the hovered element */
   ._:hover { --toned_hover: ; }
-
-  /* Reset for children so hover doesn't leak down */
-  ._:hover ._ { --toned_hover: initial; }
-
-  /* Re-activate for nested elements that are themselves hovered */
-  ._:hover ._:hover { --toned_hover: ; }
 }`}</CodeBlock>
       <p>
         Token values then reference this variable in a{' '}

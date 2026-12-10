@@ -389,3 +389,38 @@ describe('a context any enclosing provider answers', () => {
     ).toThrow("Toned: document context 'js' takes only 'root'")
   })
 })
+
+describe('a state declared as a selector list', () => {
+  // `open` is either attribute; each branch is the provider's (or the
+  // element's), never `[data-open]` on any element.
+  const listed = defineSystem({
+    id: 'lst',
+    tokens: { gap },
+    conditions: {
+      states: { open: '[open], [data-open]' },
+      contexts: {
+        table: { states: ['open'] },
+        menu: { states: ['open'], providers: 'any' },
+      },
+    },
+  })
+  const sheet = listed.stylesheet({
+    Root: { gap: 0, ':open': { gap: 1 }, '@within table:open': { gap: 2 } },
+    Item: { gap: 0, '@within menu:open': { gap: 1 } },
+  })
+  const rules = (css: string) => css.split(/[{}]/).map((part) => part.trim())
+
+  test('attaches the provider or the element to each branch', () => {
+    const css = generate(listed.system, { id: 'lst' })
+    expect(rules(css)).toContain(
+      ':where(.lst--_cx_table[open]),:where(.lst--_cx_table[data-open])',
+    )
+    expect(rules(css)).toContain('._[open],._[data-open]')
+    const built = buildStyles(listed, { subset: { sheets: [sheet] } }).css
+    expect(built).toContain(
+      ':where(.lst--_cx_menu[open],.lst--_cx_menu[data-open],.lst--_cx_menu[open] *,.lst--_cx_menu[data-open] *)',
+    )
+    for (const out of [css, built])
+      expect(out).not.toMatch(/(^|[\s,(])\[data-open\]/m)
+  })
+})

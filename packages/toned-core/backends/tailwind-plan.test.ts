@@ -201,7 +201,10 @@ it('gates a declared state that needs hover, as it gates :hover', () => {
       }),
     },
     conditions: {
-      states: { 'row-hover': ':is([data-row]:hover)', open: '[data-open]' },
+      states: {
+        'row-hover': ':is([data-row]:hover)',
+        open: '[open], [data-open]',
+      },
     },
   })
   const sheet = hovering.stylesheet((q) => ({
@@ -230,4 +233,7 @@ it('gates a declared state that needs hover, as it gates :hover', () => {
     /@media \(hover:hover\)\{[^{}]*:is\(\[data-row\]:hover\)\{/,
   )
   expect(css).not.toMatch(/@media \(hover:hover\)\{[^{}]*\[data-open\]\{/)
+  // A list state attaches its part to each branch.
+  expect(css).toMatch(/\.[\w-]+\[open\],\.[\w-]+\[data-open\]\{/)
+  expect(css).not.toMatch(/[\s,]\[data-open\]/)
 })

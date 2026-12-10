@@ -43,6 +43,28 @@ export const stateRelations = (
     ? (declaration.relations ?? [])
     : []
 
+/**
+ * A state selector's branches: `'[open], [data-open]'` is `[open]` and
+ * `[data-open]`. A selector attaches to its element or provider branch by
+ * branch (`.x[open],.x[data-open]`): written after a class whole, every
+ * branch after the first would select any element.
+ */
+export function stateBranches(selector: string): string[] {
+  const branches: string[] = []
+  let depth = 0
+  let start = 0
+  for (let at = 0; at < selector.length; at++) {
+    const char = selector[at]
+    if (char === '(' || char === '[') depth++
+    else if (char === ')' || char === ']') depth--
+    else if (char === ',' && depth === 0) {
+      branches.push(selector.slice(start, at).trim())
+      start = at + 1
+    }
+  }
+  return [...branches, selector.slice(start).trim()]
+}
+
 /** An attribute or pseudo-class selector attaches to the element itself. */
 export const isElementSelector = (selector: string): boolean =>
   selector.startsWith(':') || selector.startsWith('[')

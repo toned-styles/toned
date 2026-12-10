@@ -6,17 +6,34 @@ import type { Variants } from '../types/index.ts'
 import { buildStyles } from './index.ts'
 import { foldableAtoms } from './parts.ts'
 
-/** The rules that reach one part, a rule it shares read as its own. */
+/** The rules that reach one part, a rule it shares read as its own: only
+ *  that part's selector from the rule's list. */
 function ownRules(css: string, name: string): string {
-  const self = `.${name}.${name}`
+  const members = (list: string) => {
+    const out: string[] = []
+    let depth = 0
+    let start = 0
+    for (let at = 0; at < list.length; at++) {
+      if (list[at] === '(') depth++
+      else if (list[at] === ')') depth--
+      else if (list[at] === ',' && depth === 0) {
+        out.push(list.slice(start, at))
+        start = at + 1
+      }
+    }
+    return [...out, list.slice(start)]
+  }
   return css
     .split('\n')
-    .map((line) =>
-      line.replace(/:is\(([^()]*)\):is\(\1\)/g, (whole, members: string) =>
-        members.split(',').includes(`.${name}`) ? self : whole,
-      ),
-    )
-    .filter((line) => line.includes(self))
+    .map((line) => {
+      const [, wraps = '', list = '', rest = ''] =
+        /^((?:@[^{]*\{)*)([^{]*)(\{.*)$/.exec(line) ?? []
+      const own = members(list).find((member) =>
+        new RegExp(`^\\.${name}\\.${name}(?![\\w-])`).test(member),
+      )
+      return own ? `${wraps}${own}${rest}` : ''
+    })
+    .filter(Boolean)
     .join('\n')
 }
 
@@ -481,10 +498,15 @@ describe('parts that share a condition', () => {
 
   it('writes a condition they share once, naming every part, with the specificity each part has alone', () => {
     const [a, b, c] = [part('A'), part('B'), part('C')]
-    const both = `:is(.${a},.${b}):is(.${a},.${b})`
-    const three = `:is(.${a},.${b},.${c}):is(.${a},.${b},.${c})`
-    expect(lines).toContain(`${three}:where([data-on]){opacity:1}`)
-    expect(lines).toContain(`@media (min-width: 768px){${both}{gap:12px}}`)
+    // A plain list of doubled classes, not `:is(…):is(…)`: a browser files a
+    // rule by its last compound's class, and one `:is()` of several is filed
+    // with the rules it tries on every element.
+    const on = [a, b, c].map((p) => `.${p}.${p}:where([data-on])`).join(',')
+    expect(lines).toContain(`${on}{opacity:1}`)
+    expect(lines).toContain(
+      `@media (min-width: 768px){.${a}.${a},.${b}.${b}{gap:12px}}`,
+    )
+    expect(subset.css).not.toContain(':is(')
     expect(
       lines.filter((line) => line.includes('[data-on]){opacity:1}')),
     ).toHaveLength(2)

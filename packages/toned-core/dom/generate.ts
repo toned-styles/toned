@@ -19,6 +19,7 @@ import {
   needsHover,
   type StateDeclaration,
   stateRelations,
+  stateBranches,
   stateSelector,
   validateStates,
 } from '../system/states.ts'
@@ -237,13 +238,17 @@ export function generate<const S extends TokenStyleDeclaration>(
         : (rules: string) => rules
       const name = `--toned_${alias}`
       const element = isElementSelector(selector)
-      const sel = element ? `._${selector}` : `._ ${selector}`
+      // Each branch of a selector list, attached on its own.
+      const branches = stateBranches(selector)
+      const each = (rule: (branch: string) => string) =>
+        branches.map(rule).join(',')
+      const self = each((branch) => `${scope}._${branch}`)
       let rules = ''
       if (keep(alias)) {
         rules += `@property ${name} {syntax:'*';inherits:false;}`
         rules += element
-          ? `${scope}${sel} {${name}: ;${name}-not: initial;}`
-          : `${scope}${sel} {${name}: ;} ${scope}._${selector} {${name}-not: initial;}`
+          ? `${self} {${name}: ;${name}-not: initial;}`
+          : `${each((branch) => `${scope}._ ${branch}`)} {${name}: ;} ${self} {${name}-not: initial;}`
       }
 
       // Cross-element source channel: a `_s` source IN this state sets
@@ -252,9 +257,12 @@ export function generate<const S extends TokenStyleDeclaration>(
       // nested `_s` resets it). The state analogue of the `._s:hover` channel.
       if (relations.includes('ancestor') && keep(`src-${alias}`)) {
         const srcName = `--toned_src-${alias}`
-        const ssel = `._s${selector}`
+        const source = each((branch) => `${scope}._s${branch}`)
+        const nested = each((outer) =>
+          branches.map((inner) => `${scope}._s${outer} ._s${inner}`).join(','),
+        )
         stateInits.push(`${srcName}: initial;`)
-        rules += `${scope}${ssel} {${srcName}: ;} ${scope}${ssel} ._s {${srcName}: initial;} ${scope}${ssel} ${ssel} {${srcName}: ;}`
+        rules += `${source} {${srcName}: ;} ${each((branch) => `${scope}._s${branch} ._s`)} {${srcName}: initial;} ${nested} {${srcName}: ;}`
       }
 
       // SIBLING source channel: the same state on a `_s` source toggles
@@ -265,7 +273,7 @@ export function generate<const S extends TokenStyleDeclaration>(
       if (relations.includes('sibling') && keep(`sib-${alias}`)) {
         const sibName = `--toned_sib-${alias}`
         rules += `@property ${sibName} {syntax:'*';inherits:false;}`
-        rules += `${scope}._s${selector} ~ ._ {${sibName}: ;}`
+        rules += `${each((branch) => `${scope}._s${branch} ~ ._`)} {${sibName}: ;}`
       }
       if (rules) stateToggles += gate(rules)
     }
@@ -355,9 +363,13 @@ export function generate<const S extends TokenStyleDeclaration>(
     pseudoStates.forEach((pseudo) => {
       const name = `--toned_${pseudo}`
       rootRule += `${name}: initial;`
-      // Reset under a pseudo-active element so its nested elements do not
-      // inherit the toggle; a nested element in the same pseudo re-enables it.
-      const toggles = `${scope}._:${pseudo} {${name}: ;} ${scope}._:${pseudo} ._ {${name}: initial;} ${scope}._:${pseudo} ._:${pseudo} {${name}: ;}`
+      // Self-scoped by registration, as a declared state is: a nested element
+      // reads only its own pseudo-class. A reset on the subtree
+      // (`._:focus ._`) ends in every styled element, so each one would check
+      // its ancestors for the state on every style recalculation. A pseudo
+      // element reads the toggle on its host (core/pseudo-elements.ts).
+      rules += `@property ${name} {syntax:'*';inherits:false;}`
+      const toggles = `${scope}._:${pseudo} {${name}: ;}`
       // Hover only exists where the primary input can hover — the same gate
       // every hover utility framework applies. Without it, a touch tap leaves
       // an element stuck in its hover style until the next tap elsewhere.

@@ -37,6 +37,7 @@ import {
   isElementSelector,
   needsHover,
   type StateDeclaration,
+  stateBranches,
   stateSelector,
 } from './states.ts'
 
@@ -284,7 +285,13 @@ export function contextCss(
       css += `${scope}:where(.${base}_${value}) {${on({ name, value })}}`
     for (const state of offered) {
       const selector = stateSuffix(state, states)
-      const rule = `${scope}:where(.${base}${selector}) {${on({ name, state })}}`
+      // One `:where()` per branch: a browser files a single-argument
+      // `:where()` under its class, and one of several with the rules it
+      // tries on every element.
+      const where = stateBranches(selector)
+        .map((branch) => `${scope}:where(.${base}${branch})`)
+        .join(',')
+      const rule = `${where} {${on({ name, state })}}`
       css += needsHover(selector) ? `@media (hover: hover) {${rule}}` : rule
     }
   }
