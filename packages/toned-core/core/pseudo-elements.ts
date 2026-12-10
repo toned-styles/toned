@@ -88,6 +88,8 @@ const buildTokens = new Proxy(Object.create(null), {
       : undefined,
 })
 
+const DYNAMIC_SAMPLES = { number: 0, string: '0' } as const
+
 const fieldSets = [
   new WeakMap<object, ReadonlySet<string>>(),
   new WeakMap<object, ReadonlySet<string>>(),
@@ -96,7 +98,7 @@ const fieldSets = [
 /**
  * The fields `generate()` writes a pseudo element rule for: every field a
  * token value resolves to on the web, a runtime input sampled by its boxed
- * value's primitive. A pseudo element block that sets any other field is
+ * value's primitive or, for a token declared `dynamic`, by its input type. A pseudo element block that sets any other field is
  * refused rather than drawn without a rule.
  */
 export function pseudoElementFields(
@@ -110,11 +112,21 @@ export function pseudoElementFields(
   const layout = (declaration as { layoutContext?: object }).layoutContext
   for (const key in declaration) {
     const token = declaration[key] as
-      | { values?: readonly unknown[]; resolve?: unknown }
+      | {
+          values?: readonly unknown[]
+          resolve?: unknown
+          dynamic?: 'number' | 'string'
+        }
       | undefined
     if (!token || typeof token !== 'object') continue
     if (!('values' in token) || !('resolve' in token)) continue
-    for (const value of token.values ?? []) {
+    // A token open to runtime input is sampled by its input type too: its
+    // listed values may be none.
+    const samples = [
+      ...(token.values ?? []),
+      ...(token.dynamic ? [DYNAMIC_SAMPLES[token.dynamic]] : []),
+    ]
+    for (const value of samples) {
       // A boxed value stands for any runtime input; its primitive is a
       // sample that names the fields such an input resolves to.
       const sample =

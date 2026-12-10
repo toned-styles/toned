@@ -113,6 +113,43 @@ describe('pseudo-element blocks', () => {
     expect(String(guard?.[1])).toMatch(/^var\(--pe-toned-predicate-[\w-]+\) 1$/)
   })
 
+  it('a runtime-input token with no listed values still names its fields', () => {
+    const dynamic = defineSystem({
+      id: 'ped',
+      tokens: {
+        range: defineToken({
+          values: [] as unknown as readonly string[],
+          dynamic: 'string',
+          resolve: (value: string) => ({ animationRange: value }),
+        }),
+        size: defineToken({
+          values: [] as unknown as readonly number[],
+          dynamic: 'number',
+          resolve: (value: number) => ({ width: `${value}px` }),
+        }),
+      },
+    })
+    const output = resolveCssPlan(
+      compilePlan(
+        dynamic,
+        dynamic.stylesheet({
+          Root: { '::after': { range: '0 36svh', size: 4 } },
+        } as never),
+        'web',
+      ),
+      dynamic,
+      {},
+    )
+    expect(output['Root']!.style['--ped-toned-after-animation-range']).toBe(
+      '0 36svh',
+    )
+    expect(output['Root']!.style['--ped-toned-after-width']).toBe('4px')
+    const css = generate(dynamic.system, { id: 'ped' })
+    expect(css).toContain(
+      '.ped--toned-after-animation-range::after{animation-range:var(--ped-toned-after-animation-range)}',
+    )
+  })
+
   it('generates one rule per pseudo element and field that reads the host parameter', () => {
     const css = generate(system.system, { id: 'pe' })
     expect(css).toContain(
