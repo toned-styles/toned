@@ -12,7 +12,9 @@
  * `separateShorthands` therefore splits such a shorthand into its longhands
  * before lowering, so each longhand has one chain. A shorthand whose value
  * cannot be split statically (a `var()`, an `animation` naming keyframes, a
- * layered `background`) is rejected with the fix instead.
+ * layered `background`) is rejected with the fix instead. A CSS-wide keyword
+ * splits: each longhand takes it (`font: inherit` is every font longhand
+ * inheriting).
  *
  * @module core/shorthands
  */
@@ -367,8 +369,15 @@ export function expandShorthand(
     else return undefined
   }
   if (typeof value !== 'string') return undefined
-  if (/\b(var|env|attr)\(/i.test(value) || isCssWideKeyword(value))
-    return undefined
+  // A CSS-wide keyword sets every longhand to itself (`font: inherit`).
+  if (isCssWideKeyword(value)) {
+    const keyword = value.trim().toLowerCase()
+    return zip(
+      longhands,
+      longhands.map(() => keyword),
+    )
+  }
+  if (/\b(var|env|attr)\(/i.test(value)) return undefined
   const tokens = split(value, ' ')
   switch (field) {
     case 'transition':
