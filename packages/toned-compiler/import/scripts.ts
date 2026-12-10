@@ -1581,7 +1581,8 @@ const BUILT_READER =
  * Each whole class value in `parts` written as the class its part compiles
  * to, read from the page at runtime: `'<span class="fill">'` becomes
  * `'<span class="' + tonedBuilt('fill') + '">'`. `parts` gives the names of
- * the value to keep beside it (a class some rule still reads), or ''. The
+ * the value to keep beside it (a class some rule still reads), or ''; a name
+ * the script styles itself is kept as well. The
  * reader is declared once, at the top, when anything is rewritten.
  */
 export function writeBuiltClasses(
@@ -1590,6 +1591,9 @@ export function writeBuiltClasses(
 ): string {
   let out = ''
   let at = 0
+  // A name the script styles itself stays in its write: its own rules and
+  // selectors still read it there.
+  const own = scriptOwnClasses(code)
   const made: ClassValue[] = madeElements(code, new Set())
     .filter((element) => parts.has(`<${element.tag}>`))
     .map((element) => ({
@@ -1610,8 +1614,15 @@ export function writeBuiltClasses(
     }
     const part = parts.get(place.value)
     if (part === undefined || place.tag === 'unsure') continue
-    const { kept, hooks } =
-      typeof part === 'string' ? { kept: part, hooks: '' } : part
+    const given = typeof part === 'string' ? { kept: part, hooks: '' } : part
+    const hooks = given.hooks
+    const kept = place.value
+      .split(' ')
+      .filter(
+        (name) =>
+          name && (given.kept.split(' ').includes(name) || own.has(name)),
+      )
+      .join(' ')
     const read = `tonedBuilt(${JSON.stringify(place.value).replace(/^"|"$/g, "'")})`
     const attribute = place.quote === '"' ? "'" : '"'
     const value = place.tag

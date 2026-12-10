@@ -1608,6 +1608,28 @@ if (document.querySelector('.box').classList.contains('box')) document.body.data
   expect(grain).not.toContain('hq-box')
 })
 
+test('a script that styles the names it writes into a built part keeps them beside the part class', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.hero .box { position: relative; z-index: 1 }
+</style>
+<script type="module" src="/grain.js"></script>
+</head><body>
+<section class="hero"><span class="box"></span></section>
+</body></html>`,
+    readAsset: (href) =>
+      href === '/grain.js'
+        ? "const css = '.grain { opacity: .5 } .grain.box { inset: 0 }'\nconst hero = document.querySelector('.hero')\nconst g = document.createElement('span')\ng.className = 'grain box'\nif (!hero.querySelector(':scope > .grain.box')) hero.append(g)\n"
+        : undefined,
+  })
+  const grain = files['public/grain.js'] ?? ''
+  expect(grain).toContain("tonedBuilt('grain box')")
+  expect(grain).toContain(
+    "g.className = 'grain box ' + tonedBuilt('grain box')",
+  )
+})
+
 test('a rule that only pauses animations reaches a built element only when something may animate it', () => {
   const page = (css: string, script = '') =>
     importPage({
