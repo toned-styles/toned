@@ -273,6 +273,8 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
   const rootVars = new Map<string, string>()
   const runtimeVars = new Set<string>()
   const rootDeclaration = new Set<number>()
+  /** The root declarations' ids, by the variable each sets. */
+  const rootIds = new Map<string, number[]>()
   /** Every value each variable is assigned, anywhere on the page. */
   const assigned = new Map<string, string[]>()
   const assign = (name: string, value: string) =>
@@ -288,6 +290,10 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
       if (isRoot) {
         rootVars.set(declaration.property, declaration.value)
         rootDeclaration.add(declaration.id)
+        rootIds.set(declaration.property, [
+          ...(rootIds.get(declaration.property) ?? []),
+          declaration.id,
+        ])
       } else runtimeVars.add(declaration.property)
     }
   }
@@ -308,7 +314,12 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
     runtimeVars.add(match[2]!)
     scriptVars.add(match[2]!)
   }
-  for (const name of runtimeVars) rootVars.delete(name)
+  // A variable the page reassigns is read through var(), so its root value
+  // stays a declaration on Html: the base the reassignments override.
+  for (const name of runtimeVars) {
+    rootVars.delete(name)
+    for (const id of rootIds.get(name) ?? []) rootDeclaration.delete(id)
+  }
   // A variable the page only assigns colours (a script may write anything).
   const colorVars = colorVariables(
     new Map(

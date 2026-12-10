@@ -376,6 +376,21 @@ html.menu-open { overflow: hidden }
   expect(files['hero.sketch.tsx']).not.toContain('s.Body')
 })
 
+test('a root variable a media query reassigns keeps its base value on Html', () => {
+  const { files } = importPage({
+    page: 'wrap.html',
+    html: `<!doctype html><html><head><style>
+:root { --wrap: 1280px }
+@media (min-width: 1800px) { :root { --wrap: 1480px } }
+.wrap { width: min(100% - 40px, var(--wrap)) }
+</style></head><body><section class="wrap"></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  const sketch = files['document.sketch.tsx']!
+  expect(sketch).toMatch(/Html: \{\s+'--wrap': '1280px'/)
+  expect(sketch).toContain("'--wrap': '1480px'")
+})
+
 test('the focus ring is the document layer; a ring colour under a part is its --focus-ring', () => {
   const { files, report } = importPage({
     page: 'ring.html',
