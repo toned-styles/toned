@@ -291,7 +291,7 @@ if (document.querySelector('.phone').classList.contains('ios')) go()
   expect(files['effects.ts']).toContain("classList.contains('ios')")
 })
 
-test('html and body are the parts of a document sketch; * stays the document', () => {
+test('html and body are the parts of a document sketch; * is the brand document layer', () => {
   const { files, report } = importPage({
     page: 'doc.html',
     html: `<!doctype html><html lang="en"><head><style>
@@ -309,7 +309,11 @@ html.menu-open { overflow: hidden }
     report.declarations
       .filter((d) => d.selector === selector)
       .map((d) => d.outcome.kind)
-  expect(outcome('*')).toEqual(['structural'])
+  expect(outcome('*')).toEqual(['token'])
+  expect(files['structural.css']).not.toContain('box-sizing')
+  expect(files['brand.ts']).toContain(
+    "\n  document: {\n    boxSizing: 'border-box',\n  },",
+  )
   expect(outcome('body')).not.toContain('structural')
   expect(outcome('html.menu-open')).toEqual(['token'])
   const sketch = files['document.sketch.tsx']!
@@ -324,4 +328,30 @@ html.menu-open { overflow: hidden }
   // A root variable is substituted where the page reads it, not set on Html.
   expect(sketch).not.toContain('--ink')
   expect(files['hero.sketch.tsx']).not.toContain('s.Body')
+})
+
+test('the focus ring is the document layer; a ring colour under a part is its --focus-ring', () => {
+  const { files, report } = importPage({
+    page: 'ring.html',
+    html: `<!doctype html><html><head><style>
+:focus-visible { outline: 2px solid #111; outline-offset: 3px }
+.dark :focus-visible { outline-color: #fff }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important } .viz * { animation: none !important } }
+@keyframes spin { to { rotate: 1turn } }
+.viz i { animation: spin 1s infinite }
+</style></head><body>
+<section class="dark"><a href="#">a</a><div class="viz"><i></i></div></section>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(report.counts.structural).toBe(0)
+  expect(files['brand.ts']).toContain(
+    "\n  document: {\n    focusRing: {\n      width: '2px',\n      style: 'solid',\n      color: '#111',\n      offset: '3px',\n    },\n    reducedMotion: ['animations'],\n  },",
+  )
+  expect(files['brand.ts']).toMatch(/'--focus-ring': \['#fff'\]/)
+  expect(files['dark.sketch.tsx']).toMatch(/Root: \{\s+'--focus-ring': '#fff'/)
+  // The .viz stop is the animation's own reducedMotion.
+  expect(
+    report.declarations.find((d) => d.selector === '.viz *')?.outcome,
+  ).toEqual({ kind: 'token', prop: 'animation.reducedMotion', token: 'none' })
 })
