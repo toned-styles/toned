@@ -108,3 +108,8 @@ test('what toned cannot express is structural, with a reason', () => {
   expect(plan('.list > li:nth-child(2) .x').structural).toMatch(/ancestor/)
   expect(plan('.a.on.in .b').structural).toMatch(/one state/)
 })
+
+test('an attribute operator with a bar is not part of the name', () => {
+  const [simple] = parseSelectorList('[lang|=en]')[0]!.compounds[0]!.simples
+  expect([simple!.name, simple!.arg]).toEqual(['lang', '|=en'])
+})

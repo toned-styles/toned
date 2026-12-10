@@ -108,7 +108,8 @@ function readSimple(text: string, at: number): { simple: Simple; end: number } {
   if (c === '[') {
     const end = closing(text, at, '[', ']')
     const inner = text.slice(at + 1, end).trim()
-    const match = /^([-\w|]+)\s*(?:([~|^$*]?=)\s*(.*))?$/.exec(inner)
+    const match =
+      /^((?:[-\w*]*\|(?!=))?[-\w]+)\s*(?:([~|^$*]?=)\s*(.*))?$/.exec(inner)
     return {
       simple: {
         kind: 'attribute',
