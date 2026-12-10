@@ -598,3 +598,24 @@ test('an animation delay or duration the page writes is a literal value of the d
   ])
   expect(declaredProperties(page, v, rolesByRule(page, v))).toEqual({})
 })
+
+test('a shadow that reads a runtime variable is a shadow token of its own, as written', () => {
+  const ring =
+    '0 0 0 1px rgba(30,27,25,.14) inset, 0 0 0 4px var(--paper), 0 0 0 5px transparent'
+  const runtime: Use[] = [
+    decl('boxShadow', '0 10px 30px -10px rgba(0,0,0,.3)'),
+    { ...decl('boxShadow', ring), runtime: ['--paper'] },
+    { ...decl('boxShadow', ring), runtime: ['--paper'] },
+  ]
+  const own = buildVocabulary(runtime, new Map())
+  expect(Object.values(own.shadows)).toEqual([
+    '0 10px 30px -10px rgba(0,0,0,.3)',
+    ring,
+  ])
+  const roles = rolesByRule(runtime, own)
+  expect(runtime.map((use) => classify(use, own, roles))).toEqual([
+    { kind: 'token', prop: 'elevation', token: 'shadow-1' },
+    { kind: 'token', prop: 'elevation', token: 'shadow-2' },
+    { kind: 'token', prop: 'elevation', token: 'shadow-2' },
+  ])
+})

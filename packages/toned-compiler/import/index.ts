@@ -77,6 +77,15 @@ import {
   type Vocabulary,
 } from './vocabulary.ts'
 
+const targetIds = new WeakMap<HtmlElement, number>()
+let nextTarget = 0
+/** A stable number for an element, to key it beside its pseudo-elements. */
+const targetId = (element: HtmlElement) => {
+  let id = targetIds.get(element)
+  if (id === undefined) targetIds.set(element, (id = nextTarget++))
+  return id
+}
+
 export type { Outcome, Report, Vocabulary }
 
 export interface ImportOptions {
@@ -411,16 +420,26 @@ export function planBrand(analysis: PageAnalysis, vocab: Vocabulary) {
     rules,
     uses: uses.filter((use) => !rootDeclaration.has(use.id)),
     valueOf,
-    elementsOf: (ruleId) =>
-      new Set(
-        plannedOf
-          .get(ruleId)
-          ?.applied.flatMap((applied) => [...applied.elements]),
-      ),
+    // An element and its pseudo-elements are separate targets, each playing
+    // an animation of its own, under the conditions the selector sets.
+    elementsOf: (ruleId) => {
+      const targets = new Map<string, string[][]>()
+      for (const applied of plannedOf.get(ruleId)?.applied ?? []) {
+        const conditions = [...applied.plan.within, ...applied.plan.conditions]
+        for (const element of applied.elements) {
+          const target = `${targetId(element)}${applied.plan.pseudoElement ?? ''}`
+          targets.set(target, [...(targets.get(target) ?? []), conditions])
+        }
+      }
+      return targets
+    },
   })
   const parameters = brandParameters(
     uses.filter((use) => !rootDeclaration.has(use.id)),
     scriptVars,
+    rules.filter(
+      (rule) => rule.kind === 'at-block' && /^@property\s/i.test(rule.selector),
+    ),
   )
   const document = documentLayer(rules, valueOf)
   return {
@@ -503,7 +522,10 @@ export function emitPage(
   const outcomes = new Map<number, Outcome>()
   for (const [id, reason] of structural) {
     const carried =
-      motion.outcomes.get(id) ?? document.outcomes.get(id) ?? motionStop(id)
+      motion.outcomes.get(id) ??
+      document.outcomes.get(id) ??
+      parameters.outcomes.get(id) ??
+      motionStop(id)
     // Keyframes the brand declares leave the structural sheet.
     if (carried) structural.delete(id)
     outcomes.set(id, carried ?? { kind: 'structural', reason })
@@ -659,7 +681,13 @@ export function emitPage(
   if (!options.system) {
     const numeric = new Set(
       Object.entries(parameters.parameters)
-        .filter(([, type]) => type === 'number')
+        .filter(
+          ([, type]) =>
+            type === 'number' ||
+            (!Array.isArray(type) &&
+              type.syntax === '<number>' &&
+              !type.values),
+        )
         .map(([name]) => name),
     )
     for (const section of sections) {

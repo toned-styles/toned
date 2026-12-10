@@ -11,6 +11,7 @@
  *
  * @module import/tokens
  */
+import { pseudoElementByKey } from '@toned/core/core'
 import { SITE_BRIDGES } from '@toned/systems/site'
 
 import type { Rules, Sources } from './structure.ts'
@@ -62,8 +63,7 @@ export function tokenRules(
     if (
       typeof value === 'object' &&
       key.startsWith('::') &&
-      key !== '::before' &&
-      key !== '::after'
+      !pseudoElementByKey(key)
     ) {
       const [name, values] = bridgeOf(key, value, where)
       const bridges = (out['$bridge'] ?? {}) as TokenRules
@@ -91,7 +91,7 @@ export function tokenRules(
     if (outcome?.kind === 'carried') continue
     if (outcome?.kind !== 'token')
       throw new Error(
-        `${where}${key}: ${value} has no token outcome (${outcome?.kind ?? 'no declaration'})`,
+        `${where}${key}: ${value} has no token outcome (${outcome ? `${outcome.kind}${'reason' in outcome ? `: ${outcome.reason}` : ''}` : 'no declaration'})`,
       )
     const props = outcome.prop.split(' + ')
     const tokens = props.length > 1 ? words(outcome.token) : [outcome.token]

@@ -579,6 +579,14 @@ export function buildVocabulary(
     sameShadow(a, b, tolerance),
   ))
     shadows[`shadow-${++shadowIndex}`] = c.seed
+  // A shadow that reads a runtime variable (a ring in the page's surface
+  // colour) has no measure to cluster by: each is a token, as written.
+  for (const use of uses)
+    if (use.property === 'boxShadow' && use.runtime?.length) {
+      const value = squash(use.value)
+      if (!Object.values(shadows).includes(value))
+        shadows[`shadow-${++shadowIndex}`] = value
+    }
 
   // Materials.
   const materials: Record<string, string> = {}
@@ -945,6 +953,12 @@ export function classify(
   if (extended && vocab.values?.[extended]?.includes(value))
     return token(extended, { token: value })
   if (property === 'animationRange') return token('range', { token: value })
+  if (property === 'boxShadow' && use.runtime?.length) {
+    const name = Object.keys(vocab.shadows).find(
+      (key) => vocab.shadows[key] === value,
+    )
+    if (name) return token('elevation', { token: name })
+  }
   if (use.runtime?.length) {
     const lengths =
       SPACE[property] ||

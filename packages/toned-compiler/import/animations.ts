@@ -144,12 +144,18 @@ const shape = (a: ParsedAnimation) =>
     a.timeline,
   ])
 
+export type Targets = ReadonlyMap<unknown, readonly (readonly string[])[]>
+
 export function brandAnimations(input: {
   rules: SourceRule[]
   uses: Use[]
   valueOf: (declaration: SourceDeclaration) => string
-  /** The elements a rule applies to, to join longhands to animations. */
-  elementsOf?: (rule: number) => ReadonlySet<unknown>
+  /**
+   * What a rule applies to, to join longhands to animations: each target (an
+   * element, or one of its pseudo-elements) with the condition sets it
+   * applies under (`:last-child`, `@within …`), none for always.
+   */
+  elementsOf?: (rule: number) => Targets
 }): {
   animations: Record<string, BrandAnimation>
   outcomes: Map<number, Outcome>
@@ -181,6 +187,13 @@ export function brandAnimations(input: {
       for (const selector of rule.selector.split(','))
         stopped.add(selector.trim())
   const selectorOf = new Map(input.rules.map((r) => [r.id, r.selector]))
+  /** Whether the page stops what a rule plays under reduced motion. */
+  const stops = (rule: number) =>
+    stopped.has('*') ||
+    (selectorOf.get(rule) ?? '')
+      .split(',')
+      .some((s) => stopped.has(s.trim())) ||
+    (atRulesOf.get(rule) ?? []).some((a) => MOTION_ONLY.test(a))
 
   const atRulesOf = new Map(input.rules.map((r) => [r.id, r.atRules]))
   const longhands = input.uses.filter(
@@ -190,18 +203,36 @@ export function brandAnimations(input: {
   const overlaps = (a: number, b: number) => {
     if (!input.elementsOf) return a === b
     const theirs = input.elementsOf(b)
-    for (const element of input.elementsOf(a))
-      if (theirs.has(element)) return true
+    for (const target of input.elementsOf(a).keys())
+      if (theirs.has(target)) return true
     return false
   }
-  /** Whether `other` applies wherever `use` does, conditions included. */
-  const reaches = (use: Use, other: Use) => {
-    const at = atRulesOf.get(use.rule) ?? []
-    return (
-      (atRulesOf.get(other.rule) ?? []).every((a) => at.includes(a)) &&
-      overlaps(use.rule, other.rule)
-    )
+  /**
+   * Whether rule `b` applies to every target rule `a` applies to, under every
+   * condition `a` does: a `:last-child` rule never covers its whole list.
+   */
+  const covers = (a: number, b: number) => {
+    if (!input.elementsOf) return a === b
+    const mine = input.elementsOf(a)
+    const theirs = input.elementsOf(b)
+    if (!mine.size) return false
+    for (const [target, conditions] of mine) {
+      const held = theirs.get(target)
+      if (!held) return false
+      for (const condition of conditions)
+        if (!held.some((their) => their.every((c) => condition.includes(c))))
+          return false
+    }
+    return true
   }
+  /** Whether conditions `b` hold wherever conditions `a` do. */
+  const within = (a: number, b: number) => {
+    const at = atRulesOf.get(a) ?? []
+    return (atRulesOf.get(b) ?? []).every((rule) => at.includes(rule))
+  }
+  /** Whether `other` applies wherever `use` does, conditions included. */
+  const reaches = (use: Use, other: Use) =>
+    within(use.rule, other.rule) && covers(use.rule, other.rule)
   /**
    * The latest earlier shorthand on the same elements: a bare
    * `animation-name` keeps the timing it set.
@@ -234,6 +265,71 @@ export function brandAnimations(input: {
   /** The brand animations each page keyframes name becomes. */
   const becomes = new Map<string, Set<string>>()
   const outcomes = new Map<number, Outcome>()
+  /** The brand animation one parsed animation is, made on first sight. */
+  const brandFor = (
+    parsed: ParsedAnimation,
+    frames: Record<string, Record<string, string>>,
+  ) => {
+    const key = shape(parsed)
+    let name = named.get(key)
+    if (name) return name
+    name = parsed.name
+    for (let n = 2; animations[name]; n += 1) name = `${parsed.name}-${n}`
+    named.set(key, name)
+    const from = becomes.get(parsed.name) ?? new Set()
+    becomes.set(parsed.name, from.add(name))
+    animations[name] = {
+      keyframes: frames,
+      ...(parsed.duration !== undefined && { duration: parsed.duration }),
+      ...(parsed.easing !== undefined && { easing: parsed.easing }),
+      ...(parsed.iterations !== undefined && {
+        iterations: parsed.iterations,
+      }),
+      ...(parsed.direction !== undefined && { direction: parsed.direction }),
+      ...(parsed.fillMode !== undefined && { fillMode: parsed.fillMode }),
+      ...(parsed.timeline !== undefined && { timeline: parsed.timeline }),
+      reducedMotion: 'keep',
+    }
+    return name
+  }
+  const shapeWith = (parsed: ParsedAnimation, shaping: Map<string, Use>) => {
+    for (const [field, longhand] of shaping) {
+      const value = longhandValue(
+        field as (typeof LONGHANDS)[Longhand],
+        longhand.value,
+      )
+      if (value !== undefined)
+        (parsed as unknown as Record<string, unknown>)[field] = value
+    }
+    return parsed
+  }
+  const absorb = (shaping: Map<string, Use>, name: string) => {
+    for (const longhand of shaping.values()) {
+      const names = absorbed.get(longhand.id) ?? new Set()
+      absorbed.set(longhand.id, names.add(name))
+    }
+  }
+  const tokenOf = (name: string, parsed: ParsedAnimation): Outcome => {
+    const animation = animations[name]!
+    const props = ['animation']
+    const tokens = [name]
+    if (parsed.duration !== animation.duration) {
+      props.push('duration')
+      tokens.push(String(parsed.duration ?? 0))
+    }
+    if (parsed.delay) {
+      props.push('delay')
+      tokens.push(String(parsed.delay))
+    }
+    return { kind: 'token', prop: props.join(' + '), token: tokens.join(' ') }
+  }
+  /** Each use that plays an animation: what it plays before longhands. */
+  const playing: {
+    use: Use
+    base: ParsedAnimation
+    after: number | undefined
+    name: string
+  }[] = []
   for (const use of input.uses) {
     const shorthand = use.property === 'animation'
     if ((!shorthand && use.property !== 'animationName') || use.runtime?.length)
@@ -250,19 +346,13 @@ export function brandAnimations(input: {
     if (!base) continue
     const inherited = shorthand ? undefined : baseOf(use)
     const timing = inherited && parseAnimation(inherited.value)
-    const parsed: ParsedAnimation = {
+    const unshaped: ParsedAnimation = {
       ...(timing && { ...timing, name: base.name }),
       ...base,
     }
-    const shaping = joined(use, shorthand ? use.id : inherited?.id)
-    for (const [field, longhand] of shaping) {
-      const value = longhandValue(
-        field as (typeof LONGHANDS)[Longhand],
-        longhand.value,
-      )
-      if (value !== undefined)
-        (parsed as unknown as Record<string, unknown>)[field] = value
-    }
+    const after = shorthand ? use.id : inherited?.id
+    const shaping = joined(use, after)
+    const parsed = shapeWith({ ...unshaped }, shaping)
     const frames = keyframes.get(parsed.name)
     if (!frames) {
       outcomes.set(use.id, {
@@ -271,58 +361,56 @@ export function brandAnimations(input: {
       })
       continue
     }
-    const key = shape(parsed)
-    let name = named.get(key)
-    if (!name) {
-      name = parsed.name
-      for (let n = 2; animations[name]; n += 1) name = `${parsed.name}-${n}`
-      named.set(key, name)
-      const from = becomes.get(parsed.name) ?? new Set()
-      becomes.set(parsed.name, from.add(name))
-      animations[name] = {
-        keyframes: frames,
-        ...(parsed.duration !== undefined && { duration: parsed.duration }),
-        ...(parsed.easing !== undefined && { easing: parsed.easing }),
-        ...(parsed.iterations !== undefined && {
-          iterations: parsed.iterations,
-        }),
-        ...(parsed.direction !== undefined && { direction: parsed.direction }),
-        ...(parsed.fillMode !== undefined && { fillMode: parsed.fillMode }),
-        ...(parsed.timeline !== undefined && { timeline: parsed.timeline }),
-        reducedMotion: 'keep',
-      }
-    }
-    const animation = animations[name]!
-    const selectors = (selectorOf.get(use.rule) ?? '')
-      .split(',')
-      .map((s) => s.trim())
-    if (
-      stopped.has('*') ||
-      selectors.some((s) => stopped.has(s)) ||
-      (atRulesOf.get(use.rule) ?? []).some((a) => MOTION_ONLY.test(a))
-    )
-      animation.reducedMotion = 'none'
-    for (const longhand of shaping.values()) {
-      const names = absorbed.get(longhand.id) ?? new Set()
-      absorbed.set(longhand.id, names.add(name))
-    }
-    const props = ['animation']
-    const tokens = [name]
-    if (parsed.duration !== animation.duration) {
-      props.push('duration')
-      tokens.push(String(parsed.duration ?? 0))
-    }
-    if (parsed.delay) {
-      props.push('delay')
-      tokens.push(String(parsed.delay))
-    }
-    outcomes.set(use.id, {
-      kind: 'token',
-      prop: props.join(' + '),
-      token: tokens.join(' '),
-    })
+    const name = brandFor(parsed, frames)
+    if (stops(use.rule)) animations[name]!.reducedMotion = 'none'
+    absorb(shaping, name)
+    playing.push({ use, base: unshaped, after, name })
+    outcomes.set(use.id, tokenOf(name, parsed))
   }
-  for (const longhand of longhands)
+
+  // A longhand on some of the elements an animation plays on, under its
+  // conditions or more, is that animation shaped by it, on those elements.
+  const derived = new Set<number>()
+  const settled = new Set<number>()
+  for (const longhand of longhands) {
+    if (absorbed.has(longhand.id) || settled.has(longhand.rule)) continue
+    const host = playing.findLast(
+      (play) =>
+        within(longhand.rule, play.use.rule) &&
+        covers(longhand.rule, play.use.rule),
+    )
+    if (!host) continue
+    settled.add(longhand.rule)
+    const shaping = joined({ ...longhand }, host.after)
+    const parsed = shapeWith({ ...host.base }, shaping)
+    const name = brandFor(parsed, keyframes.get(parsed.name)!)
+    if (animations[host.name]!.reducedMotion === 'none' || stops(longhand.rule))
+      animations[name]!.reducedMotion = 'none'
+    absorb(shaping, name)
+    // The rule's first longhand writes the animation; the rest it carries.
+    absorbed.delete(longhand.id)
+    derived.add(longhand.id)
+    outcomes.set(longhand.id, tokenOf(name, parsed))
+  }
+  /** Whether an animation plays on any element a rule applies to. */
+  const animates = (rule: number) =>
+    input.uses.some(
+      (use) =>
+        (use.property === 'animation' || use.property === 'animationName') &&
+        use.value !== 'none' &&
+        overlaps(rule, use.rule),
+    )
+  /** Whether a later shorthand sets the animation wherever it applies. */
+  const reset = (longhand: Use) =>
+    input.uses.some(
+      (use) =>
+        use.property === 'animation' &&
+        use.id > longhand.id &&
+        within(longhand.rule, use.rule) &&
+        covers(longhand.rule, use.rule),
+    )
+  for (const longhand of longhands) {
+    if (derived.has(longhand.id)) continue
     outcomes.set(
       longhand.id,
       absorbed.has(longhand.id)
@@ -330,11 +418,20 @@ export function brandAnimations(input: {
             kind: 'carried',
             reason: `carried by the brand animation${absorbed.get(longhand.id)!.size > 1 ? 's' : ''} ${[...absorbed.get(longhand.id)!].join(', ')}`,
           }
-        : {
-            kind: 'raw',
-            reason: `${longhand.property} shapes no brand animation on the elements it applies to`,
-          },
+        : !animates(longhand.rule)
+          ? // A longhand with no animation to shape does nothing.
+            { kind: 'carried', reason: 'no animation plays where it applies' }
+          : reset(longhand)
+            ? {
+                kind: 'carried',
+                reason: 'a later animation shorthand resets it',
+              }
+            : {
+                kind: 'raw',
+                reason: `${longhand.property} shapes no brand animation on the elements it applies to`,
+              },
     )
+  }
   for (const rule of input.rules) {
     const names = rule.kind === 'keyframes' && becomes.get(keyframesName(rule)!)
     if (!names) continue

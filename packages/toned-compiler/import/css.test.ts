@@ -88,3 +88,30 @@ test('inline style attributes parse as declarations', () => {
     ['<section#app>', 'color', 'var(--ink)'],
   ])
 })
+
+test('a selector list that sets animation properties is a rule per selector', () => {
+  const { rules, declarations } = parseStylesheet(
+    `.a, .b::before { animation-fill-mode: both; color: red }
+.c, .d { color: blue }`,
+    { origin: 'style:0', line: 1 },
+  )
+  expect(rules.map((rule) => rule.selector)).toEqual([
+    '.a',
+    '.b::before',
+    '.c, .d',
+  ])
+  expect(rules.map((rule) => rule.list)).toEqual([
+    '.a, .b::before',
+    '.a, .b::before',
+    undefined,
+  ])
+  expect(
+    declarations.map((d) => [d.selector, d.property, d.line, d.ruleId]),
+  ).toEqual([
+    ['.a', 'animation-fill-mode', 1, 0],
+    ['.a', 'color', 1, 0],
+    ['.b::before', 'animation-fill-mode', 1, 1],
+    ['.b::before', 'color', 1, 1],
+    ['.c, .d', 'color', 2, 2],
+  ])
+})

@@ -662,6 +662,45 @@ describe('parameters', () => {
   })
 })
 
+describe('registered parameters', () => {
+  const tinted = defineSiteSystem({
+    ...bare,
+    id: 'tint',
+    parameters: {
+      '--paper': {
+        syntax: '<color>',
+        initial: '#F7F4EF',
+        values: ['#F3F3F1', '#F9F4EA'],
+      },
+      '--lift': { syntax: '<number>', initial: '0', inherits: false },
+    },
+  })
+
+  test('a registered parameter is a typed custom property the document layer registers', () => {
+    expect(tinted.documentCss).toContain(
+      "@property --paper{syntax:'<color>';inherits:true;initial-value:#F7F4EF}",
+    )
+    expect(tinted.documentCss).toContain(
+      "@property --lift{syntax:'<number>';inherits:false;initial-value:0}",
+    )
+    const style = tinted.exec(
+      { tokens: {}, useClassName: false, platform: 'web' },
+      { '--paper': '#F9F4EA', '--lift': 2 },
+    ).style as Record<string, unknown>
+    expect(style).toMatchObject({ '--paper': '#F9F4EA', '--lift': '2' })
+  })
+
+  test('a registered parameter other than a number lists its values', () => {
+    expect(() =>
+      defineSiteSystem({
+        ...bare,
+        id: 'bad',
+        parameters: { '--paper': { syntax: '<color>', initial: '#fff' } },
+      }),
+    ).toThrow(/--paper is a <color>; list the values a part may set/)
+  })
+})
+
 describe('typing', () => {
   test('brand names type-check and unknown names do not', () => {
     brand.stylesheet({
@@ -755,6 +794,21 @@ describe('motion literals', () => {
 })
 
 describe('pseudo elements', () => {
+  test('a site draws scroll buttons, scroll markers and the marker group, with their own states', () => {
+    const site = defineSiteSystem({ ...bare, id: 'scroll', colors: ['ink'] })
+    const sheet = site.stylesheet({
+      Track: {
+        '::scroll-button(*)': { opacity: 0, ':disabled': { opacity: 0.35 } },
+        '::scroll-marker-group': { display: 'flex' },
+      },
+    })
+    const { css, manifest } = buildStyles(site, { sheets: [sheet] })
+    const track = createWebRenderer(site, { manifest }).resolve(sheet).Track
+    expect(track.className).toContain('scroll--toned-scroll-button-opacity')
+    expect(css).toContain('::scroll-button(*):disabled{opacity:')
+    expect(css).toContain('::scroll-marker-group{display:')
+  })
+
   test("a part's ::before block draws through the host, and the build emits its rules", () => {
     const site = defineSiteSystem({
       ...bare,

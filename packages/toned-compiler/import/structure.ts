@@ -30,6 +30,7 @@ import {
   type ContextPlan,
   type Dynamic,
   type SelectorPlan,
+  type SiblingCheck,
   type Specificity,
 } from './selector.ts'
 import { camel } from './values.ts'
@@ -194,6 +195,12 @@ export function planRules(
         const plan = planSelector(selector, dynamic, { animatedOnly })
         if (plan.structural) {
           planned.reason = plan.structural
+          planned.applied = []
+          return planned
+        }
+        const broken = plan.siblings && siblingBreak(plan.siblings, scope)
+        if (broken) {
+          planned.reason = broken
           planned.applied = []
           return planned
         }
@@ -529,7 +536,12 @@ export function buildSections(
     // Contexts found by position: their provider match and their readers.
     const placed = new Map<
       string,
-      { match: string; readers: Set<HtmlElement> }
+      {
+        /** Static selectors of the providers, or of their children. */
+        match: Set<string>
+        parentOf: Set<string>
+        readers: Set<HtmlElement>
+      }
     >()
 
     for (const element of elements) {
@@ -543,11 +555,14 @@ export function buildSections(
           Object.assign(sketch.states, plan.states)
           for (const [name, context] of Object.entries(plan.contexts)) {
             const known = (sketch.contexts[name] ??= {})
-            if (context.match) {
+            if (context.match || context.parentOf) {
               const entry = placed.get(name) ?? {
-                match: context.match,
+                match: new Set(),
+                parentOf: new Set(),
                 readers: new Set(),
               }
+              if (context.match) entry.match.add(context.match)
+              if (context.parentOf) entry.parentOf.add(context.parentOf)
               entry.readers.add(element)
               placed.set(name, entry)
             }
@@ -566,6 +581,7 @@ export function buildSections(
             ...plan.within,
             ...plan.conditions,
             ...(pseudo ? [pseudo] : []),
+            ...(plan.pseudoState ? [plan.pseudoState] : []),
           ]
           for (const declaration of rule.rule.declarations) {
             if (rootDeclarations.has(declaration.id)) continue
@@ -598,7 +614,17 @@ export function buildSections(
     for (const [name, context] of Object.entries(sketch.contexts)) {
       if (context.root) continue
       const position = placed.get(name)
-      const atPosition = position && compileMatcher(position.match)
+      const byMatch = position && [...position.match].map(compileMatcher)
+      const byChild = position && [...position.parentOf].map(compileMatcher)
+      const atPosition =
+        position &&
+        ((element: HtmlElement) =>
+          byMatch!.some((matches) => matches(element)) ||
+          element.children.some(
+            (child) =>
+              child.type === 'element' &&
+              byChild!.some((matches) => matches(child)),
+          ))
       const readers = position ? [...position.readers] : []
       for (const element of elements) {
         if (atPosition) {
@@ -796,6 +822,33 @@ export function structuralSelector(
 }
 
 /** Whether `ancestor` holds `element` below it. */
+/**
+ * Where the markup breaks a sibling state read on the parent: a parent must
+ * hold one such sibling, before the child (directly, for `+`).
+ */
+function siblingBreak(
+  checks: readonly SiblingCheck[],
+  scope: HtmlElement[],
+): string | undefined {
+  for (const check of checks) {
+    const isChild = compileMatcher(check.child)
+    const isSibling = compileMatcher(check.sibling)
+    for (const element of scope) {
+      if (!isChild(element)) continue
+      const kids = (element.parent?.children ?? []).filter(
+        (node): node is HtmlElement => node.type === 'element',
+      )
+      const held = kids.filter((kid) => isSibling(kid))
+      if (held.length !== 1)
+        return `${check.child}: its parent holds ${held.length} ${check.sibling}; :has(> ${check.sibling}) would read any of them`
+      const gap = kids.indexOf(element) - kids.indexOf(held[0]!)
+      if (gap < 1 || (check.adjacent && gap !== 1))
+        return `${check.child}: the ${check.sibling} its parent holds is not the sibling before it`
+    }
+  }
+  return undefined
+}
+
 function holds(ancestor: HtmlElement, element: HtmlElement): boolean {
   for (let node = element.parent; node; node = node.parent)
     if (node === ancestor) return true

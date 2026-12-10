@@ -38,6 +38,8 @@ export interface SourceRule {
   atRules: string[]
   kind: RuleKind
   declarations: SourceDeclaration[]
+  /** The selector list the page wrote, when this rule is one selector of it. */
+  list?: string
 }
 
 export interface ParseOptions {
@@ -53,6 +55,9 @@ export interface ParseOptions {
 /** Grouping at-rules whose blocks hold rules. */
 const GROUPS =
   /^@(media|supports|container|layer|document|scope|starting-style)\b/i
+
+/** A block that sets an `animation` property. */
+const ANIMATES = /(?:^|[;{\s])animation(?:-[a-z-]+)?\s*:/i
 
 export function parseStylesheet(text: string, options: ParseOptions) {
   const source = stripComments(text)
@@ -70,6 +75,7 @@ export function parseStylesheet(text: string, options: ParseOptions) {
     body: string,
     bodyStart: number,
     parent?: string,
+    list?: string,
   ) => {
     const rule: SourceRule = {
       id: nextRule++,
@@ -79,6 +85,7 @@ export function parseStylesheet(text: string, options: ParseOptions) {
       atRules,
       kind,
       declarations: [],
+      ...(list !== undefined && { list }),
     }
     rules.push(rule)
     for (const item of splitBlock(body, bodyStart)) {
@@ -166,14 +173,23 @@ export function parseStylesheet(text: string, options: ParseOptions) {
           item.bodyStart,
         )
       } else {
-        addRule(
-          prelude,
-          atRules,
-          'style',
-          item.start,
-          item.body,
-          item.bodyStart,
-        )
+        // An animation property means what the animation its element plays
+        // makes of it, so each selector of a list gets a declaration of its
+        // own: the same CSS, written as a rule per selector.
+        const selectors = ANIMATES.test(item.body)
+          ? splitList(prelude)
+          : [prelude]
+        for (const selector of selectors)
+          addRule(
+            selector.trim(),
+            atRules,
+            'style',
+            item.start,
+            item.body,
+            item.bodyStart,
+            undefined,
+            selectors.length > 1 ? prelude.trim() : undefined,
+          )
       }
     }
   }

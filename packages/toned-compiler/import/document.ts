@@ -62,7 +62,8 @@ export function documentLayer(
   const pseudoStops = new Map<number, ReducedMotionStop>()
   for (const rule of rules) {
     if (rule.kind !== 'style') continue
-    const selector = rule.selector.trim()
+    // A list split into a rule per selector is still the list it was written as.
+    const selector = (rule.list ?? rule.selector).trim()
     const plain = !rule.atRules.length
     for (const declaration of rule.declarations) {
       const value = valueOf(declaration).trim()

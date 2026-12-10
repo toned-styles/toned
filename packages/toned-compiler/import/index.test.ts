@@ -90,7 +90,7 @@ test('outcomes carry tokens, drift distances and reasons', () => {
   expect(outcome('.chip:has(.ghost)', 'color')).toEqual({
     kind: 'structural',
     reason:
-      ':has(.ghost) names .ghost, which the port does not keep; :has() reads tags, attributes and states',
+      ':has(.ghost) names .ghost, which the port does not keep; :has() reads tags, ids, attributes and states',
   })
   expect(outcome('.ghost', 'color')?.kind).toBe('structural')
   expect(outcome('from', 'opacity')).toMatchObject({
@@ -734,4 +734,23 @@ test("a script's relative imports are read and rewritten as well", () => {
   expect(files['public/fx/lib/fallback.js']).toBe(
     "document.querySelector('.art[data-nogl]')?.remove()\n",
   )
+})
+
+test('a longhand on an element joins the animation the element plays, not its ::before', () => {
+  const { report } = importPage({
+    page: 'list.html',
+    html: `<!doctype html><html><head><style>
+@keyframes on { to { opacity: 1 } }
+@keyframes dot { to { scale: 1 } }
+.li { animation: on 1s backwards }
+.li::before { content: ''; animation: dot 1s backwards }
+.li:last-child { animation-fill-mode: forwards }
+</style></head><body>
+<ul class="list"><li class="li">a</li><li class="li">b</li></ul>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(
+    report.declarations.find((d) => d.selector === '.li:last-child')?.outcome,
+  ).toEqual({ kind: 'token', prop: 'animation', token: 'on-2' })
 })

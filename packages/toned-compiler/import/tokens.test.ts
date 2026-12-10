@@ -74,7 +74,7 @@ test('a value with no token outcome is an error naming where it sits', () => {
       { ':hover': { float: 'left' } },
       { float: { kind: 'structural', reason: 'x' } },
     ),
-  ).toThrow(':hover float: left has no token outcome (structural)')
+  ).toThrow(':hover float: left has no token outcome (structural: x)')
 })
 
 test('a vendor pseudo-element is the site bridge that names it, with its raw values', () => {
@@ -106,6 +106,22 @@ test('a vendor pseudo-element the site declares no bridge for stops the import',
   expect(() =>
     tokens({ '::-webkit-search-cancel-button': { display: 'none' } }, {}),
   ).toThrow(/no site bridge.*placeholder, scrollbar, details-marker/)
+})
+
+test('a pseudo element toned draws is a block of its own, not a bridge', () => {
+  expect(
+    tokens(
+      {
+        '::scroll-button(*)': {
+          opacity: '0',
+          ':disabled': { opacity: '.35' },
+        },
+      },
+      { opacity: { kind: 'token', prop: 'opacity', token: '0' } },
+    ),
+  ).toEqual({
+    '::scroll-button(*)': { opacity: '0', ':disabled': { opacity: '0' } },
+  })
 })
 
 test('a bridge property the site does not declare stops the import', () => {

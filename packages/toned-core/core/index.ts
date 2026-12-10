@@ -26,3 +26,9 @@ export type {
 export { dp, percent, rgba, themeRef } from './values.ts'
 export type { Shorthand } from './shorthands.ts'
 export { SHORTHANDS } from './shorthands.ts'
+export type { PseudoElementSpec } from './pseudo-elements.ts'
+export {
+  PSEUDO_ELEMENTS,
+  pseudoElementByKey,
+  pseudoElementState,
+} from './pseudo-elements.ts'

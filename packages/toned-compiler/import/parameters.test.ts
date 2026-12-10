@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 
+import { parseStylesheet, type SourceRule } from './css.ts'
 import { brandParameters } from './parameters.ts'
 import type { Use } from './vocabulary.ts'
 
@@ -65,4 +66,52 @@ test('a property a script also sets is a parameter only when it is a number', ()
     new Set(['--i', '--s']),
   )
   expect(parameters).toEqual({ '--i': 'number' })
+})
+
+test('an @property rule registers its parameter, so the browser interpolates it', () => {
+  const rule = (id: number, name: string, body: string): SourceRule => {
+    const { rules } = parseStylesheet(`@property ${name} { ${body} }`, {
+      origin: 'style:0',
+      line: 1,
+      firstId: id * 10,
+      firstRuleId: id,
+    })
+    return rules[0]!
+  }
+  const paper = rule(
+    1,
+    '--paper',
+    "syntax: '<color>'; inherits: true; initial-value: #F7F4EF",
+  )
+  const lift = rule(
+    2,
+    '--lift',
+    "syntax: '<number>'; inherits: false; initial-value: 0",
+  )
+  const { parameters, outcomes } = brandParameters(
+    [use(1, '--paper', '#F3F3F1'), use(2, '--paper', '#F9F4EA')],
+    new Set(),
+    [paper, lift],
+  )
+  expect(parameters).toEqual({
+    '--paper': {
+      syntax: '<color>',
+      initial: '#F7F4EF',
+      inherits: true,
+      values: ['#F3F3F1', '#F9F4EA'],
+    },
+    '--lift': { syntax: '<number>', initial: '0', inherits: false },
+  })
+  for (const declaration of [...paper.declarations, ...lift.declarations])
+    expect(outcomes.get(declaration.id)?.kind).toBe('token')
+})
+
+test('an @property rule the brand cannot hold stops the import', () => {
+  const { rules } = parseStylesheet(
+    "@property --x { syntax: '<image>'; inherits: true; initial-value: none }",
+    { origin: 'style:0', line: 1 },
+  )
+  expect(() => brandParameters([], new Set(), rules)).toThrow(
+    /@property --x: syntax '<image>' is not one a site registers/,
+  )
 })

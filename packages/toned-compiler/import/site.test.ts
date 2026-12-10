@@ -173,6 +173,43 @@ test('a parameter a page reads as a number and another as a list is refused', ()
   ).toThrow(/parameter --p is a number on home and a list on b/)
 })
 
+test('a parameter one page registers holds the values every page sets', () => {
+  const listed = page(
+    `.a { color: var(--tint) } .a.on { --tint: #111 }`,
+    `<section class="a"></section><script>el.classList.toggle('on')</script>`,
+  )
+  const registered = page(
+    `@property --tint { syntax: '<color>'; inherits: true; initial-value: #fff }
+.b { color: var(--tint); transition: --tint 1s } .b.on { --tint: #222 }`,
+    `<section class="b"></section><script>el.classList.toggle('on')</script>`,
+  )
+  const { files } = site([
+    { path: 'index.html', html: listed },
+    { path: 'b.html', html: registered },
+  ])
+  expect(files['brand.ts']).toContain(`'--tint': {
+      syntax: '<color>',
+      initial: '#fff',
+      inherits: true,
+      values: ['#111', '#222'],
+    },`)
+})
+
+test('a parameter two pages register apart is refused', () => {
+  const at = (initial: string) =>
+    page(
+      `@property --tint { syntax: '<color>'; inherits: true; initial-value: ${initial} }
+.a { color: var(--tint) } .a.on { --tint: #111 }`,
+      `<section class="a"></section><script>el.classList.toggle('on')</script>`,
+    )
+  expect(() =>
+    site([
+      { path: 'index.html', html: at('#fff') },
+      { path: 'b.html', html: at('#000') },
+    ]),
+  ).toThrow(/parameter --tint is registered apart on home and b/)
+})
+
 test('a state two pages name alike but define apart is refused', () => {
   const part = (states: Record<string, string>) => ({
     states,

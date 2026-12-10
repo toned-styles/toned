@@ -30,6 +30,7 @@ import {
   type Report,
 } from './index.ts'
 import { mergeSectionPlans } from './merge.ts'
+import type { BrandParameters } from './parameters.ts'
 import type { ContextPlan } from './selector.ts'
 
 export interface SitePage {
@@ -82,7 +83,7 @@ export interface BrandPart {
   media: Record<string, string>
   contexts: Record<string, ContextPlan>
   animations: Record<string, BrandAnimation>
-  parameters: Record<string, 'number' | string[]>
+  parameters: BrandParameters['parameters']
   document: DocumentLayer
   runtime: readonly string[]
 }
@@ -194,23 +195,54 @@ export function mergeBrands(parts: readonly BrandPart[]) {
     renames.set(part.name, local)
   }
 
-  const parameters: Record<string, 'number' | string[]> = {}
+  type Parameter = BrandParameters['parameters'][string]
+  const parameters: BrandParameters['parameters'] = {}
   const parameterFrom = new Map<string, string>()
-  const shape = (type: 'number' | string[]) =>
-    type === 'number' ? 'a number' : 'a list'
+  const copy = (type: Parameter): Parameter =>
+    type === 'number'
+      ? type
+      : Array.isArray(type)
+        ? [...type]
+        : { ...type, ...(type.values ? { values: [...type.values] } : {}) }
+  // A registration's values, or the plain shape it stands for.
+  const valuesOf = (type: Parameter): 'number' | string[] =>
+    type === 'number' || Array.isArray(type)
+      ? type
+      : ((type.values as string[] | undefined) ?? 'number')
+  const shape = (type: Parameter) =>
+    valuesOf(type) === 'number' ? 'a number' : 'a list'
   for (const part of parts)
     for (const [name, type] of Object.entries(part.parameters)) {
       const known = parameters[name]
       if (known === undefined) {
-        parameters[name] = type === 'number' ? type : [...type]
+        parameters[name] = copy(type)
         parameterFrom.set(name, part.name)
-      } else if (known === 'number' || type === 'number') {
-        if (known !== type)
+        continue
+      }
+      const a = valuesOf(known)
+      const b = valuesOf(type)
+      if (a === 'number' || b === 'number') {
+        if (a !== b)
           refusals.push(
             `parameter ${name} is ${shape(known)} on ${parameterFrom.get(name)} and ${shape(type)} on ${part.name}`,
           )
-      } else
-        for (const value of type) if (!known.includes(value)) known.push(value)
+      } else for (const value of b) if (!a.includes(value)) a.push(value)
+      if (typeof type === 'object' && !Array.isArray(type)) {
+        if (typeof known === 'object' && !Array.isArray(known)) {
+          if (
+            known.syntax !== type.syntax ||
+            known.initial !== type.initial ||
+            known.inherits !== type.inherits
+          )
+            refusals.push(
+              `parameter ${name} is registered apart on ${parameterFrom.get(name)} and ${part.name}`,
+            )
+        } else
+          parameters[name] = {
+            ...type,
+            ...(a === 'number' ? {} : { values: a }),
+          }
+      }
     }
 
   // A field every page declares alike is the site's. One they declare apart

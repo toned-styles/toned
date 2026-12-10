@@ -54,14 +54,50 @@ type ExtendedTokens<T, V extends Record<string, readonly string[]>> = {
  * stagger index, a bar height), a list takes exactly its values.
  */
 export type DeclaredParameters = {
-  readonly [name: `--${string}`]: 'number' | readonly string[]
+  readonly [name: `--${string}`]:
+    | 'number'
+    | readonly string[]
+    | RegisteredParameter
+}
+
+/**
+ * A parameter the browser knows the type of (`@property`), so a transition
+ * or an animation interpolates it instead of jumping. A `<number>` without
+ * values takes any number; any other syntax lists the values a part may set.
+ */
+export interface RegisteredParameter {
+  readonly syntax:
+    | '<color>'
+    | '<number>'
+    | '<length>'
+    | '<percentage>'
+    | '<length-percentage>'
+    | '<angle>'
+    | '<time>'
+  readonly initial: string
+  /** Whether descendants inherit it; `true` unless set. */
+  readonly inherits?: boolean
+  readonly values?: readonly string[]
 }
 
 /** A token per parameter, named as the custom property it sets. */
 type ParameterTokens<P extends DeclaredParameters> = {
   readonly [K in keyof P]: P[K] extends readonly string[]
     ? TokenConfig<P[K], CSSProperties>
-    : TokenConfig<readonly never[], CSSProperties> & { dynamic: 'number' }
+    : P[K] extends { readonly values: infer V extends readonly string[] }
+      ? TokenConfig<V, CSSProperties>
+      : TokenConfig<readonly never[], CSSProperties> & { dynamic: 'number' }
+}
+
+/** The `@property` rules for a brand's registered parameters. */
+function registeredParameters(parameters: DeclaredParameters = {}): string[] {
+  return Object.entries(parameters).flatMap(([name, type]) =>
+    typeof type === 'object' && 'syntax' in type
+      ? [
+          `@property ${name}{syntax:'${type.syntax}';inherits:${type.inherits ?? true};initial-value:${type.initial}}`,
+        ]
+      : [],
+  )
 }
 
 /** Viewport range, in rem, over which a fluid size goes from min to max. */
@@ -768,15 +804,22 @@ export function defineSiteSystem<
       throw new Error(
         `${brand.id}: parameter ${name} is not a custom property; name it --${name}`,
       )
+    const registered =
+      typeof type === 'object' && 'syntax' in type ? type : undefined
+    if (registered && registered.syntax !== '<number>' && !registered.values)
+      throw new Error(
+        `${brand.id}: ${name} is a ${registered.syntax}; list the values a part may set`,
+      )
+    const values = registered ? registered.values : type
     declared[name] =
-      type === 'number'
+      values === undefined || values === 'number'
         ? defineToken({
             values: [],
             dynamic: 'number',
             resolve: (value) => ({ [name]: String(value) }) as CSSProperties,
           })
         : defineToken({
-            values: type as readonly string[],
+            values: values as readonly string[],
             resolve: (value) => ({ [name]: value }) as CSSProperties,
           })
   }
@@ -784,6 +827,8 @@ export function defineSiteSystem<
   const system = defineSystem({
     id: brand.id,
     targets: ['web'],
+    // A site's carousels style their own buttons and markers, script-free.
+    pseudoElements: ['scroll-button', 'scroll-marker', 'scroll-marker-group'],
     tokens: { ...tokens, ...declared } as unknown as ExtendedTokens<
       typeof tokens,
       Values
@@ -812,6 +857,11 @@ export function defineSiteSystem<
   })
   return Object.assign(system, {
     /** The document layer, for the page's global sheet. */
-    documentCss: siteDocumentCss(brand.document),
+    documentCss: [
+      ...registeredParameters(brand.parameters),
+      siteDocumentCss(brand.document),
+    ]
+      .filter(Boolean)
+      .join('\n'),
   })
 }

@@ -127,7 +127,7 @@ test('rules with no toned form or no element are structural, with a reason', () 
     planned.map((rule) => [rule.rule.selector, rule.reason]),
   )
   expect(reasons['.hero:has(.btn)']).toBe(
-    ':has(.btn) names .btn, which the port does not keep; :has() reads tags, attributes and states',
+    ':has(.btn) names .btn, which the port does not keep; :has() reads tags, ids, attributes and states',
   )
   // The markup decides a sibling of static classes: the first .btn follows .title.
   expect(reasons['.title + .btn']).toBeUndefined()
@@ -400,5 +400,86 @@ test('a compound that beats a sibling state, while that state beats its branch, 
       '@max-980': { padding: '3px' },
       ':open': { padding: '2px', '@max-980': { padding: '3px' } },
     }),
+  )
+})
+
+test('a scroll button state stays inside the scroll button block, and an ancestor state stays outside it', () => {
+  const { result } = setup(
+    `
+.njs { overflow-x: auto }
+.njs::scroll-button(*) { opacity: 0 }
+.njs::scroll-button(*):disabled { opacity: .35 }
+.njs::scroll-button(left) { content: "<" }
+.njg:hover .njs::scroll-button(*) { opacity: 1 }
+.njs figure::scroll-marker { opacity: .5 }
+.njs figure::scroll-marker:target-current { opacity: 1 }
+`,
+    `<!doctype html><html><body><section class="njg"><div class="njs"><figure>a</figure></div></section></body></html>`,
+  )
+  const styles = result.sections[0]!.styles
+  const carousel = Object.values(styles).find(
+    (part) => '::scroll-button(*)' in part,
+  )!
+  expect(carousel['::scroll-button(*)']).toEqual({
+    opacity: '0',
+    ':disabled': { opacity: '.35' },
+  })
+  expect(carousel['::scroll-button(left)']).toEqual({ content: '"<"' })
+  const hovered = Object.entries(carousel).find(([key]) =>
+    key.startsWith('@within'),
+  )![1] as Record<string, unknown>
+  expect(hovered).toEqual({ '::scroll-button(*)': { opacity: '1' } })
+  const figure = Object.values(styles).find(
+    (part) => '::scroll-marker' in part,
+  )!
+  expect(figure['::scroll-marker']).toEqual({
+    opacity: '.5',
+    ':target-current': { opacity: '1' },
+  })
+})
+
+test('a pseudo-class after a pseudo-element that is not its own state stops the plan', () => {
+  const { planned } = setup(
+    `.njs { overflow-x: auto }
+.njs::scroll-button(left):hover { opacity: 1 }`,
+    `<!doctype html><html><body><section><div class="njs">a</div></section></body></html>`,
+  )
+  expect(
+    planned.find((rule) => rule.rule.selector.includes('left'))?.reason,
+  ).toMatch(/::scroll-button\(left\) has no state :hover of its own/)
+})
+
+test('a sibling state is provided by the parent holding both, when the markup confirms it', () => {
+  const { result, planned } = setup(
+    `.opt input:checked + .box { background: white }`,
+    `<!doctype html><html><body><section><label class="opt"><input type="radio" name="a"><span class="box">A</span></label><label class="opt"><input type="radio" name="a"><span class="box">B</span></label></section></body></html>`,
+  )
+  expect(planned[0]!.reason).toBeUndefined()
+  const section = result.sections[0]!
+  const box = Object.values(section.styles).find((part) =>
+    Object.keys(part).some((key) => key.startsWith('@within holds-input')),
+  )
+  expect(box).toEqual({
+    '@within holds-input:has-child-input-checked': { background: 'white' },
+  })
+  expect(section.contexts['holds-input']).toEqual({
+    states: ['has-child-input-checked'],
+  })
+  expect(section.states['has-child-input-checked']).toBe(
+    ':has(> input:checked)',
+  )
+  const providers = Object.values(section.styles).filter(
+    (part) => part.$context === 'holds-input',
+  )
+  expect(providers).toHaveLength(1)
+})
+
+test('a sibling state stops the plan when a parent holds two such siblings', () => {
+  const { planned } = setup(
+    `.opt input:checked + .box { background: white }`,
+    `<!doctype html><html><body><section><label class="opt"><input type="radio" name="a"><span class="box">A</span><input type="radio" name="b"></label></section></body></html>`,
+  )
+  expect(planned[0]!.reason).toMatch(
+    /\.opt input \+ \.box: its parent holds 2 input/,
   )
 })
