@@ -54,7 +54,9 @@ const run = () =>
 test('guarantee 4: every declaration in has exactly one outcome out', () => {
   const { report } = run()
   const counted = (sheet.match(/:[^;{}]+(;|\s*})/g) ?? []).length
-  expect(report.counts.declarations).toBe(counted + 2 + 1)
+  // The font shorthand reads as its five longhands.
+  const fonts = (sheet.match(/\bfont:/g) ?? []).length
+  expect(report.counts.declarations).toBe(counted + 2 + 1 + 4 * fonts)
   expect(report.counts.outcomes).toBe(report.counts.declarations)
   expect(
     report.counts.token + report.counts.raw + report.counts.structural,
