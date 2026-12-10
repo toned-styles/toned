@@ -236,6 +236,9 @@ const BACKGROUND_KEYWORDS = new Set([
 const COLOR_FUNCTION =
   /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/i
 
+const IMAGE =
+  /^(url|(repeating-)?(linear|radial|conic)-gradient|image-set|cross-fade)\(/i
+
 const isLength = (token: string) => LENGTH.test(token) || MATH.test(token)
 const isColor = (token: string) =>
   /^#[0-9a-f]{3,8}$/i.test(token) ||
@@ -447,10 +450,21 @@ export function expandShorthand(
       return zip(longhands, [direction ?? 'row', wrap ?? 'nowrap'])
     }
     case 'background': {
-      if (tokens.length !== 1 || !isColor(tokens[0]!)) return undefined
+      // One layer of a colour, an image, or a colour and an image: every
+      // other longhand is its initial value. Positions, sizes and repeats
+      // stay unsplit.
+      if (split(value, ',').length !== 1) return undefined
+      let color: string | undefined
+      let image: string | undefined
+      for (const token of tokens) {
+        if (!image && IMAGE.test(token)) image = token
+        else if (!color && isColor(token)) color = token
+        else return undefined
+      }
+      if (!color && !image) return undefined
       return zip(longhands, [
-        tokens[0],
-        'none',
+        color ?? 'transparent',
+        image ?? 'none',
         '0%',
         '0%',
         'auto',

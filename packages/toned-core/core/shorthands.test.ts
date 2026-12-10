@@ -110,6 +110,36 @@ describe('shorthand expansion', () => {
         backgroundClip: 'border-box',
       },
     ],
+    [
+      'background',
+      'linear-gradient(180deg, #FBF6EF, #EFE4D6)',
+      {
+        backgroundColor: 'transparent',
+        backgroundImage: 'linear-gradient(180deg, #FBF6EF, #EFE4D6)',
+        backgroundPositionX: '0%',
+        backgroundPositionY: '0%',
+        backgroundSize: 'auto',
+        backgroundRepeat: 'repeat',
+        backgroundAttachment: 'scroll',
+        backgroundOrigin: 'padding-box',
+        backgroundClip: 'border-box',
+      },
+    ],
+    [
+      'background',
+      '#fff url(a.png)',
+      {
+        backgroundColor: '#fff',
+        backgroundImage: 'url(a.png)',
+        backgroundPositionX: '0%',
+        backgroundPositionY: '0%',
+        backgroundSize: 'auto',
+        backgroundRepeat: 'repeat',
+        backgroundAttachment: 'scroll',
+        backgroundOrigin: 'padding-box',
+        backgroundClip: 'border-box',
+      },
+    ],
   ])('%s: %s', (field, value, expected) => {
     expect(expandShorthand(field, value)).toEqual(expected)
     // Every longhand produced is one the family table declares.
@@ -122,6 +152,8 @@ describe('shorthand expansion', () => {
     ['animation', 'fade 200ms ease'],
     ['background', 'url(a.png) no-repeat'],
     ['background', 'var(--surface)'],
+    ['background', 'linear-gradient(red, blue), url(a.png)'],
+    ['background', 'var(--wash) url(a.png)'],
     ['outline', '2px solid var(--ring)'],
     ['overflow', 'hidden auto scroll'],
   ])('%s: %s cannot be expanded statically', (field, value) => {
