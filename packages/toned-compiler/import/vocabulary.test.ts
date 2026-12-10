@@ -488,6 +488,26 @@ test('an em font size is a type role as written, ordered as if at the root', () 
   expect(o.kind === 'token' && `${o.prop}=${o.token}`).toBe('typeRole=type-2')
 })
 
+test('font: inherit under a size keeps inheriting the family, weight and line height', () => {
+  // A button's own font is the UA's; `font: inherit` resets every longhand
+  // to the parent's, and the rule's size then overrides just the size.
+  const page = [
+    decl('font', 'inherit', 1),
+    decl('fontSize', '14px', 1),
+    decl('font', 'inherit', 2),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(Object.values(v.type)).toEqual([{ font: 'inherit', fontSize: '14px' }])
+  expect(Object.keys(Object.values(v.type)[0]!)[0]).toBe('font')
+  const roles = rolesByRule(page, v)
+  expect(
+    page.map((u) => {
+      const o = classify(u, v, roles)
+      return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+    }),
+  ).toEqual(['typeRole=type-1', 'typeRole=type-1', 'typeRole=inherit'])
+})
+
 test('a value a script drives extends its site token; a staggered transition is a brand transition', () => {
   const driven = (property: string, value: string, runtime: string[]) => ({
     ...decl(property, value),

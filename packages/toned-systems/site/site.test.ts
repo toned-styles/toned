@@ -625,6 +625,23 @@ describe('alphas', () => {
   })
 })
 
+describe('type roles', () => {
+  test('a role under font: inherit inherits every longhand but its own', () => {
+    const site = defineSiteSystem({
+      ...bare,
+      id: 'inherits',
+      type: { control: { font: 'inherit', fontSize: '14px' } },
+    })
+    const sheet = site.stylesheet({ Button: { typeRole: 'control' } })
+    const { css, manifest } = buildStyles(site, { sheets: [sheet] })
+    const button = createWebRenderer(site, { manifest }).resolve(sheet).Button
+    expect(css).toContain(
+      '.inherits--typeRole_control{font:inherit;font-size:14px;}',
+    )
+    expect(button.className).toContain('inherits--typeRole_control')
+  })
+})
+
 describe('margin', () => {
   test('a document offsets one element from its flow on the space scale', () => {
     expect(run({ marginTop: 7, marginBottom: 0 })).toMatchObject({

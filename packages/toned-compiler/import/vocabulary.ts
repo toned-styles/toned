@@ -37,6 +37,9 @@ import {
 } from './values.ts'
 
 export type TypeRole = {
+  /** `font: inherit` (or another CSS-wide keyword) under the role's own
+   * fields: every longhand the rule does not set keeps that keyword. */
+  font?: string
   fontFamily?: string
   fontSize: string
   lineHeight?: string
@@ -447,6 +450,11 @@ function typeTuples(uses: Use[]) {
   for (const use of uses) {
     if (!TYPE_PROPS.has(use.property)) continue
     const tuple = byRule.get(use.rule) ?? {}
+    if (use.property === 'font' && CSS_WIDE.test(use.value.trim())) {
+      // The keyword resets every longhand before it; later ones override it.
+      byRule.set(use.rule, { font: use.value.trim() })
+      continue
+    }
     if (use.property === 'font') Object.assign(tuple, parseFont(use.value))
     else tuple[use.property as keyof TypeRole] = squash(use.value)
     byRule.set(use.rule, tuple)
@@ -514,6 +522,7 @@ const roleKey = (tuple: Partial<TypeRole>) => {
     squash(tuple.fontSize),
     tuple.lineHeight ?? '',
     tuple.letterSpacing ?? '',
+    tuple.font ?? '',
   ].join('|')
 }
 
@@ -760,8 +769,10 @@ export function buildVocabulary(
         (sizeKey(b.split('|')[1]!) ?? 0) - (sizeKey(a.split('|')[1]!) ?? 0),
     )
   for (const [index, key] of sorted.entries()) {
-    const [fontFamily, fontSize, lineHeight, letterSpacing] = key.split('|')
+    const [fontFamily, fontSize, lineHeight, letterSpacing, font] =
+      key.split('|')
     type[`type-${index + 1}`] = {
+      ...(font ? { font } : {}),
       ...(fontFamily ? { fontFamily } : {}),
       fontSize: fontSize!,
       ...(lineHeight ? { lineHeight } : {}),
@@ -1031,6 +1042,9 @@ export function classify(
         reason: `reads a runtime variable (${use.runtime.join(', ')})`,
       }
   }
+  // `font: inherit` under the rule's own size is part of the rule's role.
+  if (property === 'font' && roles.get(use.rule))
+    return token('typeRole', { token: roles.get(use.rule)! })
   if (value === 'inherit') {
     if (PAINT[property]) return token(PAINT[property]!, { token: value })
     if (property === 'borderRadius') return token('radius', { token: value })
