@@ -824,6 +824,22 @@ h1 { font-size: 50px; line-height: .94; letter-spacing: -.048em }
   expect(note).toBe("fontSize: '48px',")
 })
 
+test('a font shorthand over a button reset keeps its weight: the role carries no font: inherit', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+button { font: inherit; color: inherit }
+.stage .go { font: 500 14.5px/1 Inter, sans-serif }
+</style></head><body>
+<section class="hero"><div class="stage"><button class="go">Go</button></div></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['brand.ts']).not.toMatch(/font: 'inherit'/)
+  expect(files['hero.styles.ts']).toMatch(/weight: 'medium'/)
+})
+
 test("a width after a border on one element is the border's rule at that width, style kept", () => {
   const { files } = importPage({
     page: 'index.html',

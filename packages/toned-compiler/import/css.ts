@@ -28,6 +28,9 @@ export interface SourceDeclaration {
   property: string
   value: string
   important: boolean
+  /** The shorthand this longhand was split from, and the id of the group's
+   * first longhand: the group together sets all of the shorthand. */
+  splitFrom?: { property: string; group: number }
 }
 
 export interface SourceRule {
@@ -116,9 +119,9 @@ export function parseStylesheet(text: string, options: ParseOptions) {
       const important = /!\s*important\s*$/i.test(value)
       if (important) value = value.replace(/!\s*important\s*$/i, '').trim()
       const property = name.startsWith('--') ? name : name.toLowerCase()
-      const longhands = (property === 'font' && fontLonghands(value)) || [
-        [property, value] as const,
-      ]
+      const split = property === 'font' ? fontLonghands(value) : undefined
+      const longhands = split ?? [[property, value] as const]
+      const group = nextId
       for (const [longhand, part] of longhands) {
         const declaration: SourceDeclaration = {
           id: nextId++,
@@ -131,6 +134,7 @@ export function parseStylesheet(text: string, options: ParseOptions) {
           property: longhand,
           value: part,
           important,
+          ...(split ? { splitFrom: { property, group } } : {}),
         }
         rule.declarations.push(declaration)
         declarations.push(declaration)

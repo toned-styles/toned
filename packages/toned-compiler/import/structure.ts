@@ -370,13 +370,18 @@ const beats = (a: Contribution, b: Contribution) =>
 
 /**
  * Whether `d` always beats `c`: it applies wherever `c` does (same element,
- * no condition `c` lacks), sets every field `c` sets, and weighs more.
+ * no condition `c` lacks), sets every field `c` sets, and weighs more. A
+ * longhand split from a shorthand stands for its group, which sets all of it
+ * (`font: 500 1rem/1 Inter` resets the variant too).
  */
 const covers = (d: Contribution, c: Contribution) => {
   if (d === c || pseudoOf(d) !== pseudoOf(c) || byWeight(d, c) <= 0)
     return false
   if (!d.path.every((key) => c.path.includes(key))) return false
-  const fields = new Set(fieldsOf(propertyKey(d.declaration.property)))
+  const split = d.declaration.splitFrom
+  if (split && split.group === c.declaration.splitFrom?.group) return false
+  const written = split?.property ?? d.declaration.property
+  const fields = new Set(fieldsOf(propertyKey(written)))
   return fieldsOf(propertyKey(c.declaration.property)).every((field) =>
     fields.has(field),
   )
