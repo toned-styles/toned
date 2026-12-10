@@ -749,6 +749,13 @@ export function planSelector(
       const declared = (plan.contexts[context] ??= {})
       declared.states = [...new Set([...(declared.states ?? []), alias])]
       declared.providers = 'any'
+      // No class names the provider (`.list button[aria-pressed] i`): the
+      // elements at its position that hold a reader provide it.
+      if (!statics.some((s) => s.kind === 'class'))
+        declared.match = joinMatch([
+          ...matchParts,
+          { combinator: compound.combinator, text: staticText },
+        ])
       plan.within.push(`@within ${context}:${alias}`)
     }
     matchParts.push({ combinator: compound.combinator, text: staticText })

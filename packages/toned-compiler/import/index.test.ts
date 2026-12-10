@@ -839,3 +839,26 @@ test("a width after a border on one element is the border's rule at that width, 
   expect(files['brand.ts']).toMatch(/'dashed-px3': '3px dashed'/)
   expect(files['hero.styles.ts']).toMatch(/borderWidth: 'dashed-px3'/)
 })
+
+test('a state on an ancestor tag is a context that ancestor provides', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.list button { padding: 14px }
+.list button i { background: #fff }
+.list button[aria-pressed="true"] { background: #eee }
+.list button[aria-pressed="true"] i { background: #b4573f }
+</style></head><body>
+<section class="hero"><ul class="list">
+<li><button type="button" aria-pressed="true"><i>1</i></button></li>
+<li><button type="button" aria-pressed="false"><i>2</i></button></li>
+</ul></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  const styles = files['hero.styles.ts']!
+  const within = /'@within ([\w-]+):pressed'/.exec(styles)?.[1]
+  expect(within).toBeTruthy()
+  expect(styles).toMatch(new RegExp(`\\$context: '${within}'`))
+})
