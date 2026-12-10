@@ -255,7 +255,10 @@ A system's `media` names fixed width thresholds, and may also name a raw web
 media condition: a parenthesised query, or one led by a media type
 (`all`, `print`, `screen`):
 `media: { md: 768, motionless: '(prefers-reduced-motion: reduce)', print: 'print' }`. It is a
-condition like any other (`'@motionless': { … }`), toggled by the build. Native
+condition like any other (`'@motionless': { … }`), toggled by the build. A
+feature query led by `supports` (`scrolled: 'supports (animation-timeline: scroll())'`)
+is one too: the build toggles it under `@supports`, and the runtime asks
+`CSS.supports` once. Native
 has no such query and refuses it unless the host declares it.
 
 The standalone `bp`, `cq`, `and`, `or` and `not` builders are kept for

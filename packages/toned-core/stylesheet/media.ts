@@ -2,7 +2,7 @@
 // native hosts use media.native.ts.
 
 import type { TokenStyleDeclaration, TokenSystem } from '../types/index.ts'
-import { isMediaCondition } from '../utils/media-query.ts'
+import { isMediaCondition, supportsQuery } from '../utils/media-query.ts'
 
 export const initMedia = <S extends TokenStyleDeclaration>(
   { config }: TokenSystem<S>,
@@ -18,16 +18,31 @@ export const initMedia = <S extends TokenStyleDeclaration>(
       // A number is px; a string length passes through as-is (appending px to
       // '30rem' would produce the invalid '30rempx'); a parenthesised string is
       // a raw condition and IS the query.
-      ([key, value]) => [
-        key,
-        w?.matchMedia(
-          typeof value === 'number'
-            ? `(min-width: ${value}px)`
-            : isMediaCondition(value)
-              ? value
-              : `(min-width: ${value})`,
-        ),
-      ],
+      ([key, value]) => {
+        const supports =
+          typeof value === 'string' ? supportsQuery(value) : undefined
+        // A feature query is fixed for the page's life: asked once, never
+        // listened to.
+        if (supports !== undefined)
+          return [
+            key,
+            w && {
+              matches: globalThis.CSS?.supports?.(supports) ?? false,
+              addListener: () => {},
+              removeListener: () => {},
+            },
+          ]
+        return [
+          key,
+          w?.matchMedia(
+            typeof value === 'number'
+              ? `(min-width: ${value}px)`
+              : isMediaCondition(value)
+                ? value
+                : `(min-width: ${value})`,
+          ),
+        ]
+      },
     ),
   )
 

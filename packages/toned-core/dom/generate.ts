@@ -35,7 +35,7 @@ import { bridgeVarName, camelToKebab } from '../utils/css.ts'
  *
  * @module dom/generate
  */
-import { isMediaCondition } from '../utils/media-query.ts'
+import { conditionRule, isMediaCondition } from '../utils/media-query.ts'
 
 /** Four-sided shorthands: the longhands a rule may replace with the shorthand
  *  when it sets all four to one value. */
@@ -343,7 +343,7 @@ export function generate<const S extends TokenStyleDeclaration>(
       const condition = isMediaCondition(value)
         ? value
         : `(min-width: ${typeof value === 'number' ? `${value}px` : value})`
-      rules += `@media ${condition} { html { ${varName}: ; ${varName}-not: initial; } }`
+      rules += `${conditionRule(condition)} { html { ${varName}: ; ${varName}-not: initial; } }`
     }
 
     for (const atomKey of conditions) {
@@ -599,7 +599,7 @@ export function generate<const S extends TokenStyleDeclaration>(
           block += `${scope}.${selector}{${cssRule}}`
         })
       }
-      if (block) styles += `@media ${condition} {${block}}`
+      if (block) styles += `${conditionRule(condition)} {${block}}`
     }
   }
 
