@@ -5,6 +5,7 @@
  * @module import/emit
  */
 import { DEFAULT_ALPHA_STEPS } from '@toned/core'
+import { transformsApart } from '@toned/core/utils'
 
 import type { SourceDeclaration, SourceRule } from './css.ts'
 import {
@@ -747,12 +748,13 @@ export function structuralCss(
         open.push(at)
       }
       const indent = pad(open.length)
+      const apart = transformsApart(declarations.map((d) => d.property))
       lines.push(
         `${indent}/* ${[...new Set(declarations.map((d) => why.get(d.id)!))].join('; ')} (line ${rule.line}) */`,
         `${indent}${selector} {`,
         ...declarations.map(
           (d: SourceDeclaration) =>
-            `${indent}  ${d.property}: ${value(d)}${d.important ? ' !important' : ''};`,
+            `${indent}  ${d.property}: ${apart(d.property, value(d))}${d.important ? ' !important' : ''};`,
         ),
         `${indent}}`,
       )

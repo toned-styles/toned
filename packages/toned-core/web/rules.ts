@@ -1,7 +1,7 @@
 import type { Properties } from 'csstype'
 
 import { serializeCssValue } from '../utils/css-value.ts'
-import { camelToKebab, prefixedFirst } from '../utils/css.ts'
+import { camelToKebab, prefixedFirst, transformsApart } from '../utils/css.ts'
 
 /** Exported for declaration emit of sheets carrying the opaque extension type. */
 export const WEB_RULES = Symbol.for('toned:web-rules')
@@ -147,11 +147,12 @@ export function compileWebRules(
     [
       Object.entries(group.rules)
         .map(([selector, style]) => {
+          const apart = transformsApart(Object.keys(style))
           const declarations = Object.entries(prefixedFirst(style))
             .filter(([, value]) => value != null)
             .map(
               ([key, value]) =>
-                `${camelToKebab(key)}:${serializeCssValue(key, value)};`,
+                `${camelToKebab(key)}:${apart(key, serializeCssValue(key, value))};`,
             )
             .join('')
           return `${scope ? `${scope} ` : ''}${anchorSelector(selector, className)}{${declarations}}`

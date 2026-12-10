@@ -11,6 +11,36 @@ const kebabNames = new Map<string, string>()
 
 const PREFIXED_FIELD = /^(?:Webkit|Moz|ms)([A-Z])/
 
+const TRANSFORM = /^(?:-webkit-|-moz-|-ms-|Webkit|Moz|ms)?[tT]ransform$/
+const INDIVIDUAL_TRANSFORM = /^(?:translate|rotate|scale)$/
+const KEPT_BY_MINIFIER =
+  /^(?:initial|inherit|unset|revert|revert-layer)$|\b(?:var|env)\(/
+
+/**
+ * Writes a rule's `translate`, `rotate` and `scale` so a minifier keeps them
+ * apart from a `transform` the same rule sets. Lightning CSS, Vite 8's
+ * minifier, folds them into the `transform` and gets it wrong:
+ * `transform:none;translate:none` becomes `transform:translate(0,0)`, which
+ * makes a stacking context and a containing block where there was none, and a
+ * `rotate` written before `transform` is dropped. It leaves a value holding
+ * `env()` as written, and `env()` with a name no browser defines computes to
+ * its fallback, so the element reads the same value.
+ */
+export function transformsApart(
+  properties: Iterable<string>,
+): (property: string, value: string) => string {
+  const names = [...properties]
+  const folded =
+    names.some((name) => TRANSFORM.test(name)) &&
+    names.some((name) => INDIVIDUAL_TRANSFORM.test(name))
+  return (property, value) =>
+    folded &&
+    INDIVIDUAL_TRANSFORM.test(property) &&
+    !KEPT_BY_MINIFIER.test(value.trim())
+      ? `env(toned-apart, ${value})`
+      : value
+}
+
 /**
  * A style with each vendor-prefixed field (`WebkitBackdropFilter`) moved just
  * before its unprefixed form, when the style sets both. Authors write the

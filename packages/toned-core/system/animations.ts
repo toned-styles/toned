@@ -31,7 +31,7 @@ import type {
 } from '../types/tokens.ts'
 import { isAnimationDefinition } from '../types/tokens.ts'
 import { serializeCssValue } from '../utils/css-value.ts'
-import { camelToKebab } from '../utils/css.ts'
+import { camelToKebab, transformsApart } from '../utils/css.ts'
 import { valueClassName } from '../utils/value-class.ts'
 
 /** The media condition toned owns for reduced motion. */
@@ -349,24 +349,34 @@ export function frameCss(frame: AnimationFrame): string {
       : typeof value === 'number'
         ? `${value}px`
         : value
+  const apart = transformsApart(
+    Object.keys(frame).map((property) =>
+      property.replace(/^(translate|scale)[XY]$/, '$1'),
+    ),
+  )
+  const put = (property: string, value: string) => {
+    css += `${property}:${apart(property, value)};`
+  }
   let translated = false
   let scaled = false
   for (const [property, value] of Object.entries(frame)) {
     if (property === 'translateX' || property === 'translateY') {
       if (translated) continue
       translated = true
-      css += `translate:${px(frame['translateX'])} ${px(frame['translateY'])};`
+      put('translate', `${px(frame['translateX'])} ${px(frame['translateY'])}`)
     } else if ((property === 'scaleX' || property === 'scaleY') && !scaled) {
       scaled = true
       const base = Number(frame['scale'] ?? 1)
-      css += `scale:${base * Number(frame['scaleX'] ?? 1)} ${base * Number(frame['scaleY'] ?? 1)};`
+      put(
+        'scale',
+        `${base * Number(frame['scaleX'] ?? 1)} ${base * Number(frame['scaleY'] ?? 1)}`,
+      )
     } else if (property === 'scaleX' || property === 'scaleY') continue
     else if (property === 'scale' && ('scaleX' in frame || 'scaleY' in frame))
       continue
     else if (property === 'rotate' && typeof value === 'number')
-      css += `rotate:${value}deg;`
-    else
-      css += `${camelToKebab(property)}:${serializeCssValue(property, value)};`
+      put('rotate', `${value}deg`)
+    else put(camelToKebab(property), serializeCssValue(property, value))
   }
   return css
 }

@@ -1,3 +1,4 @@
+import { transform } from 'lightningcss'
 import { expect, test } from 'vitest'
 
 import { parseStylesheet } from './css.ts'
@@ -217,4 +218,22 @@ test('effects with no external script load none', () => {
   expect(
     effectsSource('index.html', [{ line: 3, code: 'go()' }]),
   ).not.toContain('import(')
+})
+
+test('structural CSS keeps a translate the same rule sets with transform apart, so the minifier keeps both', () => {
+  const { rules } = parseStylesheet(
+    `@media (prefers-reduced-motion: reduce) { .a { opacity: 1; transform: none; translate: none } }`,
+    { origin: 'style:0', line: 1 },
+  )
+  const reasons = new Map(
+    rules.flatMap((rule) => rule.declarations).map((d) => [d.id, 'why']),
+  )
+  const css = structuralCss(rules, reasons, dynamic)
+  expect(css).toContain('translate: env(toned-apart, none);')
+  const minified = transform({
+    filename: 'structural.css',
+    code: Buffer.from(css),
+    minify: true,
+  }).code.toString()
+  expect(minified).toContain('transform:none;translate:env(toned-apart,none)')
 })

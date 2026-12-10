@@ -36,7 +36,12 @@ import {
   parseConditionKey,
 } from '../utils/conditions.ts'
 import { CSS_WIDE_KEYWORDS, serializeCssValue } from '../utils/css-value.ts'
-import { bridgeVarName, camelToKebab, prefixedFirst } from '../utils/css.ts'
+import {
+  bridgeVarName,
+  camelToKebab,
+  prefixedFirst,
+  transformsApart,
+} from '../utils/css.ts'
 /**
  * CSS generation utilities.
  *
@@ -559,6 +564,7 @@ export function generate<const S extends TokenStyleDeclaration>(
       let cssRule = ''
       const descendantRules = new Map<string, string>()
 
+      const apart = transformsApart(Object.keys(result))
       for (const cssProp in prefixedFirst(result)) {
         let cssValue = result[cssProp]
         // Descendant-bridge parameters compile into a class-scoped descendant
@@ -589,7 +595,7 @@ export function generate<const S extends TokenStyleDeclaration>(
           cssRule += `${property}:color-mix(in oklab, ${plain} calc(var(${alphaVarName(cssProp)}, 1) * 100%), transparent);`
           cssValue = withAlphaExpr(cssValue, `var(${alphaVarName(cssProp)}, 1)`)
         }
-        cssRule += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, cssValue)};`
+        cssRule += `${camelToKebab(cssProp)}:${apart(cssProp, serializeCssValue(cssProp, cssValue))};`
       }
 
       const ruleKey = `${key}_${valueClassName(value)}`
@@ -624,8 +630,9 @@ export function generate<const S extends TokenStyleDeclaration>(
           for (const pseudoSel in perPseudo) {
             let body = ''
             const props = perPseudo[pseudoSel]!
+            const apart = transformsApart(Object.keys(props))
             for (const cssProp in prefixedFirst(props)) {
-              body += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, props[cssProp])};`
+              body += `${camelToKebab(cssProp)}:${apart(cssProp, serializeCssValue(cssProp, props[cssProp]))};`
             }
             if (body) styles += `${scope}.${selector}${pseudoSel}{${body}}`
           }
@@ -679,8 +686,9 @@ export function generate<const S extends TokenStyleDeclaration>(
           if (!result) return
           const fields = collapseSides(result)
           let cssRule = ''
+          const apart = transformsApart(Object.keys(fields))
           for (const cssProp in prefixedFirst(fields)) {
-            cssRule += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, fields[cssProp])};`
+            cssRule += `${camelToKebab(cssProp)}:${apart(cssProp, serializeCssValue(cssProp, fields[cssProp]))};`
           }
           if (!cssRule) return
           const ruleKey = `@${bpKey}:${key}_${valueClassName(value)}`

@@ -410,6 +410,38 @@ describe('a part whose style sets a property and its prefixed alias', () => {
   })
 })
 
+describe('a part whose style sets transform and translate', () => {
+  const still = defineSystem({
+    id: 'pt',
+    tokens: {
+      settle: defineToken({
+        values: ['moved', 'still'],
+        resolve: (settle: string) =>
+          settle === 'still'
+            ? { transform: 'none', translate: 'none' }
+            : { transform: 'rotate(2deg)', translate: '0 8px' },
+      }),
+    },
+    conditions: { media: { md: 768 } },
+  })
+  const sheet = still.stylesheet({
+    Root: { settle: 'moved', '@md': { settle: 'still' } },
+  } as never)
+
+  it('keeps translate in an env() fallback, which the minifier does not fold into transform', () => {
+    const css = buildStyles(still, { subset: { sheets: [sheet] } }).css
+    expect(css).toContain('transform:none;translate:env(toned-apart, none)')
+    expect(css).toContain(
+      'transform:rotate(2deg);translate:env(toned-apart, 0 8px)',
+    )
+  })
+
+  it('in the atoms too', () => {
+    const css = buildStyles(still).css
+    expect(css).toContain('transform:none;translate:env(toned-apart, none)')
+  })
+})
+
 describe('parts that share a condition', () => {
   const sh = defineSystem({
     id: 'sh',

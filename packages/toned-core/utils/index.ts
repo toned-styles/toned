@@ -4,7 +4,7 @@
  * @module utils
  */
 
-export { camelToKebab } from './css.ts'
+export { camelToKebab, transformsApart } from './css.ts'
 export { immutableSnapshot } from './immutable.ts'
 export {
   SYMBOL_ACCESS,
