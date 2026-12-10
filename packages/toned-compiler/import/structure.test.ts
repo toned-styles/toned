@@ -1,0 +1,157 @@
+import { expect, test } from 'vitest'
+
+import { parseStylesheet } from './css.ts'
+import { readPage, walk, type HtmlElement } from './html.ts'
+import { readDynamic } from './scripts.ts'
+import { parseSelectorList } from './selector.ts'
+import {
+  buildSections,
+  mediaKeys,
+  planRules,
+  structuralSelector,
+} from './structure.ts'
+
+const css = `
+.hero { padding: 16px }
+.hero .title { color: #111 }
+.btn { color: red }
+.btn:hover { color: blue }
+@media (min-width: 48rem) { .btn { padding: 8px } }
+.btn.open { opacity: .5 }
+.js .title { opacity: 0 }
+.badge::before { content: "\\2605"; color: gold }
+.hero:has(.btn) { color: red }
+.title + .btn { margin: 0 }
+.gone { color: red }
+@supports (display: grid) { .hero { display: grid } }
+`
+const html = `<!doctype html><html><head>
+<script>document.documentElement.classList.add('js')</script>
+</head><body>
+<section class="hero"><h1 class="title">Hi</h1>
+<a class="btn" href="#">Go</a><a class="btn open" href="#">Go</a>
+<span class="badge" style="color: green">new</span></section>
+<script>document.querySelector('.btn').classList.toggle('open')</script>
+</body></html>`
+
+const setup = (sheet: string, page = html) => {
+  const read = readPage(page)
+  const { rules } = parseStylesheet(sheet, { origin: 'style:0', line: 1 })
+  const dynamic = readDynamic(read.scripts.map((script) => script.text))
+  const scope = read.sections.flatMap((section) => [...walk(section.element)])
+  const planned = planRules(rules, dynamic, scope)
+  const inline = new Map<
+    HtmlElement,
+    ReturnType<typeof parseStylesheet>['declarations']
+  >()
+  let firstId = 1000
+  for (const style of read.inlineStyles) {
+    const parsed = parseStylesheet(style.value, {
+      origin: 'inline',
+      line: style.line,
+      inline: `element ${style.element.id}`,
+      firstId,
+    })
+    firstId = parsed.nextId
+    inline.set(style.element, parsed.declarations)
+  }
+  const result = buildSections(read, planned, inline, (d) => d.value)
+  return { read, planned, result, dynamic }
+}
+
+test('media keys name the site queries and keep the rest raw', () => {
+  expect(mediaKeys(['@media (min-width: 48rem)'])).toEqual({
+    keys: ['@md'],
+    raw: [],
+  })
+  expect(mediaKeys(['@media screen and (min-width:1024px)'])).toEqual({
+    keys: ['@lg'],
+    raw: [],
+  })
+  expect(mediaKeys(['@media (max-width: 600px)'])).toEqual({
+    keys: ['@media (max-width: 600px)'],
+    raw: ['(max-width: 600px)'],
+  })
+  expect(mediaKeys(['@supports (display: grid)'])).toEqual({
+    reason: '@supports has no toned form',
+  })
+})
+
+test('rules with no toned form or no element are structural, with a reason', () => {
+  const { planned } = setup(css)
+  const reasons = Object.fromEntries(
+    planned.map((rule) => [rule.rule.selector, rule.reason]),
+  )
+  expect(reasons['.hero:has(.btn)']).toBe(':has has no toned form')
+  expect(reasons['.title + .btn']).toBe(
+    'sibling combinator (+ or ~) has no toned form',
+  )
+  expect(reasons['.gone']).toMatch(/^matches no element/)
+  expect(
+    planned.find((rule) => rule.rule.selector === '.hero')?.reason,
+  ).toBeUndefined()
+  expect(
+    planned.find((rule) => rule.rule.atRules[0]?.startsWith('@supports'))
+      ?.reason,
+  ).toBe('@supports has no toned form')
+})
+
+test('a section folds into parts with media, context, state and pseudo keys', () => {
+  const { result } = setup(css)
+  const [hero] = result.sections
+  expect(hero!.name).toBe('hero')
+  expect(hero!.styles).toEqual({
+    Root: { padding: '16px' },
+    Title: { color: '#111', '@within js': { opacity: '0' } },
+    Btn: {
+      color: 'red',
+      ':hover': { color: 'blue' },
+      '@md': { padding: '8px' },
+      ':open': { opacity: '.5' },
+    },
+    Badge: { color: 'green' },
+    BadgeBefore: { color: 'gold' },
+  })
+  expect(hero!.states).toEqual({ open: '[data-open]' })
+  expect(hero!.contexts).toEqual({ js: { root: '[data-js]' } })
+  const badge = [...hero!.partOf].find(([, part]) => part === 'Badge')![0]
+  expect(hero!.generated.get(badge)).toEqual({
+    before: { part: 'BadgeBefore', text: '★' },
+  })
+  expect([...result.overrides.values()]).toEqual([
+    {
+      kind: 'raw',
+      reason: 'pseudo-element text, written as an aria-hidden element',
+    },
+  ])
+})
+
+test('later or more specific rules win within a part, and dead conditions are noted', () => {
+  const { result } = setup(`
+.btn { color: red; padding: 1px }
+.btn:hover { color: blue }
+.hero .btn { color: green }
+.btn { padding: 2px }
+`)
+  expect(result.sections[0]!.styles.Btn).toEqual({
+    color: 'green',
+    ':hover': { color: 'blue' },
+    padding: '2px',
+  })
+  expect(result.notes).toEqual([
+    'Btn: `.btn:hover` color is overridden in the source by `.hero .btn`; nested in the sketch, it wins',
+  ])
+})
+
+test('structural selectors read state attributes and anchor to the import', () => {
+  const dynamic = {
+    stateClasses: new Set(['open', 'js']),
+    documentClasses: new Set(['js']),
+    dynamicAttributes: new Set<string>(),
+  }
+  const [a, b] = parseSelectorList('.title + .btn.open::after, .js .x:has(.y)')
+  expect(structuralSelector(a!, dynamic)).toBe(
+    '.title:where([data-toned-import], [data-toned-import] *) + .btn[data-open]::after',
+  )
+  expect(structuralSelector(b!, dynamic)).toBe('[data-js] .x:has(.y)')
+})
