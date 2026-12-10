@@ -123,7 +123,6 @@ test('what toned cannot express is structural, with a reason', () => {
   )
   expect(plan('*').structural).toMatch(/document/)
   expect(plan('body').structural).toMatch(/document/)
-  expect(plan('.list > li:nth-child(2) .x').structural).toMatch(/ancestor/)
   expect(plan('.a.on.in .b').structural).toMatch(/one state/)
 })
 
@@ -148,4 +147,28 @@ test('a state class the markup already carries is the element itself, under that
   // A state the markup never carries still has no element of its own.
   expect(planned('.trace .in').structural).toMatch(/no element of its own/)
   expect(plan('.trace .on').structural).toMatch(/no element of its own/)
+})
+
+test('an ancestor pseudo-class toned has no name for is a state the ancestor declares', () => {
+  expect(plan('.bar:nth-child(2) .fill')).toMatchObject({
+    match: '.bar .fill',
+    within: ['@within bar:nth-child-2'],
+    states: { 'nth-child-2': ':nth-child(2)' },
+    contexts: { bar: { states: ['nth-child-2'] } },
+  })
+  expect(plan('.js .faq:not(.in) details')).toMatchObject({
+    match: '.faq details',
+    within: ['@within js', '@within faq:not-data-in'],
+    states: { 'not-data-in': ':not([data-in])' },
+    contexts: { faq: { states: ['not-data-in'] } },
+  })
+  expect(plan('.faq:not(.a .b) p').structural).toMatch(/complex :not/)
+})
+
+test('html:not(.js) is a document context the root provides while it matches', () => {
+  expect(plan('html:not(.js) .stage .later')).toMatchObject({
+    match: '.stage .later',
+    within: ['@within not-data-js'],
+    contexts: { 'not-data-js': { root: ':not([data-js])' } },
+  })
 })

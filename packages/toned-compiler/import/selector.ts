@@ -443,6 +443,17 @@ export function planSelector(
           const name = stateName(state.text)
           plan.contexts[name] = { root: state.text }
           plan.within.push(`@within ${name}`)
+        } else if (
+          state.kind === 'pseudo-class' &&
+          documentLevel &&
+          statics.length
+        ) {
+          // `html:not(.js)`: the root provides it while it matches.
+          const condition = subjectCondition(state, dynamic, plan)
+          if (typeof condition === 'object') return fail(condition.reason)
+          const name = stateName(condition)
+          plan.contexts[name] = { root: condition }
+          plan.within.push(`@within ${name}`)
         } else
           return fail(
             `ancestor ${state.text} is a state with no element to provide it`,
@@ -456,10 +467,19 @@ export function planSelector(
       }
       const context = stateName(primaryName(statics))
       let alias: string
-      if (state.kind === 'pseudo-class') {
-        if (!BUILT_IN_CONTEXT_STATES.has(state.name) || state.arg !== undefined)
-          return fail(`ancestor pseudo-class ${state.text} has no toned form`)
+      if (
+        state.kind === 'pseudo-class' &&
+        BUILT_IN_CONTEXT_STATES.has(state.name) &&
+        state.arg === undefined
+      )
         alias = state.name
+      else if (state.kind === 'pseudo-class') {
+        // Any other pseudo-class (`:nth-child(2)`, `:not(.in)`) is a state the
+        // ancestor declares, named after the selector it matches.
+        const condition = subjectCondition(state, dynamic, plan)
+        if (typeof condition === 'object') return fail(condition.reason)
+        alias = stateName(condition)
+        plan.states[alias] = condition
       } else {
         const condition = subjectCondition(state, dynamic, plan)
         if (typeof condition === 'object') return fail(condition.reason)

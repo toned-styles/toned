@@ -309,3 +309,35 @@ describe('document contexts', () => {
     )
   })
 })
+
+describe('pseudo-class context states', () => {
+  // What an imported page needs: an ancestor read by position or by the
+  // absence of a state, and a root that has not yet run its script.
+  const site = defineSystem({
+    id: 'pc',
+    tokens: { gap },
+    conditions: {
+      states: {
+        'nth-child-2': ':nth-child(2)',
+        'not-data-in': ':not([data-in])',
+      },
+      contexts: {
+        bar: { states: ['nth-child-2', 'not-data-in'] },
+        'not-data-js': { root: ':not([data-js])' },
+      },
+    },
+  })
+
+  test('the provider rule carries the pseudo-class, still zero-specificity', () => {
+    const css = generate(site.system, { id: 'pc' })
+    expect(css).toContain(
+      ':where(.pc--_cx_bar:nth-child(2)) {--pc-toned_cx_bar_nth-child-2: ;}',
+    )
+    expect(css).toContain(
+      ':where(.pc--_cx_bar:not([data-in])) {--pc-toned_cx_bar_not-data-in: ;}',
+    )
+    expect(css).toContain(
+      ':where(:root:not([data-js])) {--pc-toned_cx_not-data-js: ;}',
+    )
+  })
+})
