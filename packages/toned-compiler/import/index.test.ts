@@ -1388,3 +1388,37 @@ console.log(document.querySelectorAll('.box').length)
   expect(hero).toMatch(/data-hook="box"/)
   expect(hero).not.toMatch(/className="[^"]*box/)
 })
+
+test('the built-class reader ends its statement, so a script that opens with a parenthesis still runs', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.x .fill { padding: 4px }
+</style></head><body>
+<section class="hero"><ul class="x" id="x"><li>a</li></ul></section>
+<script>
+(() => { document.querySelector('#x').innerHTML = '<li class="fill">a</li>' })()
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const effects = files['effects.js']!
+  expect(effects).toContain("?? '')();\n")
+  const written: string[] = []
+  const target = {
+    set innerHTML(html: string) {
+      written.push(html)
+    },
+  }
+  const document = {
+    querySelector: () => target,
+    querySelectorAll: () => [
+      { textContent: JSON.stringify({ fill: 'tnd-fill' }) },
+    ],
+  }
+  new Function(
+    'document',
+    `${effects.replace(/^export /gm, '')}\nrunEffects()`,
+  )(document)
+  expect(written).toEqual(['<li class="tnd-fill">a</li>'])
+})

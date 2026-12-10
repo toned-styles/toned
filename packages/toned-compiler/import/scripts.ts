@@ -1364,7 +1364,7 @@ export const scriptSelectedClasses = (code: string): Set<string> =>
  * (`<BuiltParts>` in `@toned/react`), once, when first asked.
  */
 const BUILT_READER =
-  "const tonedBuilt = ((map) => (name) => (map ??= Object.assign({}, ...Array.from(document.querySelectorAll('script[data-toned-built]'), (s) => JSON.parse(s.textContent))))[name] ?? '')()\n"
+  "const tonedBuilt = ((map) => (name) => (map ??= Object.assign({}, ...Array.from(document.querySelectorAll('script[data-toned-built]'), (s) => JSON.parse(s.textContent))))[name] ?? '')();\n"
 
 /**
  * Each whole class value in `parts` written as the class its part compiles
