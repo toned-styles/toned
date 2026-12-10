@@ -348,6 +348,7 @@ export function buildSections(
           root ? 'Root' : pascal(classes(element)[0] ?? element.tag),
         )
         nameOf.set(key, name)
+        sketch.styles[name] = {}
         sketch.styles[name] = partStyles(
           element,
           name,

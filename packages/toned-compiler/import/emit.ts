@@ -1,0 +1,457 @@
+/**
+ * The importer's files, as source text: one sketch per section, the
+ * structural stylesheet, the effects module, the brand and the vocabulary.
+ *
+ * @module import/emit
+ */
+import type { SourceDeclaration, SourceRule } from './css.ts'
+import { attr, classes, type HtmlElement, type HtmlNode } from './html.ts'
+import { parseSelectorList, stateName, type Dynamic } from './selector.ts'
+import { structuralSelector, type SketchSection } from './structure.ts'
+import type { Vocabulary } from './vocabulary.ts'
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+
+const quote = (text: string) =>
+  `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n')}'`
+
+const key = (name: string) => (IDENTIFIER.test(name) ? name : quote(name))
+
+/** A plain value as TypeScript source, two-space indented. */
+export function literal(value: unknown, indent = ''): string {
+  if (typeof value === 'string') return quote(value)
+  if (typeof value === 'number' || typeof value === 'boolean')
+    return String(value)
+  if (Array.isArray(value))
+    return `[${value.map((item) => literal(item, indent)).join(', ')}]`
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value)
+    if (!entries.length) return '{}'
+    const inner = `${indent}  `
+    return `{\n${entries
+      .map(([name, item]) => `${inner}${key(name)}: ${literal(item, inner)},`)
+      .join('\n')}\n${indent}}`
+  }
+  return 'undefined'
+}
+
+/** HTML attributes whose React name differs. */
+const REACT_NAMES: Record<string, string> = {
+  class: 'className',
+  for: 'htmlFor',
+  tabindex: 'tabIndex',
+  readonly: 'readOnly',
+  maxlength: 'maxLength',
+  minlength: 'minLength',
+  colspan: 'colSpan',
+  rowspan: 'rowSpan',
+  crossorigin: 'crossOrigin',
+  srcset: 'srcSet',
+  autocomplete: 'autoComplete',
+  autoplay: 'autoPlay',
+  autofocus: 'autoFocus',
+  playsinline: 'playsInline',
+  allowfullscreen: 'allowFullScreen',
+  frameborder: 'frameBorder',
+  enctype: 'encType',
+  novalidate: 'noValidate',
+  datetime: 'dateTime',
+  contenteditable: 'contentEditable',
+  spellcheck: 'spellCheck',
+  inputmode: 'inputMode',
+  enterkeyhint: 'enterKeyHint',
+  fetchpriority: 'fetchPriority',
+  referrerpolicy: 'referrerPolicy',
+  accesskey: 'accessKey',
+  'accept-charset': 'acceptCharset',
+  'http-equiv': 'httpEquiv',
+  'xlink:href': 'xlinkHref',
+  'xml:space': 'xmlSpace',
+  'xml:lang': 'xmlLang',
+  'xmlns:xlink': 'xmlnsXlink',
+  checked: 'defaultChecked',
+}
+
+const BOOLEAN = new Set([
+  'hidden',
+  'open',
+  'disabled',
+  'checked',
+  'required',
+  'autofocus',
+  'muted',
+  'loop',
+  'controls',
+  'selected',
+  'multiple',
+  'novalidate',
+  'readonly',
+  'allowfullscreen',
+  'inert',
+  'playsinline',
+  'autoplay',
+  'defer',
+  'async',
+  'itemscope',
+  'reversed',
+])
+
+const VOID = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'source',
+  'track',
+  'wbr',
+])
+
+/** Containers where whitespace between children never renders. */
+const BLOCKS = new Set([
+  'section',
+  'div',
+  'ul',
+  'ol',
+  'nav',
+  'header',
+  'footer',
+  'main',
+  'article',
+  'aside',
+  'figure',
+  'form',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'dl',
+  'select',
+  'picture',
+  'svg',
+  'g',
+  'defs',
+  'symbol',
+  'video',
+  'audio',
+  'fieldset',
+  'details',
+])
+
+const reactName = (name: string, tag: string) => {
+  if (name === 'value' && ['input', 'textarea', 'select'].includes(tag))
+    return 'defaultValue'
+  if (REACT_NAMES[name]) return REACT_NAMES[name]
+  if (/^(data|aria)-/.test(name) || !name.includes('-')) return name
+  return name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+}
+
+const attributeValue = (value: string) =>
+  /["\\{}&\n]/.test(value) ? `{${JSON.stringify(value)}}` : `"${value}"`
+
+export interface MarkupOptions {
+  /** Class names that structural CSS or a script still reads. */
+  keptClasses: ReadonlySet<string>
+  stateClasses: ReadonlySet<string>
+  /** Collects what the markup drops: inline handlers, external scripts. */
+  dropped: { line: number; reason: string }[]
+}
+
+/** A section's markup as JSX, with each part's spread. */
+export function sectionJsx(
+  section: SketchSection,
+  options: MarkupOptions,
+): string {
+  const element = (node: HtmlElement, indent: string): string => {
+    if (node.tag === 'script') {
+      if (attr(node, 'src'))
+        options.dropped.push({
+          line: node.line,
+          reason: `external script ${attr(node, 'src')} is not loaded by the sketch`,
+        })
+      return ''
+    }
+    if (node.tag === 'style' || node.tag === 'link') return ''
+    const part = section.partOf.get(node)
+    const props: string[] = []
+    if (part) props.push(`{...s.${part}}`)
+    const kept = classes(node).filter((name) => options.keptClasses.has(name))
+    if (kept.length)
+      props.push(
+        part
+          ? `className={\`\${s.${part}.className} ${kept.join(' ')}\`}`
+          : `className="${kept.join(' ')}"`,
+      )
+    for (const name of classes(node))
+      if (options.stateClasses.has(name))
+        props.push(`data-${stateName(name)}=""`)
+    if (node === section.root) props.push('data-toned-import=""')
+    for (const [name, value] of node.attrs) {
+      if (name === 'class' || name === 'style') continue
+      if (/^on/i.test(name)) {
+        options.dropped.push({
+          line: node.line,
+          reason: `inline handler ${name} on <${node.tag}>`,
+        })
+        continue
+      }
+      const prop = reactName(name, node.tag)
+      props.push(
+        BOOLEAN.has(name) && (value === '' || value === name)
+          ? prop
+          : `${prop}=${attributeValue(value)}`,
+      )
+    }
+    const open = `<${node.tag}${props.length ? ` ${props.join(' ')}` : ''}`
+    if (VOID.has(node.tag)) return `${indent}${open} />`
+    const generated = section.generated.get(node)
+    const inner = `${indent}  `
+    const children: string[] = []
+    if (generated?.before)
+      children.push(
+        `${inner}<span {...s.${generated.before.part}} aria-hidden="true">${text(generated.before.text)}</span>`,
+      )
+    children.push(...childLines(node, inner))
+    if (generated?.after)
+      children.push(
+        `${inner}<span {...s.${generated.after.part}} aria-hidden="true">${text(generated.after.text)}</span>`,
+      )
+    if (!children.length) return `${indent}${open} />`
+    if (children.length === 1 && !children[0]!.trimStart().startsWith('<'))
+      return `${indent}${open}>${children[0]!.trim()}</${node.tag}>`
+    return `${indent}${open}>\n${children.join('\n')}\n${indent}</${node.tag}>`
+  }
+
+  const childLines = (node: HtmlElement, indent: string): string[] => {
+    const nodes = node.children.filter(
+      (child): child is Exclude<HtmlNode, { type: 'comment' }> =>
+        child.type !== 'comment',
+    )
+    const lines: string[] = []
+    nodes.forEach((child, index) => {
+      if (child.type === 'element') {
+        const out = element(child, indent)
+        if (out) lines.push(out)
+        return
+      }
+      let value = child.value.replace(/\s+/g, ' ')
+      const first = index === 0
+      const last = index === nodes.length - 1
+      if (first) value = value.trimStart()
+      if (last) value = value.trimEnd()
+      if (!value) return
+      if (value === ' ') {
+        if (!BLOCKS.has(node.tag)) lines.push(`${indent}{' '}`)
+        return
+      }
+      lines.push(`${indent}${text(value)}`)
+    })
+    return lines
+  }
+
+  return element(section.root, '    ')
+}
+
+/** Text as a JSX child: plain when it can be, a string expression otherwise. */
+function text(value: string) {
+  return /[{}<>&"'`]|^\s|\s$/.test(value) ? `{${JSON.stringify(value)}}` : value
+}
+
+export interface SketchOptions extends MarkupOptions {
+  sketchModule: string
+}
+
+/** One section's `*.sketch.tsx`. */
+export function sketchSource(
+  section: SketchSection,
+  options: SketchOptions,
+): string {
+  const head = [
+    `import { defineSketch } from ${quote(options.sketchModule)}`,
+    '',
+  ]
+  if (Object.keys(section.states).length)
+    head.push(
+      '/** Local states the conditions read, by alias. */',
+      `export const states = ${literal(section.states)} as const`,
+      '',
+    )
+  if (Object.keys(section.contexts).length)
+    head.push(
+      '/** Contexts the `@within` keys read. */',
+      `export const contexts = ${literal(section.contexts)} as const`,
+      '',
+    )
+  return [
+    ...head,
+    'export default defineSketch({',
+    `  name: ${quote(section.name)},`,
+    `  styles: ${literal(section.styles, '  ')},`,
+    '  Page: ({ s }) => (',
+    sectionJsx(section, options),
+    '  ),',
+    '})',
+    '',
+  ].join('\n')
+}
+
+/**
+ * The structural stylesheet: each structural declaration under its rule,
+ * selectors anchored to the import and reading state attributes.
+ */
+export function structuralCss(
+  rules: SourceRule[],
+  reasons: ReadonlyMap<number, string>,
+  dynamic: Dynamic,
+): string {
+  const blocks: string[] = []
+  for (const rule of rules) {
+    const declarations = rule.declarations.filter((d) => reasons.has(d.id))
+    if (!declarations.length) continue
+    const selector =
+      rule.kind === 'style'
+        ? parseSelectorList(rule.selector)
+            .map((complex) => structuralSelector(complex, dynamic))
+            .join(', ')
+        : rule.selector
+    const why = [...new Set(declarations.map((d) => reasons.get(d.id)!))]
+    let block = `/* ${why.join('; ')} (line ${rule.line}) */\n${selector} {\n${declarations
+      .map(
+        (d: SourceDeclaration) =>
+          `  ${d.property}: ${d.value}${d.important ? ' !important' : ''};`,
+      )
+      .join('\n')}\n}`
+    for (const at of [...rule.atRules].reverse())
+      block = `${at} {\n${block.replace(/^/gm, '  ')}\n}`
+    blocks.push(block)
+  }
+  return `${blocks.join('\n\n')}\n`
+}
+
+export type EffectScript = {
+  line: number
+  code: string
+  /** Set when the script cannot run inside a function. */
+  skipped?: string
+}
+
+/** The inline scripts as one effect, state class toggles rewritten. */
+export function effectsSource(page: string, scripts: EffectScript[]): string {
+  const body = scripts
+    .filter((script) => !script.skipped && script.code.trim())
+    .map(
+      (script) =>
+        `  // ${page} line ${script.line}\n  {\n${script.code
+          .trim()
+          .replace(/^/gm, '    ')}\n  }`,
+    )
+  return [
+    '/**',
+    ` * The inline scripts of ${page}, in document order. Class toggles on`,
+    ' * states are rewritten as data attributes. Run once after the page mounts.',
+    ' */',
+    'export function runEffects(): void {',
+    ...body,
+    '}',
+    '',
+  ].join('\n')
+}
+
+/** The vocabulary as data, the shape `--system` reads back. */
+export const vocabularySource = (vocab: Vocabulary) =>
+  [
+    '/** The tokens this import found; `toned import --system` reads this export. */',
+    `export const vocabulary = ${literal(vocab)}`,
+    '',
+  ].join('\n')
+
+/** A `defineSiteSystem` brand for the vocabulary, with its variable values. */
+export function brandSource(
+  vocab: Vocabulary,
+  id: string,
+  contexts: Record<string, unknown>,
+  states: Record<string, string>,
+): string {
+  const durations = { ...vocab.durations }
+  if (durations.base === undefined) durations.base = 320
+  const materials = Object.fromEntries(
+    Object.entries(vocab.materials).map(([name, filter]) => [
+      name,
+      { backdropFilter: filter },
+    ]),
+  )
+  const type = Object.fromEntries(
+    Object.entries(vocab.type).map(([name, role]) => [
+      name,
+      {
+        ...role,
+        ...(role.fontFamily
+          ? { fontFamily: fontVariable(vocab, role.fontFamily) }
+          : {}),
+      },
+    ]),
+  )
+  const brand = {
+    id,
+    colors: Object.keys(vocab.colors),
+    fonts: Object.keys(vocab.fonts),
+    type,
+    radii: vocab.radii,
+    shadows: vocab.shadows,
+    materials,
+    widths: vocab.widths,
+    fluid: vocab.fluid,
+    grids: {},
+    ease: vocab.ease || 'ease',
+    durations,
+  }
+  const body = literal(brand)
+    .slice(0, -2)
+    .concat(
+      `\n  animations: defineAnimations({}),${
+        Object.keys(states).length
+          ? `\n  states: ${literal(states, '  ')},`
+          : ''
+      }${
+        Object.keys(contexts).length
+          ? `\n  contexts: ${literal(contexts, '  ')},`
+          : ''
+      }\n}`,
+    )
+  const variables = {
+    ...Object.fromEntries(
+      Object.entries(vocab.colors).map(([name, value]) => [
+        `--color-${name}`,
+        value,
+      ]),
+    ),
+    ...Object.fromEntries(
+      Object.entries(vocab.fonts).map(([name, value]) => [
+        `--font-${name}`,
+        value,
+      ]),
+    ),
+  }
+  return [
+    "import { defineAnimations } from '@toned/core'",
+    "import { defineSiteSystem } from '@toned/systems/site'",
+    '',
+    `export const brand = defineSiteSystem(${body})`,
+    '',
+    '/** The `--color-*` and `--font-*` values the brand reads. */',
+    `export const variables = ${literal(variables)} as const`,
+    '',
+  ].join('\n')
+}
+
+const fontVariable = (vocab: Vocabulary, family: string) => {
+  const name = Object.entries(vocab.fonts).find(
+    ([, value]) => value === family,
+  )?.[0]
+  return name ? `var(--font-${name})` : family
+}
