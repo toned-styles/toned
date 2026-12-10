@@ -32,6 +32,21 @@ type DeclaredTokens<P extends DeclaredProperties> = {
   >
 }
 
+/**
+ * Custom properties a part sets, each typed: `'number'` takes any number (a
+ * stagger index, a bar height), a list takes exactly its values.
+ */
+export type DeclaredParameters = {
+  readonly [name: `--${string}`]: 'number' | readonly string[]
+}
+
+/** A token per parameter, named as the custom property it sets. */
+type ParameterTokens<P extends DeclaredParameters> = {
+  readonly [K in keyof P]: P[K] extends readonly string[]
+    ? TokenConfig<P[K], CSSProperties>
+    : TokenConfig<readonly never[], CSSProperties> & { dynamic: 'number' }
+}
+
 /** Viewport range, in rem, over which a fluid size goes from min to max. */
 const FLUID_FROM = 22.5
 const FLUID_TO = 90
@@ -130,6 +145,7 @@ export type SiteBrand<
   Contexts extends Record<string, ContextDeclaration> = {},
   Variables extends readonly `--${string}`[] = [],
   Properties extends DeclaredProperties = {},
+  Parameters extends DeclaredParameters = {},
 > = {
   id: string
   colors: Colors
@@ -171,6 +187,12 @@ export type SiteBrand<
    * value is a visible brand decision, not an escape hatch.
    */
   properties?: Properties
+  /**
+   * Custom properties a part sets for its own CSS to read (`'--i': 'number'`,
+   * `'--tint': ['var(--color-blush)', …]`). Each becomes a token named as the
+   * property, typed by its declaration, and keeps its name in the CSS.
+   */
+  parameters?: Parameters
 }
 
 /** A 1px solid rule on one side, or on every side, or none. */
@@ -204,6 +226,7 @@ export function defineSiteSystem<
   const Contexts extends Record<string, ContextDeclaration> = {},
   const Variables extends readonly `--${string}`[] = [],
   const Properties extends DeclaredProperties = {},
+  const Parameters extends DeclaredParameters = {},
 >(
   brand: SiteBrand<
     Colors,
@@ -221,7 +244,8 @@ export function defineSiteSystem<
     States,
     Contexts,
     Variables,
-    Properties
+    Properties,
+    Parameters
   >,
 ) {
   type Color = Colors[number]
@@ -448,11 +472,30 @@ export function defineSiteSystem<
     })
   }
 
+  for (const [name, type] of Object.entries(brand.parameters ?? {})) {
+    if (!name.startsWith('--'))
+      throw new Error(
+        `${brand.id}: parameter ${name} is not a custom property; name it --${name}`,
+      )
+    declared[name] =
+      type === 'number'
+        ? defineToken({
+            values: [],
+            dynamic: 'number',
+            resolve: (value) => ({ [name]: String(value) }) as CSSProperties,
+          })
+        : defineToken({
+            values: type as readonly string[],
+            resolve: (value) => ({ [name]: value }) as CSSProperties,
+          })
+  }
+
   return defineSystem({
     id: brand.id,
     targets: ['web'],
     tokens: { ...tokens, ...declared } as typeof tokens &
-      DeclaredTokens<Properties>,
+      DeclaredTokens<Properties> &
+      ParameterTokens<Parameters>,
     conditions: {
       animations: brand.animations.animations as Animations['animations'],
       media: { ...SITE_MEDIA, ...brand.media } as typeof SITE_MEDIA & Media,
@@ -472,7 +515,9 @@ export function defineSiteSystem<
       ...brand.colors.map((name) => `--color-${name}` as const),
       ...brand.fonts.map((name) => `--font-${name}` as const),
       ...(brand.variables ?? []),
+      ...(Object.keys(brand.parameters ?? {}) as `--${string}`[]),
     ] as readonly (
+      | (keyof Parameters & `--${string}`)
       | `--color-${Color}`
       | `--font-${Fonts[number]}`
       | Variables[number]

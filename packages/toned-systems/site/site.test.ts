@@ -20,6 +20,7 @@ const brand = defineSiteSystem({
   ease: 'cubic-bezier(0.2, 0.7, 0.1, 1)',
   durations: { fast: 160, base: 320, slow: 640 },
   properties: { translate: ['0 -4px', '-50% 0'], visibility: ['hidden'] },
+  parameters: { '--i': 'number', '--c': ['#46677A', '#8FAABA'] },
   animations: defineAnimations({
     fade: {
       keyframes: { from: { opacity: '0' }, to: { opacity: '1' } },
@@ -165,12 +166,14 @@ describe('defineSiteSystem', () => {
     expect(run({ layer: 'own' })).toEqual({ willChange: 'transform' })
   })
 
-  test('declares the brand colours and fonts as external variables', () => {
+  test('declares the brand colours, fonts and parameters as external variables', () => {
     const vars =
       (brand.config as { externalCssVariables?: readonly string[] } | undefined)
         ?.externalCssVariables ?? []
     expect([...vars].sort()).toEqual(
       [
+        '--c',
+        '--i',
         '--color-ink',
         '--color-paper',
         '--color-signal',
@@ -282,6 +285,37 @@ describe('declared properties', () => {
         properties: { display: ['contents'] },
       }),
     ).toThrow(/display is a site token/)
+  })
+})
+
+describe('parameters', () => {
+  test('a part sets a custom property the brand declares, typed: any number, or one of the listed values', () => {
+    expect(run({ '--i': 3, '--c': '#8FAABA' })).toMatchObject({
+      '--i': '3',
+      '--c': '#8FAABA',
+    })
+  })
+
+  test('a parameter is a custom property', () => {
+    expect(() =>
+      defineSiteSystem({
+        id: 'param',
+        colors: [],
+        fonts: [],
+        type: {},
+        radii: {},
+        shadows: {},
+        materials: {},
+        widths: {},
+        fluid: {},
+        grids: {},
+        ease: 'ease',
+        durations: { base: 320 },
+        animations: defineAnimations({}),
+        // @ts-expect-error a parameter name starts with --
+        parameters: { i: 'number' },
+      }),
+    ).toThrow(/parameter i is not a custom property/)
   })
 })
 
