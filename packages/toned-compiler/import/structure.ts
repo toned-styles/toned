@@ -563,6 +563,8 @@ export function builtCanMatch(
    * built element counts only if a rule or a script may animate it.
    */
   animatedBy?: readonly SourceRule[],
+  /** Whether the rule sets `display`, and so may show an element the browser hides. */
+  shows = true,
 ): boolean {
   const places = dynamic.placed
   if (!places) return scriptBuildsSubject(selectors, dynamic.built)
@@ -601,11 +603,39 @@ export function builtCanMatch(
     fragment.elements.some(
       (element) =>
         !parted.has(element) &&
+        (shows || !UNRENDERED.has(element.tag)) &&
         matching(selectors, element, fragment.anchored) &&
         mayAnimate(element, fragment.anchored),
     ),
   )
 }
+
+/**
+ * Tags the browser renders no box for: its own sheet hides them
+ * (`display: none`), and `<source>` and `<track>` belong in a media element,
+ * whose children it does not render. A rule reaches one only by setting
+ * `display`.
+ */
+export const setsDisplay = (rule: SourceRule) =>
+  rule.kind !== 'style' ||
+  rule.declarations.some((declaration) => declaration.property === 'display')
+
+const UNRENDERED = new Set([
+  'area',
+  'base',
+  'datalist',
+  'head',
+  'link',
+  'meta',
+  'noembed',
+  'noframes',
+  'param',
+  'rp',
+  'source',
+  'template',
+  'title',
+  'track',
+])
 
 /**
  * Plan every rule against the elements in the sections. With the page's
@@ -683,6 +713,7 @@ export function planRules(
               root,
               parted,
               animatedOnly ? rules : undefined,
+              setsDisplay(rule),
             )
           : builtByScript(rule.selector, dynamic.built)
       )

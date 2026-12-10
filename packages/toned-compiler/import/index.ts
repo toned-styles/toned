@@ -71,6 +71,7 @@ import {
   SCRIPT_BUILT,
   UNUSED,
   builtCanMatch,
+  setsDisplay,
   structuralReason,
   type PlannedRule,
   type Rules,
@@ -750,6 +751,7 @@ export function emitPage(
               )
                 ? rules
                 : undefined,
+              setsDisplay(rule),
             )
           ? rule.declarations
               .filter(

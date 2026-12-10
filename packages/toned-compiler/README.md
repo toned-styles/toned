@@ -229,7 +229,10 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   preloaded image or a canvas made into a texture, never reaches the page.
   A rule that only sets `animation-play-state` reaches a built element only
   when a rule may give it an animation or a script writes CSS animation text
-  (`@keyframes`, `animation:`, `el.style.animation =`).
+  (`@keyframes`, `animation:`, `el.style.animation =`). A built element the
+  browser renders no box for (`<link>`, `<meta>`, `<template>`, the
+  `<source>` and `<track>` of a media element) takes only a rule that sets
+  `display`.
 - `built.styles.ts` and `built.tsx`: the parts of the elements scripts build.
   A built element is a part when the import knows where it lands and the
   script writes its whole class value as a constant (`class="fill"` in markup

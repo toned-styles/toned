@@ -1432,6 +1432,32 @@ show(true)
   )
 })
 
+test('an element the browser never renders, built where the import cannot follow, takes no rule that does not set display', () => {
+  const page = (rule: string) =>
+    importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.stage { position: relative }
+.stage > * { position: absolute; inset: 0${rule} }
+</style>
+<script>(function(){var l=document.createElement('link');l.rel='preload';l.as='image';l.href='a.webp';document.head.appendChild(l)})()</script>
+</head><body>
+<section class="hero"><div class="stage"><img class="still" src="a.webp" alt=""></div>
+<video class="film" muted></video></section>
+<script>
+const setSrc = (v, base) => { v.innerHTML = \`<source src="\${base}.webm" type="video/webm"><track kind="captions" src="\${base}.vtt">\` }
+setSrc(document.querySelector('.film'), 'f')
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    }).files
+  const quiet = page('')
+  expect(quiet['structural.css'] ?? '').not.toMatch(/toned-built|\.stage/)
+  // A rule that sets display could show what the browser hides: it stays.
+  const shown = page('; display: block')
+  expect(shown['structural.css']).toMatch(/@layer toned-built \{[^]*\.stage/)
+})
+
 test('a tag whose attributes an expression writes is still a part, unless an expression may write its class', () => {
   const page = (attrs: string) =>
     importPage({
