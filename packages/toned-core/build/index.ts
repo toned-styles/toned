@@ -113,7 +113,8 @@ export function buildStyles<S extends TokenStyleDeclaration>(
       )
     return { sheet, plan: compilePlan(system, sheet, 'web') }
   })
-  const parts = sheets && compileParts(system, sheets, cssVariableTokens())
+  const parts =
+    sheets && compileParts(system, sheets, cssVariableTokens(), options.scope)
   const subset =
     sheets &&
     parts &&

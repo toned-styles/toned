@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { createWebRenderer } from '../server/index.ts'
 import { defineSystem, defineToken } from '../system/definers.ts'
 import type { Variants } from '../types/index.ts'
-import { camelToKebab } from '../utils/css.ts'
 import { buildStyles } from './index.ts'
 
 const ui = defineSystem({
@@ -33,27 +32,22 @@ const card = ui
     { defaults: { tone: 'quiet' } },
   )
 
-const declarations = (style: Readonly<Record<string, unknown>>) =>
-  Object.entries(style)
-    .map(([name, value]) =>
-      name.startsWith('--')
-        ? `${name}:${String(value)}`
-        : `${camelToKebab(name)}:${String(value)}`,
-    )
-    .join(';')
-
 describe('a subset build compiles each part style its sheets render', () => {
   const full = buildStyles(ui)
   const subset = buildStyles(ui, { subset: { sheets: [card] } })
   const inline = createWebRenderer(ui, { manifest: full.manifest })
   const compiled = createWebRenderer(ui, { manifest: subset.manifest })
 
-  it('writes the style a part would carry inline as one class rule, after the atomic classes', () => {
+  it('writes the style a part would carry inline as class rules, after the atomic classes', () => {
     const label = inline.resolve(card).Label
     expect(Object.keys(label.style).length).toBeGreaterThan(0)
     const parts = subset.manifest.subset?.parts ?? []
     expect(parts.length).toBeGreaterThan(0)
-    const rule = subset.css.indexOf(`{${declarations(label.style)}}`)
+    const [name] = compiled
+      .resolve(card)
+      .Label.className!.split(' ')
+      .filter((c) => c.startsWith('pt--p_'))
+    const rule = subset.css.indexOf(`.${name}.${name}{opacity:1}`)
     expect(rule).toBeGreaterThan(subset.css.indexOf('.pt--opacity_1{'))
     expect(full.css).not.toContain('.pt--p_')
   })
@@ -68,9 +62,7 @@ describe('a subset build compiles each part style its sheets render', () => {
           .split(' ')
           .filter((name) => !before[part].className?.split(' ').includes(name))
         expect(added).toMatch(/^pt--p_[0-9a-z]+$/)
-        expect(subset.css).toContain(
-          `.${added}.${added}{${declarations(before[part].style)}}`,
-        )
+        expect(subset.css).toContain(`.${added}.${added}{`)
       }
       expect(after.Root).toEqual(before.Root)
     }
@@ -83,5 +75,79 @@ describe('a subset build compiles each part style its sheets render', () => {
     const label = compiled.resolve(other).Label
     expect(label.className ?? '').not.toContain('pt--p_')
     expect(label).toEqual(inline.resolve(other).Label)
+  })
+})
+
+describe('a compiled part writes its conditions as native CSS', () => {
+  const nt = defineSystem({
+    id: 'nt',
+    tokens: {
+      opacity: defineToken({
+        values: [0, 0.5, 1],
+        resolve: (opacity: number) => ({ opacity }),
+      }),
+      gap: defineToken({
+        values: [0, 4, 12],
+        resolve: (gap: number) => ({ gap }),
+      }),
+    },
+    conditions: {
+      media: { md: 768 },
+      states: { on: '[data-on]' },
+      contexts: {
+        js: { root: '[data-js]' },
+        card: {},
+        prose: { values: ['faq'] },
+      },
+    },
+  })
+  const sheet = nt.stylesheet({
+    Root: {
+      opacity: 1,
+      gap: 4,
+      ':hover': { opacity: 0.5 },
+      '@md': { gap: 12 },
+      '@within js': { opacity: 0, ':on': { opacity: 1 } },
+      '@within card': { gap: 0 },
+    },
+    Faq: { gap: 4, '@within prose=faq': { gap: 12 } },
+  })
+  const subset = buildStyles(nt, { subset: { sheets: [sheet] } })
+  const renderer = createWebRenderer(nt, { manifest: subset.manifest })
+  const resolved = renderer.resolve(sheet)
+  const part = (name: 'Root' | 'Faq') =>
+    resolved[name].className!.split(' ').find((c) => c.startsWith('nt--p_'))!
+  const rules = (name: string) =>
+    subset.css
+      .split('\n')
+      .filter((line) => line.includes(`.${name}.${name}`))
+      .join('\n')
+
+  it('writes each condition as a rule after the base declarations, in the order the chain read them', () => {
+    const root = part('Root')
+    const self = `.${root}.${root}`
+    const css = rules(root)
+    expect(css).not.toContain('--nt-toned-rule-')
+    expect(css).not.toContain('var(--nt-')
+    const expected = [
+      `${self}{opacity:1;gap:4px}`,
+      `@media (hover: hover){${self}:where(:hover){opacity:0.5}}`,
+      `@media (min-width: 768px){${self}{gap:12px}}`,
+      `${self}:where(:root[data-js],:root[data-js] *){opacity:0}`,
+      `${self}:where(:root[data-js],:root[data-js] *):where([data-on]){opacity:1}`,
+      `${self}:where(.nt--_cx_card,.nt--_cx_card *){gap:0px}`,
+    ]
+    let at = -1
+    for (const rule of expected) {
+      const next = css.indexOf(rule, at + 1)
+      expect(next, rule).toBeGreaterThan(at)
+      at = next
+    }
+  })
+
+  it('keeps the chain for a condition CSS cannot select natively: a context value answers to its nearest provider', () => {
+    const faq = part('Faq')
+    expect(rules(faq)).toContain('--nt-toned-rule-')
+    expect(resolved.Faq.style).toEqual({})
   })
 })
