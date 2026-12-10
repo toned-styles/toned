@@ -21,6 +21,7 @@ const brand = defineSiteSystem({
   durations: { fast: 160, base: 320, slow: 640 },
   properties: { translate: ['0 -4px', '-50% 0'], visibility: ['hidden'] },
   parameters: { '--i': 'number', '--c': ['#46677A', '#8FAABA'] },
+  steps: [0.25, 3.5],
   animations: defineAnimations({
     fade: {
       keyframes: { from: { opacity: '0' }, to: { opacity: '1' } },
@@ -285,6 +286,24 @@ describe('declared properties', () => {
         properties: { display: ['contents'] },
       }),
     ).toThrow(/display is a site token/)
+  })
+})
+
+describe('steps', () => {
+  test('a brand adds the lengths the shared scale lacks', () => {
+    const tokens = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of ['width', 'gap', 'marginTop'])
+      expect(tokens[name]!.values).toEqual(
+        expect.arrayContaining([0.25, 3.5, 4]),
+      )
+    expect(run({ width: 0.25, gap: 3.5, marginTop: 3.5 })).toMatchObject({
+      width: '0.0625rem',
+      gap: '0.875rem',
+      marginTop: '0.875rem',
+    })
   })
 })
 

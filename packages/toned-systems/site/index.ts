@@ -151,6 +151,7 @@ export type SiteBrand<
   Variables extends readonly `--${string}`[] = [],
   Properties extends DeclaredProperties = {},
   Parameters extends DeclaredParameters = {},
+  Steps extends readonly number[] = [],
 > = {
   id: string
   colors: Colors
@@ -198,6 +199,12 @@ export type SiteBrand<
    * property, typed by its declaration, and keeps its name in the CSS.
    */
   parameters?: Parameters
+  /**
+   * Space steps the shared scale lacks, in the same unit (one step is 4px,
+   * `0.25rem`): `[0.25, 3.5]` adds 1px and 14px. They join every space,
+   * size and margin token, so a page's exact lengths stay exact.
+   */
+  steps?: Steps
 }
 
 /** A 1px solid rule on one side, or on every side, or none. */
@@ -232,6 +239,7 @@ export function defineSiteSystem<
   const Variables extends readonly `--${string}`[] = [],
   const Properties extends DeclaredProperties = {},
   const Parameters extends DeclaredParameters = {},
+  const Steps extends readonly number[] = [],
 >(
   brand: SiteBrand<
     Colors,
@@ -250,15 +258,16 @@ export function defineSiteSystem<
     Contexts,
     Variables,
     Properties,
-    Parameters
+    Parameters,
+    Steps
   >,
 ) {
   type Color = Colors[number]
   type Step = (typeof STEPS)[number]
-  type Space = Step | keyof Fluid | 'auto' | '100%'
+  type Space = Step | Steps[number] | keyof Fluid | 'auto' | '100%'
 
   const spaceValues = [
-    ...STEPS,
+    ...new Set([...STEPS, ...(brand.steps ?? [])]),
     ...keysOf(brand.fluid),
     'auto',
     '100%',
