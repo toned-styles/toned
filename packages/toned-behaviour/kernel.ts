@@ -64,6 +64,8 @@ export interface PartSpec<S, O, I extends string, P extends string> {
   readonly roleDescription?: string
   /** `roving` gives one item the tab stop; `self` makes the part focusable. */
   readonly focus?: FocusMode
+  /** The arrows that move a roving tab stop; horizontal unless set. */
+  readonly orientation?: 'horizontal' | 'vertical' | 'both'
   /** The part (the same item, for item parts) this one controls. */
   readonly controls?: P
   readonly labelledBy?: P
@@ -175,6 +177,8 @@ export interface BehaviourInstance<
   count(part: P, count: number): void
   /** Records the item that last had focus, so it keeps the tab stop. */
   focused(part: P, item: number): void
+  /** The advance period in milliseconds, or 0 for a behaviour time does not move. */
+  period(): number
   /** Lets time pass; a timed behaviour advances on its period while not held. */
   elapse(ms: number): void
   semantics(part: P, item?: number): PartSemantics
@@ -259,6 +263,8 @@ export function createBehaviour<
     return item === 0
   }
 
+  const period = () => Math.max(0, behaviour.advance?.every?.(options) ?? 0)
+
   const semantics = (part: P, item = 0): PartSemantics => {
     const found = spec(part)
     const aria: Partial<Record<AriaState, boolean | string>> = {}
@@ -338,11 +344,11 @@ export function createBehaviour<
       remembered.set(part, item)
       notify()
     },
+    period,
     elapse(ms) {
-      const period = behaviour.advance?.every?.(options) ?? 0
-      if (period <= 0 || holds.size > 0 || !behaviour.advance) return
+      if (!behaviour.advance || period() <= 0 || holds.size > 0) return
       waited += ms
-      if (waited >= period) dispatch(behaviour.advance.intent)
+      if (waited >= period()) dispatch(behaviour.advance.intent)
     },
     semantics,
     attributes: (part, item = 0) => toAttributes(semantics(part, item)),
