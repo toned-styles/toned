@@ -48,7 +48,7 @@ export const partPrefix = (system: { id?: string }) =>
   `${system.id ? `${system.id}--` : 'toned-'}_p`
 
 /** A compiled part's class: the prefix and the part's place in the build's
- *  sorted parts list. The CSS and the manifest come from one build, so a
+ *  parts list. The CSS and the manifest come from one build, so a
  *  page must load the CSS of the build that rendered it. */
 export const partClass = (prefix: string, index: number) =>
   `${prefix}${index.toString(36)}`
@@ -657,7 +657,10 @@ export function compileParts(
       }
     }
   }
-  const hashes = [...rules.keys()].sort()
+  // A part's class is its place in this list, so the order is free: the
+  // order the sheets render them in keeps like rules together, which
+  // compresses far better than a hash order.
+  const hashes = [...rules.keys()]
   return {
     hashes,
     css: hashes

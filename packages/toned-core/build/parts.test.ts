@@ -206,6 +206,13 @@ describe('a compiled part writes its conditions as native CSS', () => {
     expect(rules(part('Fade'))).toContain('rgb(from blue')
   })
 
+  it('numbers the parts in the order its sheets render them, so like rules sit together', () => {
+    const order = (
+      ['Root', 'Faq', 'Mark', 'Card', 'Wash', 'Tint'] as const
+    ).map((name) => parseInt(part(name).slice('nt--_p'.length), 36))
+    expect(order).toEqual([0, 1, 2, 3, 4, 5])
+  })
+
   it("writes a pseudo element's condition as a rule that sets the host's channel", () => {
     const mark = part('Mark')
     const self = `.${mark}.${mark}`
