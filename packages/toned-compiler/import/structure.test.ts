@@ -6,6 +6,7 @@ import { readDynamic } from './scripts.ts'
 import { parseSelectorList } from './selector.ts'
 import {
   buildSections,
+  builtCanMatch,
   mediaKeys,
   planRules,
   structuralSelector,
@@ -260,6 +261,70 @@ const c = document.createElement('i'); c.className = 'chip'; c.classList.toggle(
   expect(reasons['.gone']).toBe(
     'matches no element in the markup, and no script builds it: unused',
   )
+})
+
+test('a fragment a script builds into a container it reached by a loop, a callback or a mount function is placed there', () => {
+  const page = readPage(`<!doctype html><html><body>
+<a class="logo"><svg><use href="#mark"></use></svg></a>
+<div class="bars"><div class="track"></div></div>
+<figure data-chart=""></figure><figure data-lines=""></figure>
+<div class="scope"><div class="anns"></div></div>
+</body></html>`)
+  const inline = `
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)]
+const box = $('.bars')
+$$('.track', box).forEach(t => {
+  t.innerHTML = '<span class="fill"></span>'
+})
+function later() {
+  const t = performance.now()
+  return t
+}
+const scope = $('.scope'), anns = $('.anns', scope)
+anns.innerHTML = notes.map(n => \`<span class="ann">\${n}</span>\`).join('')
+`
+  const chart = `
+export function mountChart(el, opts = {}) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const g = document.createElementNS(svg.namespaceURI, 'g')
+  svg.appendChild(g)
+  el.appendChild(svg)
+  const label = document.createElement('div')
+  label.className = 'label'
+  el.appendChild(label)
+}
+for (const el of document.querySelectorAll('[data-chart]')) mountChart(el)
+`
+  const lines = `
+export function mountLines(host) {
+  const canvas = document.createElement('canvas')
+  host.appendChild(canvas)
+}
+export function mountAll(root = document) {
+  return [...root.querySelectorAll('[data-lines]')].map(el => mountLines(el))
+}
+`
+  // This page has no [data-absent]: what mounts there never lands.
+  const absent = `
+export function mountAbsent(el) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  el.append(svg)
+}
+document.querySelectorAll('[data-absent]').forEach(mountAbsent)
+`
+  const dynamic = readDynamic([inline, chart, lines, absent])
+  const can = (selector: string) => builtCanMatch(selector, dynamic, page.root)
+  expect(can('.track .fill')).toBe(true)
+  expect(can('.anns .ann')).toBe(true)
+  expect(can('[data-chart] svg g')).toBe(true)
+  expect(can('[data-chart] > .label')).toBe(true)
+  expect(can('[data-lines] canvas')).toBe(true)
+  // Nothing the scripts build lands in the logo, or as a child of the bars or the scope.
+  expect(can('.logo svg')).toBe(false)
+  expect(can('.logo g')).toBe(false)
+  expect(can('.logo canvas')).toBe(false)
+  expect(can('.bars > .fill')).toBe(false)
+  expect(can('.scope > .ann')).toBe(false)
 })
 
 test('an !important declaration takes part in the cascade above every normal one, inline styles too', () => {

@@ -247,9 +247,190 @@ const HTML_WRITE = /\.(inner|outer)HTML\s*\+?=(?!=)/g
 const CONSTRUCTION =
   /^(?:document\s*\.\s*createElement(?:NS)?\s*\((?:[^,()]*,\s*)?(['"`])([\w-]+)\1\s*\)|new\s+(Image|Audio|Option)\s*\([^()]*\))$/
 const QUERY_ALIAS =
-  /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*\(\s*([A-Za-z_$][\w$]*)[^()]*\)\s*=>\s*[\w$.]*\.querySelector\(\s*\2\s*\)/g
+  /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*\(\s*([A-Za-z_$][\w$]*)[^()]*\)\s*=>\s*(?:\[\s*\.\.\.\s*|Array\s*\.\s*from\s*\(\s*)?[\w$.]*\.querySelector(?:All)?\(\s*\2\s*\)/g
 const STRING = /(['"`])((?:\\.|(?!\1)[^\\])*)\1/gs
 const MARKUP = /<[a-zA-Z][\w-]*[\s>/]/
+const ITERATION = 'forEach|map|flatMap|filter|find|some|every'
+
+const escapeName = (name: string) => name.replace(/\$/g, '\\$')
+
+/** Selectors joined into one list, or undefined when any is unknown or there are none. */
+const join = (selectors: (string | undefined)[]): string | undefined =>
+  selectors.length && selectors.every(Boolean)
+    ? [...new Set(selectors)].join(', ')
+    : undefined
+
+/** An expression a name is bound to, and where it is. */
+type Bound = { text: string; at: number }
+
+/**
+ * A binding of a name: the block or construct that scopes it (inner ones
+ * start later), the range it is visible in, and the values it may hold.
+ */
+type Candidate = {
+  scope: number
+  start: number
+  end: number
+  values: (Bound | undefined)[]
+}
+
+/**
+ * Where a script's names are bound, by scope. A name used at a place is bound
+ * by the innermost declaration around it: a `const`, `let` or assignment in an
+ * enclosing block, a loop over a query, a callback of an iteration over one,
+ * or a parameter of a function, bound at its calls.
+ */
+class Scopes {
+  /** Each `{…}` block, as the index of its braces. */
+  private readonly blocks: [number, number][] = []
+
+  constructor(private readonly code: string) {
+    const open: number[] = []
+    for (let i = 0; i < code.length; i++) {
+      const c = code[i]!
+      if (c === "'" || c === '"' || c === '`') i = skipString(code, i)
+      else if (c === '{') open.push(i)
+      else if (c === '}') {
+        const start = open.pop()
+        if (start !== undefined) this.blocks.push([start, i])
+      }
+    }
+  }
+
+  /** The block around `at`: its braces, or the whole script. */
+  private blockAround(at: number): [number, number] {
+    let found: [number, number] = [-1, this.code.length]
+    for (const block of this.blocks)
+      if (block[0] < at && at < block[1] && block[0] > found[0]) found = block
+    return found
+  }
+
+  /** The end of the statement or block that starts at `from`. */
+  private bodyEnd(from: number): number {
+    const start = from + (/^\s*/.exec(this.code.slice(from))?.[0].length ?? 0)
+    if (this.code[start] === '{') {
+      const end = closing(this.code, start)
+      return end < 0 ? this.code.length : end
+    }
+    return expressionEnd(this.code, start)
+  }
+
+  /**
+   * The expressions `name` may hold at `at`, from its innermost binding; an
+   * undefined entry is one the import cannot follow.
+   */
+  bindingsAt(name: string, at: number): (Bound | undefined)[] {
+    const candidates: Candidate[] = []
+    const code = this.code
+    const escaped = escapeName(name)
+    for (const match of code.matchAll(
+      new RegExp(`(?<![\\w$.])${escaped}\\s*=(?![=>])`, 'g'),
+    )) {
+      const from = match.index + match[0].length
+      const [scope, end] = this.blockAround(match.index)
+      const text = code.slice(from, expressionEnd(code, from)).trim()
+      candidates.push({
+        scope,
+        start: match.index,
+        end,
+        values: [{ text, at: from }],
+      })
+    }
+    for (const match of code.matchAll(
+      new RegExp(
+        `\\.\\s*(?:${ITERATION})\\s*\\(\\s*(?:async\\s+)?(?:\\(\\s*)?${escaped}\\s*(?:[,)]|=>)`,
+        'g',
+      ),
+    )) {
+      const open = code.indexOf('(', match.index)
+      const end = closing(code, open)
+      const receiver = code.slice(receiverStart(code, match.index), match.index)
+      candidates.push({
+        scope: match.index,
+        start: match.index,
+        end: end < 0 ? code.length : end,
+        values: [{ text: receiver, at: match.index }],
+      })
+    }
+    for (const match of code.matchAll(
+      new RegExp(
+        `for\\s*\\(\\s*(?:const|let|var)\\s+${escaped}\\s+of\\s+`,
+        'g',
+      ),
+    )) {
+      const open = code.indexOf('(', match.index)
+      const close = closing(code, open)
+      if (close < 0) continue
+      const text = code.slice(match.index + match[0].length, close).trim()
+      candidates.push({
+        scope: match.index,
+        start: match.index,
+        end: this.bodyEnd(close + 1),
+        values: [{ text, at: match.index }],
+      })
+    }
+    for (const fn of this.functionsWith(name)) candidates.push(fn)
+    const around = candidates.filter((c) => c.start <= at && at <= c.end)
+    if (!around.length) return []
+    // Every assignment in the innermost binding's block counts.
+    const innermost = Math.max(...around.map((c) => c.scope))
+    return around.filter((c) => c.scope === innermost).flatMap((c) => c.values)
+  }
+
+  /** Functions with `name` as a parameter: its body, and what each call passes. */
+  private functionsWith(name: string): Candidate[] {
+    const code = this.code
+    const found: Candidate[] = []
+    const DECLARATION =
+      /(?:function\s*([A-Za-z_$][\w$]*)?\s*\(([^()]*)\)\s*\{|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\s*\(([^()]*)\)\s*\{|\(([^()]*)\)\s*=>|([A-Za-z_$][\w$]*)\s*=>))/g
+    for (const match of code.matchAll(DECLARATION)) {
+      const fn = match[1] ?? match[3]
+      const params = (match[2] ?? match[4] ?? match[5] ?? match[6] ?? '')
+        .split(',')
+        .map((param) => param.split('=')[0]!.trim())
+      const index = params.indexOf(name)
+      if (index < 0) continue
+      const after = match.index + match[0].length
+      const end =
+        code[after - 1] === '{' ? closing(code, after - 1) : this.bodyEnd(after)
+      const values: (Bound | undefined)[] = []
+      if (fn) {
+        for (const call of code.matchAll(
+          new RegExp(`(?<![\\w$.]|function\\s)${escapeName(fn)}\\s*\\(`, 'g'),
+        )) {
+          if (call.index >= match.index && call.index < after) continue
+          const open = call.index + call[0].length - 1
+          const close = closing(code, open)
+          if (close < 0) {
+            values.push(undefined)
+            continue
+          }
+          const arg = splitArgs(code.slice(open + 1, close))[index]
+          values.push(arg ? { text: arg, at: call.index } : undefined)
+        }
+        // `query.forEach(mount)` passes each element as the first argument.
+        if (index === 0)
+          for (const pass of code.matchAll(
+            new RegExp(
+              `\\.\\s*(?:${ITERATION})\\s*\\(\\s*${escapeName(fn)}\\s*\\)`,
+              'g',
+            ),
+          ))
+            values.push({
+              text: code.slice(receiverStart(code, pass.index), pass.index),
+              at: pass.index,
+            })
+      }
+      found.push({
+        scope: match.index,
+        start: match.index,
+        end: end < 0 ? code.length : end,
+        values: values.length ? values : [undefined],
+      })
+    }
+    return found
+  }
+}
 
 /** The end of the expression that starts at `from`: the end of its statement or list item. */
 const expressionEnd = (code: string, from: number): number => {
@@ -298,10 +479,12 @@ const markupOf = (text: string): string =>
 /**
  * Where a script puts the elements it builds: markup written through
  * `innerHTML`, `outerHTML` or `insertAdjacentHTML`, and elements it constructs
- * and inserts. A container is followed when the script selects it with
- * `querySelector`, `getElementById` or a one-argument alias of them, directly
- * or through a variable bound only to such selections. Markup in any other
- * string may go anywhere.
+ * and inserts, nested elements inside their built parent. A container is
+ * followed when the script selects it with `querySelector(All)`,
+ * `getElementById` or an alias of them, directly or through what the name
+ * holds where it is used: a variable bound to such selections, a loop or
+ * iteration callback over them, or a function parameter given them at every
+ * call site. Markup in any other string may go anywhere.
  */
 function readPlaces(code: string, places: BuiltPlaces): void {
   const aliases = [...code.matchAll(QUERY_ALIAS)].map((match) => match[1]!)
@@ -314,11 +497,18 @@ function readPlaces(code: string, places: BuiltPlaces): void {
       return code.slice(from, expressionEnd(code, from)).trim()
     })
   }
+  // A query on any root, or through an alias with a root argument, selects a
+  // subset of what the selector matches in the document: placing a fragment in
+  // every element the selector matches only keeps more rules.
+  const query = new RegExp(
+    `^(?:[\\w$.]*\\.\\s*querySelector(?:All)?${aliases.map((alias) => `|${alias.replace(/\$/g, '\\$')}`).join('')})\\s*\\(\\s*(['"\`])([^'"\`$]+)\\1\\s*(?:,[^()]*)?\\)$`,
+  )
   const direct = (text: string): string | undefined => {
-    const query = new RegExp(
-      `^(?:document\\s*\\.\\s*querySelector${aliases.map((alias) => `|${alias.replace(/\$/g, '\\$')}`).join('')})\\s*\\(\\s*(['"\`])([^'"\`$]+)\\1\\s*\\)$`,
-    ).exec(text)
-    if (query) return query[2]
+    const spread =
+      /^(?:\[\s*\.\.\.([^]*)\]|Array\s*\.\s*from\s*\(([^]*)\))$/.exec(text)
+    if (spread) return direct((spread[1] ?? spread[2]!).trim())
+    const found = query.exec(text)
+    if (found) return found[2]
     const id =
       /^document\s*\.\s*getElementById\s*\(\s*(['"`])([\w-]+)\1\s*\)$/.exec(
         text,
@@ -328,13 +518,28 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     if (root) return root[1] === 'body' ? 'body' : 'html'
     return undefined
   }
-  const selectorOf = (receiver: string): string | undefined => {
+  const scopes = new Scopes(code)
+  /** The selector of what `receiver` holds at `at`, or undefined where the import cannot follow. */
+  const selectorOf = (
+    receiver: string,
+    at: number,
+    seen: ReadonlySet<string> = new Set(),
+  ): string | undefined => {
     const text = receiver.trim()
     if (!/^[A-Za-z_$][\w$]*$/.test(text)) return direct(text)
-    const bound = bindings(text).map(direct)
-    return bound.length && bound.every(Boolean) ? bound.join(', ') : undefined
+    const key = `${text}@${at}`
+    if (seen.has(key)) return undefined
+    const next = new Set([...seen, key])
+    return join(
+      scopes
+        .bindingsAt(text, at)
+        .map((value) => value && selectorOf(value.text, value.at, next)),
+    )
   }
-  const built = new Map<string, { tags: Set<string>; inner: string[] }>()
+  const built = new Map<
+    string,
+    { tags: Set<string>; inner: string[]; children: string[] }
+  >()
   const constructed = (name: string) => {
     const known = built.get(name)
     if (known) return known
@@ -345,7 +550,7 @@ function readPlaces(code: string, places: BuiltPlaces): void {
       if (match) tags.add(match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!)
     }
     if (!tags.size) return undefined
-    const entry = { tags, inner: [] as string[] }
+    const entry = { tags, inner: [] as string[], children: [] as string[] }
     built.set(name, entry)
     return entry
   }
@@ -363,7 +568,12 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     if (!MARKUP.test(html)) return
     const into = constructed(receiver.trim())
     if (into && !beside) into.inner.push(html)
-    else places.fragments.push({ html, into: selectorOf(receiver), beside })
+    else
+      places.fragments.push({
+        html,
+        into: selectorOf(receiver, from),
+        beside,
+      })
   }
   for (const match of code.matchAll(HTML_WRITE)) {
     const receiver = code.slice(receiverStart(code, match.index), match.index)
@@ -387,16 +597,22 @@ function readPlaces(code: string, places: BuiltPlaces): void {
       )
       continue
     }
+    const parent = beside ? undefined : constructed(receiver.trim())
     for (const arg of match[1] === 'insertBefore' ? args.slice(0, 1) : args) {
       if (!constructed(arg)) continue
-      const into = selectorOf(receiver)
+      // An element put in one the script built goes where that one goes.
+      if (parent) {
+        parent.children.push(arg)
+        continue
+      }
+      const into = selectorOf(receiver, match.index)
       placements.set(arg, [
         ...(placements.get(arg) ?? []),
         into === undefined ? undefined : { into, beside },
       ])
     }
   }
-  for (const [name, entry] of built) {
+  const classesOf = (name: string) => {
     const classNames = new Set<string>()
     const escaped = name.replace(/\$/g, '\\$')
     for (const match of code.matchAll(
@@ -412,10 +628,31 @@ function readPlaces(code: string, places: BuiltPlaces): void {
         for (const word of string[2]!.split(/\s+/))
           if (/^-?[_a-zA-Z][\w-]*$/.test(word)) classNames.add(word)
     }
-    const where = placements.get(name) ?? [undefined]
+    return classNames
+  }
+  /** A built element's markup, one per tag it may have, with what the script puts in it. */
+  const htmlOf = (
+    name: string,
+    seen: ReadonlySet<string> = new Set(),
+  ): string[] => {
+    const entry = built.get(name)
+    if (!entry || seen.has(name)) return []
+    const next = new Set([...seen, name])
+    const classNames = classesOf(name)
+    const inner = [
+      ...entry.inner,
+      ...entry.children.flatMap((child) => htmlOf(child, next)),
+    ].join('')
+    return [...entry.tags].map(
+      (tag) =>
+        `<${tag}${classNames.size ? ` class="${[...classNames].join(' ')}"` : ''}>${inner}</${tag}>`,
+    )
+  }
+  const nested = new Set([...built.values()].flatMap((entry) => entry.children))
+  for (const name of built.keys()) {
+    const where = placements.get(name) ?? (nested.has(name) ? [] : [undefined])
     const anywhere = where.includes(undefined)
-    for (const tag of entry.tags) {
-      const html = `<${tag}${classNames.size ? ` class="${[...classNames].join(' ')}"` : ''}>${entry.inner.join('')}</${tag}>`
+    for (const html of htmlOf(name)) {
       if (anywhere) places.fragments.push({ html })
       else for (const place of where) places.fragments.push({ html, ...place })
     }

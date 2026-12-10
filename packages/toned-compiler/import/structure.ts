@@ -233,13 +233,39 @@ const fragmentElements = (html: string, parent?: HtmlElement) => {
   return elements
 }
 
+/** Whether a selector names a class a script may add at runtime. */
+const namesAddedClass = (
+  selectors: string | undefined,
+  anyClasses: ReadonlySet<string>,
+) =>
+  !!selectors &&
+  parseSelectorList(selectors).some((selector) =>
+    selector.compounds.some((compound) =>
+      compound.simples.some(
+        (simple) => simple.kind === 'class' && anyClasses.has(simple.name),
+      ),
+    ),
+  )
+
 const fragmentsOf = new WeakMap<BuiltPlaces, Fragment[]>()
 
-/** Each built fragment's elements, in every place the script puts it. */
-function placedFragments(places: BuiltPlaces, root: HtmlElement): Fragment[] {
+/**
+ * Each built fragment's elements, in every place the script puts it. A
+ * container selector that matches nothing in the page, and names no class a
+ * script may add, places its fragment nowhere: there is no element to insert
+ * it into. A `<script>` or `<style>` a script builds carries nothing a style
+ * rule could match.
+ */
+function placedFragments(
+  places: BuiltPlaces,
+  root: HtmlElement,
+  anyClasses: ReadonlySet<string>,
+): Fragment[] {
   const known = fragmentsOf.get(places)
   if (known) return known
   const page = [...walk(root)]
+  const styled = (element: HtmlElement) =>
+    element.tag !== 'script' && element.tag !== 'style'
   const fragments = places.fragments.map((place): Fragment => {
     const matches = place.into ? compileMatcher(place.into) : undefined
     const containers = matches
@@ -249,12 +275,21 @@ function placedFragments(places: BuiltPlaces, root: HtmlElement): Fragment[] {
             place.beside ? (element.parent ? [element.parent] : []) : [element],
           )
       : []
+    if (
+      matches &&
+      !containers.length &&
+      !namesAddedClass(place.into, anyClasses)
+    )
+      return { elements: [], anchored: true }
     if (!containers.length || containers.length > PLACED_CONTAINERS)
-      return { elements: fragmentElements(place.html), anchored: false }
+      return {
+        elements: fragmentElements(place.html).filter(styled),
+        anchored: false,
+      }
     return {
-      elements: containers.flatMap((container) =>
-        fragmentElements(place.html, container),
-      ),
+      elements: containers
+        .flatMap((container) => fragmentElements(place.html, container))
+        .filter(styled),
       anchored: true,
     }
   })
@@ -314,7 +349,7 @@ export function builtCanMatch(
   const places = dynamic.placed
   if (!places) return scriptBuildsSubject(selectors, dynamic.built)
   const anyClasses = new Set([...places.anyClasses, ...dynamic.stateClasses])
-  const fragments = placedFragments(places, root)
+  const fragments = placedFragments(places, root, anyClasses)
   return parseSelectorList(selectors)
     .flatMap(expandIs)
     .some((selector) => {

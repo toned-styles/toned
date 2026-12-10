@@ -201,7 +201,7 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
   structural rule still reads, or a script lists or writes, is the element's
   `className`, which toned composes into the part's own. A class a script only
   selects is a hook, not a class: the element carries it as `data-hook` (`<S.Card
-  data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
+data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   no stylesheet can reach it. A hook named in script text the import cannot
   read as a selector is listed in the report. Elements that differ only by the custom
   properties their style attributes set (`style="--k:3"` on each frame of a
@@ -214,7 +214,11 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
   `Body` parts on its own `<html>` and `<body>`. A value with no token outcome
   stops the import with its section, part and key.
 - `structural.css`: rules with no toned form, each with the reason and its
-  source line.
+  source line. A rule whose subject a script builds stays structural only when
+  a built element can match it where the script puts it: the import follows
+  each built fragment into the containers the script selects (through
+  variables, loops, iteration callbacks and mount functions), and a fragment
+  whose container is in no page goes nowhere.
 - `page.tsx`: the page's sections in body order, inside the page's own
   `<main>`.
 - `head.ts`: the head as data in a router's head shape: `<html>` and `<body>`
