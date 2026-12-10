@@ -611,12 +611,12 @@ document.querySelector('.nav').insertAdjacentHTML('beforeend', '<i class="made">
 </body></html>`,
     readAsset: (href) =>
       href === '/orb.js'
-        ? "el.className = 'orb'\ndocument.querySelector('.dot')\ndocument.querySelector('.made')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n"
+        ? "el.className = 'orb'\ndocument.querySelector('.dot')\ndocument.querySelector('.made')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\nel.className = 'made'\n"
         : undefined,
     classPrefix: 'hq-',
   })
-  // A script selects the built .made, so it is no part: the rule for it
-  // keeps .nav a class, and that class takes the prefix.
+  // A script both selects and sets the built .made, so it is no part: the
+  // rule for it keeps .nav a class, and that class takes the prefix.
   expect(files['nav.tsx']).toContain('className="hq-nav"')
   expect(files['structural.css']).toMatch(/\.hq-nav\b[^{]*\.made\b/)
   expect(files['effects.js']).toContain("querySelector('.hq-nav')")
@@ -628,7 +628,7 @@ document.querySelector('.nav').insertAdjacentHTML('beforeend', '<i class="made">
   // The orb is the script's own class, styled by the script and the page's CSS
   // alike: it keeps its name everywhere.
   expect(files['public/orb.js']).toBe(
-    "el.className = 'orb'\ndocument.querySelector('[data-hook~=dot]')\ndocument.querySelector('.made')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n",
+    "el.className = 'orb'\ndocument.querySelector('[data-hook~=dot]')\ndocument.querySelector('.made')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\nel.className = 'made'\n",
   )
   // A hook in text the import cannot read as a selector is listed.
   expect(report.scripts.unrewritten).toContainEqual({
@@ -1347,4 +1347,44 @@ document.querySelector('.opts').innerHTML = \`<input type="radio" ${attrs}>\`
   )
   const classed = page("${on ? ' class=\"' + cls + '\"' : ''}")
   expect(classed['structural.css']).toMatch(/\.opts[^{]* input \{/)
+})
+
+test('a built element whose class a script selects is a part, and carries the name as a hook the script selects instead', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.scope { position: relative }
+.scope .ann { position: absolute; opacity: 0 }
+.scope .ann[data-on] { opacity: 1 }
+.opt .box { width: 10px }
+</style></head><body>
+<section class="hero"><div class="scope" id="scope"></div>
+<label class="opt"><span class="box"></span></label><div id="opts"></div></section>
+<script>
+const s = document.querySelector('#scope')
+s.innerHTML = '<span class="ann">a</span>'
+requestAnimationFrame(() => s.querySelectorAll('.ann').forEach((a) => a.toggleAttribute('data-on', true)))
+document.querySelector('#opts').innerHTML = '<label class="opt"><span class="box"></span></label>'
+console.log(document.querySelectorAll('.box').length)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/\.ann|\.box|toned-built/)
+  const built = files['built.styles.ts']!
+  expect(built).toMatch(/Ann: \{/)
+  expect(built).toMatch(/Box: \{/)
+  const effects = files['effects.js']!
+  expect(effects).toContain(
+    `'<span class="' + tonedBuilt('ann') + '" data-hook="ann">a</span>'`,
+  )
+  expect(effects).toContain(`querySelectorAll('[data-hook~=ann]')`)
+  expect(effects).toContain(
+    `<span class="' + tonedBuilt('box') + '" data-hook="box"></span>`,
+  )
+  expect(effects).toContain(`querySelectorAll('[data-hook~=box]')`)
+  // The page's own box carries the same hook, and no class.
+  const hero = files['hero.tsx']!
+  expect(hero).toMatch(/data-hook="box"/)
+  expect(hero).not.toMatch(/className="[^"]*box/)
 })

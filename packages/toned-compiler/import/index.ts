@@ -53,6 +53,7 @@ import {
   rewriteScript,
   builtClassValues,
   scriptSelectedClasses,
+  scriptListedClasses,
   writeBuiltClasses,
   unsureBuiltTags,
   scriptClassReferences,
@@ -536,10 +537,19 @@ function builtParts(
       .filter(kept)
       .flatMap((script) => [...builtClassValues(script.text)]),
   )
+  // A name a script only selects goes on as a hook, and one it only sets is
+  // the part's class; one it both sets and selects must stay a class, and
+  // then the value is no part.
+  const texts = [...inlineScripts, ...external].flatMap((script) =>
+    script.text ? [script.text] : [],
+  )
+  const listedNames = new Set(
+    texts.flatMap((text) => [...scriptListedClasses(text)]),
+  )
   const read = new Set(
-    [...inlineScripts, ...external].flatMap((script) =>
-      script.text ? [...scriptSelectedClasses(script.text)] : [],
-    ),
+    texts
+      .flatMap((text) => [...scriptSelectedClasses(text)])
+      .filter((name) => listedNames.has(name)),
   )
   // A tag without a class is keyed `<tag>`: the script writes a class into
   // every such tag, so each must be one the import can write and place.
@@ -849,25 +859,6 @@ export function emitPage(
         for (const compound of complex.compounds)
           for (const simple of compound.simples)
             if (simple.kind === 'class') keptClasses.add(simple.name)
-  // A script writes a built part's class as the server publishes it, beside
-  // any class of its value a rule above still reads.
-  const builtKeys = new Set(parted.values())
-  if (builtKeys.size) {
-    const parts = new Map(
-      [...builtKeys].map((key) => [
-        key,
-        key
-          .split(' ')
-          .filter((name) => keptClasses.has(name))
-          .join(' '),
-      ]),
-    )
-    for (const effect of effects)
-      if (effect.code && !effect.skipped)
-        effect.code = writeBuiltClasses(effect.code, parts)
-    for (const [src, code] of externalCode)
-      externalCode.set(src, writeBuiltClasses(code, parts))
-  }
   const references = scriptClassReferences(scriptText)
   const markupClasses = new Set(scope.flatMap((element) => classes(element)))
   // A class no kept rule reads and a script only selects is a hook: the
@@ -881,6 +872,53 @@ export function emitPage(
         !dynamic.stateClasses.has(name),
     ),
   )
+  // A built part's name a script selects is a hook too, when every value the
+  // scripts write it in is a part's: the parts carry it as the hook.
+  const builtKeys = new Set(parted.values())
+  const looseNames = new Set(
+    [...builtClassValues(scriptText)]
+      .filter((value) => !builtKeys.has(value))
+      .flatMap((value) => value.split(' ')),
+  )
+  const listed = scriptListedClasses(scriptText)
+  const scriptSelected = scriptSelectedClasses(scriptText)
+  for (const key of builtKeys)
+    for (const name of key.startsWith('<') ? [] : key.split(' '))
+      if (
+        scriptSelected.has(name) &&
+        !keptClasses.has(name) &&
+        !looseNames.has(name) &&
+        !listed.has(name) &&
+        !dynamic.stateClasses.has(name)
+      )
+        hookClasses.add(name)
+  // A script writes a built part's class as the server publishes it, beside
+  // any class of its value a rule above still reads.
+  if (builtKeys.size) {
+    const names = (key: string) => (key.startsWith('<') ? [] : key.split(' '))
+    const parts = new Map(
+      [...builtKeys].map((key) => [
+        key,
+        {
+          kept: names(key)
+            .filter(
+              (name) =>
+                keptClasses.has(name) ||
+                (scriptSelected.has(name) && !hookClasses.has(name)),
+            )
+            .join(' '),
+          hooks: names(key)
+            .filter((name) => hookClasses.has(name))
+            .join(' '),
+        },
+      ]),
+    )
+    for (const effect of effects)
+      if (effect.code && !effect.skipped)
+        effect.code = writeBuiltClasses(effect.code, parts)
+    for (const [src, code] of externalCode)
+      externalCode.set(src, writeBuiltClasses(code, parts))
+  }
   for (const name of markupClasses)
     if (references.has(name) && !hookClasses.has(name)) keptClasses.add(name)
   for (const name of dynamic.stateClasses) keptClasses.delete(name)

@@ -1150,6 +1150,14 @@ function classPlaces(code: string): Place[] {
 export const scriptClassReferences = (code: string): Set<string> =>
   new Set(classPlaces(code).map((place) => place.name))
 
+/** The class names a script sets, lists or tests through `className` or `classList`. */
+export const scriptListedClasses = (code: string): Set<string> =>
+  new Set(
+    classPlaces(code)
+      .filter((place) => place.kind === 'list')
+      .map((place) => place.name),
+  )
+
 /**
  * The class names a script reads only through selectors: it never sets them,
  * lists them or writes them into markup it builds.
@@ -1212,6 +1220,8 @@ type ClassValue = {
   value: string
   /** The quote of the literal holding it. */
   quote: string
+  /** A `class="…"` attribute in markup, not a `className` value. */
+  attribute?: boolean
   /**
    * A tag that has no class: `value` is `<tag>`, and the class is written
    * after the tag name (`start`). `unsure` when the tag is not whole in its
@@ -1298,6 +1308,8 @@ function classValues(code: string, offset = 0): ClassValue[] {
         match[1]!.length -
         match[2]!.length
       push(start, code.slice(start, start + match[2]!.length), quote)
+      const last = found.at(-1)
+      if (last?.start === offset + start) last.attribute = true
     }
     if (quote !== '`') continue
     for (let i = 0; i < literal.text.length; i++) {
@@ -1363,13 +1375,15 @@ const BUILT_READER =
  */
 export function writeBuiltClasses(
   code: string,
-  parts: ReadonlyMap<string, string>,
+  parts: ReadonlyMap<string, string | { kept: string; hooks: string }>,
 ): string {
   let out = ''
   let at = 0
   for (const place of classValues(code)) {
-    const kept = parts.get(place.value)
-    if (kept === undefined || place.tag === 'unsure') continue
+    const part = parts.get(place.value)
+    if (part === undefined || place.tag === 'unsure') continue
+    const { kept, hooks } =
+      typeof part === 'string' ? { kept: part, hooks: '' } : part
     const read = `tonedBuilt(${JSON.stringify(place.value).replace(/^"|"$/g, "'")})`
     const attribute = place.quote === '"' ? "'" : '"'
     const value = place.tag
@@ -1381,6 +1395,12 @@ export function writeBuiltClasses(
         : `${kept ? `${kept} ` : ''}${place.quote} + ${read} + ${place.quote}`
     out += code.slice(at, place.start) + value
     at = place.end
+    // A name a script selects goes on as the hook it selects instead.
+    if (hooks && place.attribute) {
+      const close = code[at] === '\\' ? 2 : 1
+      const quote = code.slice(at, at + close)
+      out += `${quote} data-hook=${quote}${hooks}`
+    }
   }
   if (!at) return code
   return BUILT_READER + out + code.slice(at)
