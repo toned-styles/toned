@@ -487,13 +487,19 @@ function unread(style: Record<string, unknown>): string[] {
  * part sets to a number no condition changes computes to that mix, so the
  * rule writes the mix once and drops the parameter nothing else reads.
  */
+/** A part's rules before they are named: its base declarations, then each
+ *  condition's, in the order the chain read them. */
+type PartRules = {
+  body: string
+  conditions: { at: readonly string[]; where: string; body: string }[]
+}
+
 function partRules(
   style: Style,
-  selector: string,
   toggles: ReadonlyMap<string, Native>,
   carried = '',
   known = false,
-): string {
+): PartRules {
   const base: Record<string, unknown> = { ...style }
   const links: Link[] = []
   for (const [field, value] of Object.entries(style)) {
@@ -590,7 +596,10 @@ function partRules(
     )
       delete base[field]
   }
-  let css = `${selector}{${[body, declarations(base)].filter(Boolean).join(';')}}`
+  const out: PartRules = {
+    body: [body, declarations(base)].filter(Boolean).join(';'),
+    conditions: [],
+  }
   links.sort((a, b) => a.order - b.order)
   const key = (native: Native) => JSON.stringify(native)
   for (let index = 0; index < links.length;) {
@@ -602,13 +611,65 @@ function partRules(
       index++
     )
       group[links[index]!.field] = links[index]!.value
-    const where = native.where.map((item) => `:where(${item})`).join('')
-    css += native.at.reduceRight(
-      (rule, at) => `${at}{${rule}}`,
-      `${selector}${where}{${declarations(group)}}`,
-    )
+    out.conditions.push({
+      at: native.at,
+      where: native.where.map((item) => `:where(${item})`).join(''),
+      body: declarations(group),
+    })
   }
-  return css
+  return out
+}
+
+/** Writes the parts' rules, one rule for the parts that share it. Every
+ *  element carries one part class, so only a part's own rules ever meet on
+ *  an element: a shared rule names each part in a doubled `:is()`, which
+ *  keeps the specificity the doubled class had, and a part's conditions
+ *  keep their order after its base rule. */
+function writeParts(names: readonly string[], parts: readonly PartRules[]) {
+  const selector = (members: readonly string[]) => {
+    const one = members.length === 1 ? members[0]! : `:is(${members.join(',')})`
+    return `${one}${one}`
+  }
+  const bases = new Map<string, string[]>()
+  type Group = {
+    at: readonly string[]
+    where: string
+    body: string
+    members: string[]
+  }
+  const groups: Group[] = []
+  const open = new Map<string, number[]>()
+  parts.forEach((part, index) => {
+    const name = names[index]!
+    const base = bases.get(part.body) ?? []
+    base.push(name)
+    bases.set(part.body, base)
+    let last = -1
+    for (const condition of part.conditions) {
+      const key = JSON.stringify([
+        condition.at,
+        condition.where,
+        condition.body,
+      ])
+      const found = open.get(key)?.find((at) => at > last)
+      if (found === undefined) {
+        last = groups.push({ ...condition, members: [name] }) - 1
+        open.set(key, [...(open.get(key) ?? []), last])
+      } else {
+        groups[found]!.members.push(name)
+        last = found
+      }
+    }
+  })
+  return [
+    ...[...bases].map(([body, members]) => `${selector(members)}{${body}}`),
+    ...groups.map(({ at, where, body, members }) =>
+      at.reduceRight(
+        (rule, wrap) => `${wrap}{${rule}}`,
+        `${selector(members)}${where}{${body}}`,
+      ),
+    ),
+  ].join('\n')
 }
 
 function* variantAxes(
@@ -736,13 +797,13 @@ export function compileParts(
   const hashes = [...rules.keys()]
   return {
     hashes,
-    css: hashes
-      .map((hash, index) => {
+    css: writeParts(
+      hashes.map((_, index) => `.${partClass(prefix, index)}`),
+      hashes.map((hash) => {
         const { style, body, known } = rules.get(hash)!
-        const name = `.${partClass(prefix, index)}`
-        return partRules(style, `${name}${name}`, toggles, body, known)
-      })
-      .join('\n'),
+        return partRules(style, toggles, body, known)
+      }),
+    ),
     carried: carriedClasses,
     loose,
     capped,

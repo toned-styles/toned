@@ -6,6 +6,20 @@ import type { Variants } from '../types/index.ts'
 import { buildStyles } from './index.ts'
 import { foldableAtoms } from './parts.ts'
 
+/** The rules that reach one part, a rule it shares read as its own. */
+function ownRules(css: string, name: string): string {
+  const self = `.${name}.${name}`
+  return css
+    .split('\n')
+    .map((line) =>
+      line.replace(/:is\(([^()]*)\):is\(\1\)/g, (whole, members: string) =>
+        members.split(',').includes(`.${name}`) ? self : whole,
+      ),
+    )
+    .filter((line) => line.includes(self))
+    .join('\n')
+}
+
 const ui = defineSystem({
   id: 'pt',
   tokens: {
@@ -49,8 +63,13 @@ describe('a subset build compiles each part style its sheets render', () => {
       .resolve(card)
       .Label.className!.split(' ')
       .filter((c) => c.startsWith('pt--_p'))
-    const rule = subset.css.indexOf(`.${name}.${name}{opacity:1}`)
-    expect(rule).toBeGreaterThan(subset.css.indexOf('.pt--opacity_1{'))
+    const lines = subset.css.split('\n')
+    const rule = lines.findIndex((line) =>
+      ownRules(line, name!).includes(`.${name}.${name}{opacity:1}`),
+    )
+    expect(rule).toBeGreaterThan(
+      lines.findIndex((line) => line.includes('.pt--opacity_1{')),
+    )
     expect(full.css).not.toContain('.pt--_p')
   })
 
@@ -64,7 +83,7 @@ describe('a subset build compiles each part style its sheets render', () => {
           .split(' ')
           .filter((name) => !before[part].className?.split(' ').includes(name))
         expect(added).toMatch(/^pt--_p[0-9a-z]+$/)
-        expect(subset.css).toContain(`.${added}.${added}{`)
+        expect(ownRules(subset.css, added!)).toContain(`.${added}.${added}{`)
       }
       expect(after.Root).toEqual(before.Root)
     }
@@ -73,7 +92,8 @@ describe('a subset build compiles each part style its sheets render', () => {
   it('names each part by its place in the parts list, so the class stays short', () => {
     const parts = subset.manifest.subset?.parts ?? []
     const names = parts.map((_, i) => `pt--_p${i.toString(36)}`)
-    for (const name of names) expect(subset.css).toContain(`.${name}.${name}{`)
+    for (const name of names)
+      expect(ownRules(subset.css, name)).toContain(`.${name}.${name}{`)
     for (const hash of parts) expect(subset.css).not.toContain(hash)
     const label = compiled.resolve(card).Label.className!.split(' ')
     expect(names).toContain(label.find((c) => c.startsWith('pt--_p')))
@@ -150,11 +170,7 @@ describe('a compiled part writes its conditions as native CSS', () => {
   const part = (
     name: 'Root' | 'Faq' | 'Mark' | 'Card' | 'Wash' | 'Tint' | 'Glow' | 'Fade',
   ) => resolved[name].className!.split(' ').find((c) => c.startsWith('nt--_p'))!
-  const rules = (name: string) =>
-    subset.css
-      .split('\n')
-      .filter((line) => line.includes(`.${name}.${name}`))
-      .join('\n')
+  const rules = (name: string) => ownRules(subset.css, name)
 
   it('writes each condition as a rule after the base declarations, in the order the chain read them', () => {
     const root = part('Root')
@@ -391,5 +407,66 @@ describe('a part whose style sets a property and its prefixed alias', () => {
     const css = buildStyles(glass).css
     expect(css).toContain('-webkit-backdrop-filter:none;backdrop-filter:none')
     expect(css).not.toContain('backdrop-filter:none;-webkit-backdrop-filter')
+  })
+})
+
+describe('parts that share a condition', () => {
+  const sh = defineSystem({
+    id: 'sh',
+    tokens: {
+      opacity: defineToken({
+        values: [0, 0.5, 1],
+        resolve: (opacity: number) => ({ opacity }),
+      }),
+      gap: defineToken({
+        values: [0, 4, 12],
+        resolve: (gap: number) => ({ gap }),
+      }),
+    },
+    conditions: {
+      media: { md: 768 },
+      states: { on: '[data-on]', off: '[data-off]' },
+    },
+  })
+  const sheet = sh.stylesheet({
+    A: { gap: 0, opacity: 0, ':on': { opacity: 1 }, '@md': { gap: 12 } },
+    B: { gap: 4, opacity: 0, ':on': { opacity: 1 }, '@md': { gap: 12 } },
+    C: { gap: 12, ':on': { opacity: 1 }, ':off': { opacity: 0.5 } },
+    D: { gap: 0, ':off': { opacity: 0.5 }, ':on': { opacity: 1 } },
+  })
+  const subset = buildStyles(sh, { subset: { sheets: [sheet] } })
+  const resolved = createWebRenderer(sh, { manifest: subset.manifest }).resolve(
+    sheet,
+  )
+  const part = (name: 'A' | 'B' | 'C' | 'D') =>
+    resolved[name].className!.split(' ').find((c) => c.startsWith('sh--_p'))!
+  const lines = subset.css.split('\n')
+  const ruleOf = (name: string, condition: string) =>
+    lines.findIndex(
+      (line) =>
+        line.includes(condition) && new RegExp(`\\.${name}[,.)]`).test(line),
+    )
+
+  it('writes a condition they share once, naming every part, with the specificity each part has alone', () => {
+    const [a, b, c] = [part('A'), part('B'), part('C')]
+    const both = `:is(.${a},.${b}):is(.${a},.${b})`
+    const three = `:is(.${a},.${b},.${c}):is(.${a},.${b},.${c})`
+    expect(lines).toContain(`${three}:where([data-on]){opacity:1}`)
+    expect(lines).toContain(`@media (min-width: 768px){${both}{gap:12px}}`)
+    expect(
+      lines.filter((line) => line.includes('[data-on]){opacity:1}')),
+    ).toHaveLength(2)
+  })
+
+  it('keeps each part’s rules in its own order, after its base rule', () => {
+    for (const name of ['A', 'B', 'C', 'D'] as const) {
+      const id = part(name)
+      const base = lines.findIndex((line) => line.startsWith(`.${id}.${id}{`))
+      expect(base, name).toBeGreaterThanOrEqual(0)
+      expect(ruleOf(id, '[data-on]'), name).toBeGreaterThan(base)
+    }
+    const [c, d] = [part('C'), part('D')]
+    expect(ruleOf(c, '[data-on]')).toBeLessThan(ruleOf(c, '[data-off]'))
+    expect(ruleOf(d, '[data-off]')).toBeLessThan(ruleOf(d, '[data-on]'))
   })
 })
