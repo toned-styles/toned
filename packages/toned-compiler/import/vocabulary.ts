@@ -471,6 +471,34 @@ const sizeKey = (size: string): number | undefined => {
   return fluid ? Math.round(fluid.max) : undefined
 }
 
+/**
+ * The type one element's declarations compose when two or more rules set it.
+ * The cascade keeps each field from the rule that wins it (`h1` sets the line
+ * height, `.hero h1` the size), so the element's role is all of them together;
+ * one rule's role alone would drop the others' fields.
+ */
+export function composedType(
+  uses: readonly Use[],
+): Partial<TypeRole> | undefined {
+  const typed = uses.filter(
+    (use) => TYPE_PROPS.has(use.property) && !use.runtime?.length,
+  )
+  if (new Set(typed.map((use) => use.rule)).size < 2) return undefined
+  return typeTuples(typed.map((use) => ({ ...use, rule: 0 }))).get(0)
+}
+
+/** The vocabulary's type role for a tuple, if it has one. */
+export function roleOf(
+  vocab: Vocabulary,
+  tuple: Partial<TypeRole>,
+): string | undefined {
+  const key = roleKey(tuple)
+  if (!key) return undefined
+  return Object.keys(vocab.type).find(
+    (role) => roleKey(vocab.type[role]!) === key,
+  )
+}
+
 const roleKey = (tuple: Partial<TypeRole>) => {
   if (!tuple.fontSize || sizeKey(tuple.fontSize) === undefined) return undefined
   return [
@@ -489,6 +517,8 @@ export function buildVocabulary(
   uses: Use[],
   rootVars: ReadonlyMap<string, string>,
   tolerance: Tolerance = T,
+  /** Type tuples several rules compose on one element (`composedType`). */
+  composed: readonly Partial<TypeRole>[] = [],
 ): Vocabulary {
   const live = uses.filter((use) => !use.runtime?.length)
   const seedsOf = (test: (value: string) => boolean) =>
@@ -698,14 +728,14 @@ export function buildVocabulary(
   ))
     fonts[name] = value
   let fontIndex = 0
-  const tuples = typeTuples(live)
-  for (const tuple of tuples.values()) {
+  const tuples = [...typeTuples(live).values(), ...composed]
+  for (const tuple of tuples) {
     if (!tuple.fontFamily) continue
     if (!Object.values(fonts).includes(tuple.fontFamily))
       fonts[`font-${++fontIndex}`] = tuple.fontFamily
   }
   const roles = tally(
-    [...tuples.values()].flatMap((tuple) => {
+    tuples.flatMap((tuple) => {
       const key = roleKey(tuple)
       return key ? [key] : []
     }),

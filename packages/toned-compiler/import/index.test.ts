@@ -779,3 +779,31 @@ test('a longhand on an element joins the animation the element plays, not its ::
     report.declarations.find((d) => d.selector === '.li:last-child')?.outcome,
   ).toEqual({ kind: 'token', prop: 'animation', token: 'on-2' })
 })
+
+test("an element's type role is the type every rule it matches sets, not the last rule's", () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+h1 { font-size: 50px; line-height: .94; letter-spacing: -.048em }
+.hero h1 { font-size: 48px }
+.note { font-size: 48px }
+</style></head><body>
+<section class="hero"><h1>Title</h1><p class="note">n</p></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  const brand = files['brand.ts']!
+  const roles = [...brand.matchAll(/'(type-\d+)': \{([^}]*)\}/g)].map(
+    ([, name, body]) => [name, body!.replace(/\s+/g, ' ').trim()],
+  )
+  const styles = files['hero.styles.ts']!
+  const roleOf = (part: string) =>
+    new RegExp(`${part}: \\{\\s*typeRole: '(type-\\d+)'`).exec(styles)?.[1]
+  const h1 = roles.find(([name]) => name === roleOf('H1'))?.[1]
+  expect(h1).toBe(
+    "fontSize: '48px', lineHeight: '.94', letterSpacing: '-.048em',",
+  )
+  const note = roles.find(([name]) => name === roleOf('Note'))?.[1]
+  expect(note).toBe("fontSize: '48px',")
+})

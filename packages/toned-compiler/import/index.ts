@@ -57,6 +57,8 @@ import {
   planRules,
   structuralReason,
   type PlannedRule,
+  type Rules,
+  type StructureResult,
 } from './structure.ts'
 import { tokenRules } from './tokens.ts'
 import {
@@ -71,9 +73,12 @@ import {
 import {
   buildVocabulary,
   classify,
+  composedType,
   declaredProperties,
+  roleOf,
   rolesByRule,
   type Outcome,
+  type TypeRole,
   type Use,
   type Vocabulary,
 } from './vocabulary.ts'
@@ -159,13 +164,43 @@ export function pageVocabulary(
   )
   const vocab =
     options.system?.vocabulary ??
-    buildVocabulary(uses, rootVars, options.exact ? EXACT : undefined)
+    buildVocabulary(
+      uses,
+      rootVars,
+      options.exact ? EXACT : undefined,
+      pages.flatMap((page) => [...composedTypes(page).values()]),
+    )
   const roles = rolesByRule(
     pages.flatMap((page) => page.uses),
     vocab,
   )
   if (!options.system) vocab.properties = declaredProperties(uses, vocab, roles)
   return vocab
+}
+
+/** The type each styled block composes from two or more rules, by block. */
+function composedTypes(
+  analysis: Pick<PageAnalysis, 'structure' | 'uses'>,
+): Map<Rules, Partial<TypeRole>> {
+  const { structure, uses } = analysis
+  const useById = new Map(uses.map((use) => [use.id, use]))
+  const out = new Map<Rules, Partial<TypeRole>>()
+  const visit = (block: Rules) => {
+    const ids = structure.sources.get(block)
+    const own = Object.entries(block).flatMap(([key, value]) => {
+      if (typeof value === 'object') {
+        visit(value)
+        return []
+      }
+      const use = useById.get(ids?.get(key) ?? -1)
+      return use ? [use] : []
+    })
+    const tuple = composedType(own)
+    if (tuple) out.set(block, tuple)
+  }
+  for (const section of structure.sections)
+    for (const block of Object.values(section.styles)) visit(block)
+  return out
 }
 
 /** Read a page: its rules, scripts, markup plan and every declaration's use. */
@@ -382,7 +417,15 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
       ...(value.runtime.length ? { runtime: value.runtime } : {}),
     })
   }
+  const structure: StructureResult = buildSections(
+    page,
+    planned,
+    inline,
+    valueOf,
+    rootDeclaration,
+  )
   return {
+    structure,
     options,
     page,
     notes,
@@ -409,24 +452,15 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
 
 /** A page's sections, motion, parameters, document layer and plans. */
 export function planBrand(analysis: PageAnalysis, vocab: Vocabulary) {
-  const {
-    page,
-    planned,
-    plannedOf,
-    inline,
-    valueOf,
-    rootDeclaration,
-    rules,
-    uses,
-    scriptVars,
-  } = analysis
+  const { plannedOf, valueOf, rootDeclaration, rules, uses, scriptVars } =
+    analysis
   const roles = rolesByRule(uses, vocab)
   const {
     sections,
     overrides,
     sources: valueSources,
     notes: foldNotes,
-  } = buildSections(page, planned, inline, valueOf, rootDeclaration)
+  } = analysis.structure
 
   const motion = brandAnimations({
     rules,
@@ -702,6 +736,17 @@ export function emitPage(
         )
         .map(([name]) => name),
     )
+    const composed = composedTypes(analysis)
+    const typeRoleOf = (block: Rules) => {
+      const tuple = composed.get(block)
+      if (!tuple) return undefined
+      const role = roleOf(vocab, tuple)
+      if (!role)
+        throw new Error(
+          `the type ${JSON.stringify(tuple)} that rules compose on one element has no type role`,
+        )
+      return role
+    }
     for (const section of sections) {
       if (section.only && !Object.keys(section.styles).length) continue
       const tokens = Object.fromEntries(
@@ -713,6 +758,7 @@ export function emitPage(
             (id) => outcomes.get(id),
             numeric,
             `${section.name} ${part} `,
+            typeRoleOf,
           ),
         ]),
       )
