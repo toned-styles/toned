@@ -5,6 +5,7 @@ import type { SystemOptions } from '../system/definition.ts'
 import { ownerOf } from '../system/owner.ts'
 import { assertDeclaredWidths } from '../system/widths.ts'
 import type { TokenStyleDeclaration, TokenSystem } from '../types/index.ts'
+import { cssVariableTokens } from '../utils/css-variable-tokens.ts'
 import { resolvePlatformKeys } from '../utils/platform.ts'
 import { warnOnce } from '../utils/warn.ts'
 import { collectWebRules } from '../web/collect.ts'
@@ -13,6 +14,7 @@ import { warnWebRules } from '../web/deprecation.ts'
 import { generateArtifact } from './artifact.ts'
 import type { BuildArtifact } from './manifest.ts'
 import { fingerprint } from './manifest.ts'
+import { compileParts } from './parts.ts'
 import { collectSubset } from './subset.ts'
 
 export { generate } from '../dom/generate.ts'
@@ -104,19 +106,25 @@ export function buildStyles<S extends TokenStyleDeclaration>(
     throw new Error(
       'Toned build: systemId must match the runtime system namespace',
     )
+  const sheets = options.subset?.sheets.map((sheet) => {
+    if (getStylesheetPlan(sheet).ref !== ownerOf(system))
+      throw new Error(
+        'Toned build: subset stylesheet belongs to a different system',
+      )
+    return { sheet, plan: compilePlan(system, sheet, 'web') }
+  })
+  const parts = sheets && compileParts(system, sheets, cssVariableTokens())
   const subset =
-    options.subset &&
-    collectSubset(
-      system.system,
-      options.subset.sheets.map((sheet) => {
-        if (getStylesheetPlan(sheet).ref !== ownerOf(system))
-          throw new Error(
-            'Toned build: subset stylesheet belongs to a different system',
-          )
-        return compilePlan(system, sheet, 'web')
-      }),
-      !!system.id,
-    )
+    sheets &&
+    parts &&
+    Object.freeze({
+      ...collectSubset(
+        system.system,
+        sheets.map(({ plan }) => plan),
+        !!system.id,
+      ),
+      parts: Object.freeze(parts.hashes),
+    })
   const artifact = generateArtifact(system.system, {
     scope: options.scope,
     layer: options.layer,
@@ -136,6 +144,9 @@ export function buildStyles<S extends TokenStyleDeclaration>(
             scope: options.scope,
           }),
         ]),
+    // Compiled parts come last: they replace inline styles, which outranked
+    // every class rule (build/parts.ts).
+    parts?.css ?? '',
   ]
     .filter(Boolean)
     .join('\n')

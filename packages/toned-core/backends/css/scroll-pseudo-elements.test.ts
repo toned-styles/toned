@@ -204,8 +204,13 @@ describe('scroll pseudo elements', () => {
     ])
     expect(css).toContain('::scroll-button(*):disabled{opacity:')
     expect(css).not.toContain('::scroll-marker')
-    expect(createWebRenderer(system, { manifest }).resolve(sheet)).toEqual(
-      resolveCssPlan(compilePlan(system, sheet, 'web'), system, {}),
-    )
+    // Compiled part classes replace inline styles (build/parts.test.ts).
+    const atomsOnly = {
+      ...manifest,
+      subset: { ...manifest.subset!, parts: [] },
+    }
+    expect(
+      createWebRenderer(system, { manifest: atomsOnly }).resolve(sheet),
+    ).toEqual(resolveCssPlan(compilePlan(system, sheet, 'web'), system, {}))
   })
 })

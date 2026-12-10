@@ -69,6 +69,12 @@ describe('a subset build', () => {
       states: ['hover'],
       alphas: [],
       media: [],
+      // Root's '::after' field and Label's hover chain, written as classes
+      // (build/parts.test.ts).
+      parts: [
+        expect.stringMatching(/^[0-9a-z]{14}$/),
+        expect.stringMatching(/^[0-9a-z]{14}$/),
+      ],
     })
     expect(full.manifest.subset).toBeUndefined()
   })
@@ -76,8 +82,14 @@ describe('a subset build', () => {
   it('renders its sheets exactly as the full build does', () => {
     const renderer = (manifest: typeof full.manifest) =>
       createWebRenderer(ui, { manifest, tokens: {} })
+    // Compiled part classes replace inline styles; build/parts.test.ts
+    // checks they carry the same declarations.
+    const atomsOnly = {
+      ...subset.manifest,
+      subset: { ...subset.manifest.subset!, parts: [] },
+    }
     for (const variants of [{}, { size: 'large' as const }])
-      expect(renderer(subset.manifest).resolve(card, { variants })).toEqual(
+      expect(renderer(atomsOnly).resolve(card, { variants })).toEqual(
         renderer(full.manifest).resolve(card, { variants }),
       )
   })

@@ -20,6 +20,9 @@ export interface BuildSubset {
   readonly states: readonly string[]
   readonly alphas: readonly string[]
   readonly media: readonly string[]
+  /** The hashes of the part styles the build wrote as classes
+   *  (build/parts.ts); a renderer emits the class instead of the style. */
+  readonly parts?: readonly string[]
 }
 
 /** One use the plan makes of generated CSS, with the part that makes it. */
