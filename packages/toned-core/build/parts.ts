@@ -780,7 +780,11 @@ function writeParts(
   names: readonly string[],
   parts: readonly PartRules[],
   shareName: (group: number) => string,
-): { css: string; shared: readonly (readonly number[])[] } {
+): {
+  css: string
+  shared: readonly (readonly number[])[]
+  bare: readonly number[]
+} {
   const selector = (
     members: readonly string[],
     where = '',
@@ -839,17 +843,21 @@ function writeParts(
   // part's order. A part's own condition keeps the part's class.
   const shared: number[][] = parts.map(() => [])
   const place = new Map(names.map((name, index) => [name, index]))
+  const named = new Set(
+    parts.flatMap((part, index) => (part.body ? [names[index]!] : [])),
+  )
   let count = 0
   const rules = groups.map(({ at, where, within, after, body, members }) => {
-    let named = members
-    if (members.length > 1) {
+    let selected = members
+    if (members.length === 1) named.add(members[0]!)
+    else {
       const group = count++
       for (const member of members) shared[place.get(member)!]!.push(group)
-      named = [shareName(group)]
+      selected = [shareName(group)]
     }
     return at.reduceRight(
       (rule, wrap) => `${wrap}{${rule}}`,
-      `${selector(named, where, within, after)}{${body}}`,
+      `${selector(selected, where, within, after)}{${body}}`,
     )
   })
   return {
@@ -860,6 +868,8 @@ function writeParts(
       ...rules,
     ].join('\n'),
     shared,
+    // A part whose every rule is shared: no rule names its own class.
+    bare: names.flatMap((name, index) => (named.has(name) ? [] : [index])),
   }
 }
 
@@ -917,6 +927,8 @@ export function compileParts(
   css: string
   /** For each part, the shared condition classes it carries. */
   shared: readonly (readonly number[])[]
+  /** The parts whose every rule is shared, which carry no class of their own. */
+  bare: readonly number[]
   /** The classes compiled parts carry. */
   carried: ReadonlySet<string>
   /** The classes a rendering leaves on its element. */
@@ -989,7 +1001,7 @@ export function compileParts(
   // compresses far better than a hash order.
   const hashes = [...rules.keys()]
   const shares = sharePrefix(system)
-  const { css, shared } = writeParts(
+  const { css, shared, bare } = writeParts(
     hashes.map((_, index) => `.${partClass(prefix, index)}`),
     hashes.map((hash) => {
       const { style, body, known } = rules.get(hash)!
@@ -1001,6 +1013,7 @@ export function compileParts(
     hashes,
     css,
     shared,
+    bare,
     carried: carriedClasses,
     loose,
     capped,

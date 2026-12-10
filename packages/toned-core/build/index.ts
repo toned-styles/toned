@@ -206,6 +206,7 @@ export function buildStyles<S extends TokenStyleDeclaration>(
         uses.states.filter((state) => !carriedStates.has(state)),
       ),
       parts: Object.freeze(parts.hashes),
+      ...(parts.bare.length ? { bare: Object.freeze([...parts.bare]) } : {}),
       ...(parts.shared.some((list) => list.length)
         ? {
             shared: Object.freeze(

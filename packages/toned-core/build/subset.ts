@@ -29,6 +29,9 @@ export interface BuildSubset {
    *  (build/parts.ts): a condition two or more parts hold is one rule under
    *  one class, which the renderer adds to each of those parts' elements. */
   readonly shared?: readonly (readonly number[])[]
+  /** The parts whose every rule is shared: no rule names a class of their
+   *  own, so their elements carry only the shared classes. */
+  readonly bare?: readonly number[]
   /** The atoms no element renders alone: a compiled part carries their
    *  declarations, or writes them in a condition's native rule, so the CSS
    *  writes no rule for them; a renderer refuses anything else that needs

@@ -167,6 +167,9 @@ export function createRenderer<S extends TokenStyleDeclaration>(
               ...(sourceManifest.subset.parts
                 ? { parts: [...sourceManifest.subset.parts] }
                 : {}),
+              ...(sourceManifest.subset.bare
+                ? { bare: [...sourceManifest.subset.bare] }
+                : {}),
               ...(sourceManifest.subset.shared
                 ? {
                     shared: sourceManifest.subset.shared.map((list) => [
@@ -265,9 +268,10 @@ export function createRenderer<S extends TokenStyleDeclaration>(
   const shared = compiledParts && manifest?.subset?.shared
   const sharedPrefix = sharePrefix(system)
   /** A part's class, and the classes of the conditions it shares. */
+  const bare = new Set(compiledParts ? manifest?.subset?.bare : undefined)
   const partClasses = (index: number) =>
     [
-      partClass(prefix, index),
+      ...(bare.has(index) ? [] : [partClass(prefix, index)]),
       ...(shared?.[index] ?? []).map((group) => partClass(sharedPrefix, group)),
     ].join(' ')
   // An atom only compiled parts carry has no rule of its own: a rendering

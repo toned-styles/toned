@@ -622,3 +622,31 @@ describe('parts that share a condition', () => {
     expect(ruleOf('D', '[data-off]')).toBeLessThan(ruleOf('D', '[data-on]'))
   })
 })
+
+describe('a part whose every rule is shared', () => {
+  const bare = defineSystem({
+    id: 'br',
+    tokens: {
+      opacity: defineToken({
+        values: [0, 1],
+        resolve: (opacity: number) => ({ opacity }),
+      }),
+    },
+  })
+  const sheet = bare.stylesheet({
+    A: { opacity: 1, '::before': { opacity: 0 } },
+    B: { '::before': { opacity: 0 } },
+  })
+  const subset = buildStyles(bare, { subset: { sheets: [sheet] } })
+  const resolved = createWebRenderer(bare, {
+    manifest: subset.manifest,
+  }).resolve(sheet)
+
+  it('leaves its own class off the element: no rule names it', () => {
+    const classes = resolved.B.className!.split(' ')
+    expect(classes.some((c) => c.startsWith('br--_q'))).toBe(true)
+    for (const name of classes.filter((c) => c.startsWith('br--')))
+      expect(subset.css, name).toContain(`.${name}`)
+    expect(resolved.A.className).toMatch(/br--_p\w+/)
+  })
+})
