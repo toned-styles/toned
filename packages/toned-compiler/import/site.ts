@@ -70,6 +70,11 @@ export interface SiteResult {
   pages: Record<string, Report>
 }
 
+/** The site's document layer: shared fields, and each page's own. */
+export interface SiteDocumentPlan extends DocumentLayer {
+  pages?: Record<string, DocumentLayer>
+}
+
 /** One page's part of the brand, as `mergeBrands` reads it. */
 export interface BrandPart {
   name: string
@@ -208,18 +213,26 @@ export function mergeBrands(parts: readonly BrandPart[]) {
         for (const value of type) if (!known.includes(value)) known.push(value)
     }
 
-  const document: DocumentLayer = {}
-  for (const field of ['boxSizing', 'focusRing', 'reducedMotion'] as const) {
-    const show = (part: BrandPart) =>
-      JSON.stringify(part.document[field]) ?? 'unset'
-    const first = parts[0]
-    const other = parts.find((part) => show(part) !== show(first!))
-    if (first && other)
-      refusals.push(
-        `document ${field} is ${show(first)} on ${first.name} and ${show(other)} on ${other.name}`,
-      )
-    else if (first?.document[field] !== undefined)
-      Object.assign(document, { [field]: first.document[field] })
+  // A field every page declares alike is the site's. One they declare apart
+  // is each page's, scoped to its root by `data-page`.
+  const document: SiteDocumentPlan = {}
+  for (const field of [
+    'boxSizing',
+    'focusRing',
+    'reducedMotion',
+    'reducedMotionPseudoElements',
+  ] as const) {
+    const show = (part: BrandPart) => JSON.stringify(part.document[field])
+    if (parts.every((part) => show(part) === show(parts[0]!))) {
+      if (parts[0]?.document[field] !== undefined)
+        Object.assign(document, { [field]: parts[0].document[field] })
+      continue
+    }
+    for (const part of parts)
+      if (part.document[field] !== undefined)
+        Object.assign(((document.pages ??= {})[part.name] ??= {}), {
+          [field]: part.document[field],
+        })
   }
 
   if (refusals.length)
@@ -334,6 +347,19 @@ export function importSite(options: SiteOptions): SiteResult {
   brands.forEach((brand, index) =>
     renameAnimations(brand, merged.renames.get(names[index]!)!),
   )
+
+  // A page with document fields of its own names itself on its root.
+  analyses.forEach((analysis, index) => {
+    const name = names[index]!
+    if (!merged.document.pages?.[name]) return
+    const attrs = analysis.page.root.attrs
+    const known = attrs.find(([key]) => key === 'data-page')
+    if (known && known[1] !== name)
+      throw new Error(
+        `page ${name} needs data-page="${name}" on its root for its document fields, and already has data-page="${known[1]}"`,
+      )
+    if (!known) attrs.push(['data-page', name])
+  })
 
   const files: Record<string, string> = {}
   const publicFrom = new Map<string, string>()

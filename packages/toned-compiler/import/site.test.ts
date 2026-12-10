@@ -132,19 +132,28 @@ test('a root variable two pages set differently names the later page’s token a
   })
 })
 
-test('a document layer two pages declare differently is refused, naming both', () => {
+test('a document field two pages declare differently is each page’s, and marks its root', () => {
   const stops = `@media (prefers-reduced-motion: reduce) { * { animation: none !important } }`
-  expect(() =>
-    site([
-      {
-        path: 'index.html',
-        html: home.replace('</style>', `${stops}</style>`),
-      },
-      { path: 'order/index.html', html: order },
-    ]),
-  ).toThrow(
-    /document reducedMotion is \["animations"\] on home and unset on order/,
+  const reset = `* { box-sizing: border-box }`
+  const { files } = site([
+    {
+      path: 'index.html',
+      html: home.replace('</style>', `${reset}${stops}</style>`),
+    },
+    {
+      path: 'order/index.html',
+      html: order.replace('</style>', `${reset}</style>`),
+    },
+  ])
+  const brand = files['brand.ts']!
+  // Shared alike: the site's. Declared apart: the page's.
+  expect(brand).toMatch(/boxSizing: 'border-box'/)
+  expect(brand).toMatch(
+    /pages: \{\s*home: \{\s*reducedMotion: \['animations'\]/,
   )
+  expect(brand).not.toMatch(/order: \{\s*reducedMotion/)
+  expect(files['home/head.ts']).toMatch(/'data-page': 'home'/)
+  expect(files['order/head.ts']).not.toMatch(/data-page/)
 })
 
 test('a parameter a page reads as a number and another as a list is refused', () => {
