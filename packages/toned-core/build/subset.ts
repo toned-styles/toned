@@ -30,11 +30,21 @@ export interface BuildSubset {
    *  writes no rule for them; a renderer refuses anything else that needs
    *  one. */
   readonly carried?: readonly string[]
+  /** The animations pseudo element blocks play (`animation_spin` for
+   *  `'::after': { animation: 'spin' }`): the host's bridge writes the name
+   *  as a variable, so no atom names it, yet its keyframes must be written. */
+  readonly pseudoAnimations?: readonly string[]
 }
 
 /** One use the plan makes of generated CSS, with the part that makes it. */
 interface Use {
-  readonly kind: 'atom' | 'pseudo' | 'state' | 'alpha' | 'media'
+  readonly kind:
+    | 'atom'
+    | 'pseudo'
+    | 'pseudoAnimation'
+    | 'state'
+    | 'alpha'
+    | 'media'
   readonly key: string
   readonly part: string
   readonly label: string
@@ -77,6 +87,7 @@ function* planUses(
     const config = (declaration as Record<string, unknown>)[operation.token] as
       | {
           values?: readonly unknown[]
+          animationRole?: string
           alphaChannel?: unknown
           alphaSteps?: readonly number[]
         }
@@ -99,6 +110,16 @@ function* planUses(
           key: `${pseudo.pseudo}:${field}${keyword}`,
           part: pseudo.host,
           label: `'::${pseudo.pseudo}' ${field}`,
+        }
+      if (
+        config.animationRole === 'animation' &&
+        config.values.includes(operation.value)
+      )
+        yield {
+          kind: 'pseudoAnimation',
+          key: `${operation.token}_${valueClassName(operation.value)}`,
+          part: pseudo.host,
+          label: `'::${pseudo.pseudo}' ${operation.token} '${String(operation.value)}'`,
         }
       continue
     }
@@ -134,6 +155,7 @@ export function collectSubset(
   const sets = {
     atom: new Set<string>(),
     pseudo: new Set<string>(),
+    pseudoAnimation: new Set<string>(),
     state: new Set<string>(),
     alpha: new Set<string>(),
     media: new Set<string>(),
@@ -147,6 +169,9 @@ export function collectSubset(
     states: Object.freeze([...sets.state].sort()),
     alphas: Object.freeze([...sets.alpha].sort()),
     media: Object.freeze([...sets.media].sort()),
+    ...(sets.pseudoAnimation.size
+      ? { pseudoAnimations: Object.freeze([...sets.pseudoAnimation].sort()) }
+      : {}),
   })
 }
 
@@ -158,6 +183,7 @@ export interface SubsetSets {
   readonly alphas: ReadonlySet<string>
   readonly media: ReadonlySet<string>
   readonly carried: ReadonlySet<string>
+  readonly pseudoAnimations: ReadonlySet<string>
 }
 
 const known = new WeakMap<BuildSubset, SubsetSets>()
@@ -173,6 +199,7 @@ export function subsetSets(subset: BuildSubset): SubsetSets {
       alphas: new Set(subset.alphas),
       media: new Set(subset.media),
       carried: new Set(subset.carried),
+      pseudoAnimations: new Set(subset.pseudoAnimations),
     }
     known.set(subset, sets)
   }
@@ -197,6 +224,7 @@ export function assertPlanInSubset(
   const of = {
     atom: sets.atoms,
     pseudo: sets.pseudoElements,
+    pseudoAnimation: sets.pseudoAnimations,
     state: sets.states,
     alpha: sets.alphas,
     media: sets.media,

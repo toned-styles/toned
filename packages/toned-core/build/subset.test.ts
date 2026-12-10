@@ -213,6 +213,16 @@ describe('a subset build with animations', async () => {
     expect(built.manifest.subset?.carried).toContain('animation_rise')
     expect(built.css).toContain('@keyframes mov-toned_rise')
   })
+
+  it("keeps an animation only a pseudo element plays: the host's bridge names it", () => {
+    const ringed = moving.stylesheet({
+      Root: { '::after': { animation: 'spin' } },
+    })
+    const css = buildStyles(moving, { subset: { sheets: [ringed] } }).css
+    expect(css).toContain('mov-toned_spin')
+    expect(css).toContain('@keyframes mov-toned_spin')
+    expect(css).not.toContain('@keyframes mov-toned_rise')
+  })
 })
 
 describe('a subset build with states', () => {

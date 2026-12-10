@@ -331,7 +331,11 @@ export function generate<const S extends TokenStyleDeclaration>(
         ? playedAnimations(
             animations,
             system,
-            new Set([...opts.subset.atoms, ...(opts.subset.carried ?? [])]),
+            new Set([
+              ...opts.subset.atoms,
+              ...(opts.subset.carried ?? []),
+              ...(opts.subset.pseudoAnimations ?? []),
+            ]),
           )
         : animations,
     )
