@@ -53,6 +53,13 @@ function fnv(text: string, seed: number): string {
   return (hash >>> 0).toString(36).padStart(7, '0')
 }
 
+const cssName = (field: string) =>
+  field.startsWith('--')
+    ? field
+    : /^(Webkit|Moz|ms)[A-Z]/.test(field)
+      ? `-${camelToKebab(field)}`
+      : camelToKebab(field)
+
 /** The declarations React writes for a style object, in its order. */
 function declarations(style: Style): string | undefined {
   let css = ''
@@ -61,23 +68,144 @@ function declarations(style: Style): string | undefined {
     if (typeof raw !== 'string' && typeof raw !== 'number') return undefined
     const value = String(withCssUnit(field, raw)).trim()
     if (/[{}]/.test(value)) return undefined
-    const name = field.startsWith('--')
-      ? field
-      : /^(Webkit|Moz|ms)[A-Z]/.test(field)
-        ? `-${camelToKebab(field)}`
-        : camelToKebab(field)
-    css += `${css ? ';' : ''}${name}:${value}`
+    css += `${css ? ';' : ''}${cssName(field)}:${value}`
   }
   return css || undefined
 }
 
-/** A part style's hash, or undefined when it cannot be compiled. */
-export function partHash(style: Style): string | undefined {
+/**
+ * A part style's hash, or undefined when it cannot be compiled. With the
+ * element's classes, the hash of the part that also carries its atoms.
+ */
+export function partHash(style: Style, className?: string): string | undefined {
   if (!declarations(style)) return undefined
   const key = plainKey(style)
-  return key === undefined
-    ? undefined
-    : `${fnv(key, 2166136261)}${fnv(key, 3735928559)}`
+  if (key === undefined) return undefined
+  const text = className === undefined ? key : `${className}\0${key}`
+  return `${fnv(text, 2166136261)}${fnv(text, 3735928559)}`
+}
+
+/**
+ * A class other rules select the element by, which a compiled part leaves on
+ * the element: the element marker `_`, the state source `_s`, a context
+ * provider (`_cx_*`) and a pseudo element's field marker (`toned-*`).
+ */
+export function isMarkerClass(name: string, id?: string): boolean {
+  if (name === '_' || name === '_s') return true
+  const namespace = id ? `${id}--` : ''
+  return (
+    name.startsWith(`${namespace}_cx_`) || name.startsWith(`${namespace}toned-`)
+  )
+}
+
+/** The classes a compiled part keeps on the element. */
+export function partMarkers(className: string, id?: string): string[] {
+  return className
+    .split(/\s+/)
+    .filter((name) => name && isMarkerClass(name, id))
+}
+
+type Atom = { readonly order: number; readonly body: string }
+
+const CLASS = /\.((?:\\.|[a-zA-Z0-9_-])+)/g
+const SIMPLE = /^\.((?:\\.|[a-zA-Z0-9_-])+)$/
+const unescape = (name: string) => name.replace(/\\(.)/g, '$1')
+
+/** The index after the block or statement that starts at `from`, and the
+ *  prelude and body it holds. Quotes and parentheses hold no structure. */
+function block(
+  css: string,
+  from: number,
+): { end: number; prelude: string; body?: string } {
+  let depth = 0
+  let open = -1
+  let quote = ''
+  for (let index = from; index < css.length; index++) {
+    const char = css[index]!
+    if (quote) {
+      if (char === '\\') index++
+      else if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === '\\') index++
+    else if (char === ';' && depth === 0 && open < 0)
+      return { end: index + 1, prelude: css.slice(from, index) }
+    else if (char === '{') {
+      if (open < 0) open = index
+      depth++
+    } else if (char === '}') {
+      depth--
+      if (depth === 0)
+        return {
+          end: index + 1,
+          prelude: css.slice(from, open),
+          body: css.slice(open + 1, index),
+        }
+    }
+  }
+  return { end: css.length, prelude: css.slice(from) }
+}
+
+/**
+ * The atoms a part can carry, by class: a class the generated CSS writes as
+ * exactly one rule of its own (`.name{…}`, outside any condition) and names in
+ * no other selector. A class another rule selects (a descendant bridge, a
+ * pseudo element, a media step) keeps its meaning only on the element.
+ */
+export function foldableAtoms(css: string): ReadonlyMap<string, Atom> {
+  const mentions = new Map<string, number>()
+  const simple = new Map<string, Atom>()
+  let order = 0
+  const walk = (text: string, plain: boolean) => {
+    for (let index = 0; index < text.length;) {
+      const { end, prelude, body } = block(text, index)
+      index = end
+      const head = prelude.replace(/\/\*[\s\S]*?\*\//g, '').trim()
+      if (body === undefined || !head) continue
+      if (head.startsWith('@')) {
+        if (/^@(layer|media|supports|container|scope)\b/.test(head))
+          walk(body, plain && head.startsWith('@layer'))
+        continue
+      }
+      for (const match of head.matchAll(CLASS)) {
+        const name = unescape(match[1]!)
+        mentions.set(name, (mentions.get(name) ?? 0) + 1)
+      }
+      const only = SIMPLE.exec(head)
+      if (plain && only)
+        simple.set(unescape(only[1]!), {
+          order: order++,
+          body: body.trim().replace(/;$/, ''),
+        })
+    }
+  }
+  walk(css, true)
+  const atoms = new Map<string, Atom>()
+  for (const [name, atom] of simple)
+    if (mentions.get(name) === 1) atoms.set(name, atom)
+  return atoms
+}
+
+/** A declaration block's values by property (the last one wins), split at
+ *  top-level semicolons. */
+function properties(body: string): Map<string, string> {
+  const values = new Map<string, string>()
+  let depth = 0
+  let start = 0
+  for (let index = 0; index <= body.length; index++) {
+    const char = body[index]
+    if (char === '(') depth++
+    else if (char === ')') depth--
+    else if (index === body.length || (char === ';' && depth === 0)) {
+      const colon = body.indexOf(':', start)
+      if (colon > start && colon < index)
+        values.set(
+          body.slice(start, colon).trim(),
+          body.slice(colon + 1, index).trim(),
+        )
+      start = index + 1
+    }
+  }
+  return values
 }
 
 /**
@@ -296,6 +424,7 @@ function partRules(
   style: Style,
   selector: string,
   toggles: ReadonlyMap<string, Native>,
+  carried = '',
 ): string {
   const base: Record<string, unknown> = { ...style }
   const links: Link[] = []
@@ -310,7 +439,20 @@ function partRules(
     links.push(...chain.links)
   }
   for (const name of unread(base)) delete base[name]
-  let css = `${selector}{${declarations(base)}}`
+  // A carried atom stood under the inline style, which rolled a field back
+  // to it with `revert-layer`; in one rule that keyword would skip it. A
+  // field the atom already sets to the same value needs no second write.
+  const atoms = properties(carried)
+  for (const [field, value] of Object.entries(base)) {
+    const atom = atoms.get(cssName(field))
+    if (
+      atom !== undefined &&
+      (value === 'revert-layer' ||
+        String(withCssUnit(field, value as string)).trim() === atom)
+    )
+      delete base[field]
+  }
+  let css = `${selector}{${[carried, declarations(base)].filter(Boolean).join(';')}}`
   links.sort((a, b) => a.order - b.order)
   const key = (native: Native) => JSON.stringify(native)
   for (let index = 0; index < links.length;) {
@@ -364,13 +506,17 @@ function combinations(plan: CompiledPlan): Record<string, string>[] {
 
 /**
  * The part styles a set of sheets renders with these tokens, by hash, and
- * the CSS rule for each.
+ * the CSS rule for each. A part whose element carries only markers and
+ * atoms (see foldableAtoms) carries the atoms too: its rule starts with
+ * their declarations in the order the CSS wrote them, and the element keeps
+ * only its markers and the part class.
  */
 export function compileParts(
   system: TokenSystem<AnyDeclaration>,
   sheets: readonly { sheet: object; plan: CompiledPlan }[],
   tokens: Tokens,
   scope?: string,
+  atoms: ReadonlyMap<string, Atom> = new Map(),
 ): { hashes: readonly string[]; css: string } {
   const rules = new Map<string, { key: string; css: string }>()
   const prefix = partPrefix(system)
@@ -388,10 +534,26 @@ export function compileParts(
         ...defaults,
         ...combo,
       })
-      for (const { style } of Object.values(resolved)) {
-        const hash = partHash(style)
+      for (const { className = '', style } of Object.values(resolved)) {
+        let hash = partHash(style)
         if (!hash) continue
-        const key = plainKey(style)!
+        let key = plainKey(style)!
+        // A scoped system's atoms hold only under its scope: they stay.
+        const carried = scope
+          ? []
+          : className
+              .split(/\s+/)
+              .filter((name) => name && !isMarkerClass(name, system.id))
+        let body = ''
+        if (carried.length && carried.every((name) => atoms.has(name))) {
+          hash = partHash(style, className)!
+          key = `${className}\0${key}`
+          body = carried
+            .map((name) => atoms.get(name)!)
+            .sort((a, b) => a.order - b.order)
+            .map((atom) => atom.body)
+            .join(';')
+        }
         const known = rules.get(hash)
         if (known) {
           if (known.key !== key)
@@ -403,7 +565,7 @@ export function compileParts(
         const name = `.${prefix}${hash}`
         rules.set(hash, {
           key,
-          css: partRules(style, `${name}${name}`, toggles),
+          css: partRules(style, `${name}${name}`, toggles, body),
         })
       }
     }

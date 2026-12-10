@@ -14,7 +14,7 @@ import { warnWebRules } from '../web/deprecation.ts'
 import { generateArtifact } from './artifact.ts'
 import type { BuildArtifact } from './manifest.ts'
 import { fingerprint } from './manifest.ts'
-import { compileParts } from './parts.ts'
+import { compileParts, foldableAtoms } from './parts.ts'
 import { collectSubset } from './subset.ts'
 
 export { generate } from '../dom/generate.ts'
@@ -113,25 +113,40 @@ export function buildStyles<S extends TokenStyleDeclaration>(
       )
     return { sheet, plan: compilePlan(system, sheet, 'web') }
   })
-  const parts =
-    sheets && compileParts(system, sheets, cssVariableTokens(), options.scope)
-  const subset =
+  const uses =
     sheets &&
-    parts &&
-    Object.freeze({
-      ...collectSubset(
-        system.system,
-        sheets.map(({ plan }) => plan),
-        !!system.id,
-      ),
-      parts: Object.freeze(parts.hashes),
-    })
-  const artifact = generateArtifact(system.system, {
+    collectSubset(
+      system.system,
+      sheets.map(({ plan }) => plan),
+      !!system.id,
+    )
+  const generated = generateArtifact(system.system, {
     scope: options.scope,
     layer: options.layer,
     systemId: system.id,
-    ...(subset ? { subset } : {}),
+    ...(uses ? { subset: uses } : {}),
   })
+  // A part carries the atoms its element would: they are read from the CSS
+  // the subset writes (build/parts.ts).
+  const parts =
+    sheets &&
+    compileParts(
+      system,
+      sheets,
+      cssVariableTokens(),
+      options.scope,
+      foldableAtoms(generated.css),
+    )
+  const subset =
+    uses &&
+    parts &&
+    Object.freeze({ ...uses, parts: Object.freeze(parts.hashes) })
+  const artifact = subset
+    ? Object.freeze({
+        css: generated.css,
+        manifest: Object.freeze({ ...generated.manifest, subset }),
+      })
+    : generated
   if (options.themes !== false) assertThemeSides(artifact.css, system)
   const extra = [
     ...[...extensions]

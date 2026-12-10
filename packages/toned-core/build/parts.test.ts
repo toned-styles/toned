@@ -4,6 +4,7 @@ import { createWebRenderer } from '../server/index.ts'
 import { defineSystem, defineToken } from '../system/definers.ts'
 import type { Variants } from '../types/index.ts'
 import { buildStyles } from './index.ts'
+import { foldableAtoms } from './parts.ts'
 
 const ui = defineSystem({
   id: 'pt',
@@ -112,11 +113,12 @@ describe('a compiled part writes its conditions as native CSS', () => {
     },
     Faq: { gap: 4, '@within prose=faq': { gap: 12 } },
     Mark: { '::before': { opacity: 0, ':on': { opacity: 1 } } },
+    Card: { $context: 'card', gap: 4, opacity: 0, ':on': { opacity: 1 } },
   })
   const subset = buildStyles(nt, { subset: { sheets: [sheet] } })
   const renderer = createWebRenderer(nt, { manifest: subset.manifest })
   const resolved = renderer.resolve(sheet)
-  const part = (name: 'Root' | 'Faq' | 'Mark') =>
+  const part = (name: 'Root' | 'Faq' | 'Mark' | 'Card') =>
     resolved[name].className!.split(' ').find((c) => c.startsWith('nt--p_'))!
   const rules = (name: string) =>
     subset.css
@@ -144,6 +146,17 @@ describe('a compiled part writes its conditions as native CSS', () => {
       expect(next, rule).toBeGreaterThan(at)
       at = next
     }
+  })
+
+  it('carries its atoms: the element keeps only its markers and the part class', () => {
+    const card = part('Card')
+    expect(resolved.Card.className!.split(' ').sort()).toEqual(
+      ['_', 'nt--_cx_card', card].sort(),
+    )
+    expect(resolved.Card.style).toEqual({})
+    const self = `.${card}.${card}`
+    expect(rules(card)).toContain(`${self}{opacity:0;gap:4px}`)
+    expect(rules(card)).toContain(`${self}:where([data-on]){opacity:1}`)
   })
 
   it("writes a pseudo element's condition as a rule that sets the host's channel", () => {
@@ -206,5 +219,19 @@ describe('a context any enclosing provider answers is a descendant selector', ()
     expect(css).toContain(
       `${self}:where(.na--_cx_feats_wide,.na--_cx_feats_wide *){opacity:0.5}`,
     )
+  })
+})
+
+describe('the atoms a part can carry', () => {
+  it('are classes written as one plain rule that no other selector names', () => {
+    const atoms = foldableAtoms(
+      '@layer ui {\n.a{opacity:0}.pad_0\\.5{padding:2px;}.b{gap:4px}.b:hover{gap:0}' +
+        '.c{gap:1px}.x .c{gap:2px}@media (min-width: 40em){.m{gap:8px}}' +
+        '.s{color:red}@media (hover: hover){.s:hover{color:blue}}' +
+        '@keyframes k{0%{opacity:0}50.5%{opacity:1}}}',
+    )
+    expect([...atoms.keys()]).toEqual(['a', 'pad_0.5'])
+    expect(atoms.get('pad_0.5')!.body).toBe('padding:2px')
+    expect(atoms.get('a')!.order).toBeLessThan(atoms.get('pad_0.5')!.order)
   })
 })

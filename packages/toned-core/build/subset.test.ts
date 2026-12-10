@@ -69,9 +69,11 @@ describe('a subset build', () => {
       states: ['hover'],
       alphas: [],
       media: [],
-      // Root's '::after' field and Label's hover chain, written as classes
+      // Root's '::after' field (once per size: each carries its own gap
+      // atom) and Label's hover chain, written as classes
       // (build/parts.test.ts).
       parts: [
+        expect.stringMatching(/^[0-9a-z]{14}$/),
         expect.stringMatching(/^[0-9a-z]{14}$/),
         expect.stringMatching(/^[0-9a-z]{14}$/),
       ],
