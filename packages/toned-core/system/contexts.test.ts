@@ -241,3 +241,71 @@ describe('mistakes', () => {
     )
   })
 })
+
+describe('document contexts', () => {
+  // A context the root element provides while it matches a selector: the
+  // no-JS gate (`<html data-js>` set by an inline script), a theme attribute,
+  // a scroll lock. No part provides it; any part reads it with '@within'.
+  const doc = defineSystem({
+    id: 'doc',
+    tokens: { gap, opacity },
+    conditions: { contexts: { js: { root: '[data-js]' } } },
+  })
+  const beat = doc.stylesheet({
+    Root: { opacity: 1, '@within js': { opacity: 0.5 } },
+  })
+
+  test('the root rule sets the toggle, unscoped and zero-specificity', () => {
+    const css = generate(doc.system, { id: 'doc', scope: '.app' })
+    expect(css).toContain(':where(:root[data-js]) {--doc-toned_cx_js: ;}')
+    expect(css).not.toContain('_cx_js)')
+    expect(css).not.toContain('.app :where(:root')
+  })
+
+  test('a part reads it through the ordinary guard variable', () => {
+    const { manifest } = buildStyles(doc)
+    const style = createWebRenderer(doc, { manifest }).resolve(beat).Root
+      .style as Record<string, string>
+    expect(Object.values(style).join(' ')).toContain('var(--doc-toned_cx_js)')
+  })
+
+  test('without the root match the part keeps its resting value', () => {
+    const native = createNativeRenderer(doc, { tokens: {} })
+    expect(native.resolve(beat).Root.style).toEqual({ opacity: 1 })
+    expect(
+      native.resolve(beat, { facts: { '@within js': true } }).Root.style,
+    ).toEqual({ opacity: 0.5 })
+  })
+
+  test('no part can provide a document context', () => {
+    expect(() => doc.stylesheet({ Root: { $context: 'js' } as never })).toThrow(
+      "Toned: context 'js' is provided by the document root ('[data-js]'); no part sets it with $context",
+    )
+  })
+
+  test('the root selector must match the root element itself', () => {
+    expect(() =>
+      defineSystem({
+        id: 'bad',
+        tokens: { gap },
+        conditions: { contexts: { js: { root: '.js' } } },
+      }),
+    ).toThrow(
+      `Toned: document context 'js' needs an attribute or pseudo-class selector on the root element ("[data-…]" or ":…"); ".js" is not one (class names are namespaced, so the page's own class would not match)`,
+    )
+  })
+
+  test('a document context offers no values or states', () => {
+    expect(() =>
+      defineSystem({
+        id: 'bad',
+        tokens: { gap },
+        conditions: {
+          contexts: { js: { root: '[data-js]', values: ['on'] } },
+        },
+      }),
+    ).toThrow(
+      "Toned: document context 'js' takes only 'root'; declare another document context for each other root condition",
+    )
+  })
+})

@@ -42,6 +42,12 @@ export type ContextDeclaration = {
   readonly values?: readonly string[]
   /** The provider states descendants may read (`'@within card:hover'`). */
   readonly states?: readonly string[]
+  /**
+   * A document context: the root element provides it while it matches this
+   * attribute or pseudo-class selector (`'[data-js]'`, `':has(dialog[open])'`).
+   * No part provides it; any part reads it with `'@within <name>'`.
+   */
+  readonly root?: string
 }
 
 export type Contexts = Readonly<Record<string, ContextDeclaration>>
@@ -111,6 +117,17 @@ export function validateContexts(
       throw new Error(
         `Toned: context name '${name}' must be a lowercase kebab-case identifier`,
       )
+    if (declaration.root !== undefined) {
+      if (declaration.values !== undefined || declaration.states !== undefined)
+        throw new Error(
+          `Toned: document context '${name}' takes only 'root'; declare another document context for each other root condition`,
+        )
+      if (!isElementSelector(declaration.root))
+        throw new Error(
+          `Toned: document context '${name}' needs an attribute or pseudo-class selector on the root element ("[data-…]" or ":…"); ${JSON.stringify(declaration.root)} is not one (class names are namespaced, so the page's own class would not match)`,
+        )
+      continue
+    }
     const values = declaration.values ?? []
     for (const value of values)
       if (!NAME.test(value))
@@ -182,6 +199,11 @@ export function contextMarkers(
       ? withinError(condition, marker, '$context', contexts)
       : `Toned: $context '${marker}' is not a marker: write a declared context ('card') or a context and value ('prose=faq'); a state is the provider's own, never set`
     if (error) throw new Error(error)
+    const root = contexts?.[condition!.name]?.root
+    if (root !== undefined)
+      throw new Error(
+        `Toned: context '${condition!.name}' is provided by the document root ('${root}'); no part sets it with $context`,
+      )
   }
   return markers as string[]
 }
@@ -210,6 +232,11 @@ export function contextCss(
 ): string {
   let css = ''
   for (const [name, declaration] of Object.entries(contexts ?? {})) {
+    // A document context is the root's own: never under the caller's scope.
+    if (declaration.root !== undefined) {
+      css += `:where(:root${declaration.root}) {${withinVariable({ name })}: ;}`
+      continue
+    }
     const values = declaration.values ?? []
     const offered = declaration.states ?? []
     const base = `_cx_${name}`

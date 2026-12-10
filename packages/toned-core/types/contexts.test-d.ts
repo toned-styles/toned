@@ -139,3 +139,22 @@ portable.stylesheet({
   // @ts-expect-error — native has no provider state across components
   Root: { '@within card:hover': { gap: 1 } },
 })
+
+// --- a document context is read, never provided ------------------------------
+
+const doc = defineSystem({
+  id: 'doc',
+  tokens: { gap },
+  conditions: { contexts: { js: { root: '[data-js]' } } },
+})
+doc.stylesheet({ Root: { '@within js': { gap: 1 } } })
+
+export const documentMarker: Has<
+  StylesheetValidation<
+    (typeof doc)['system'],
+    { Root: { $context: 'js' } }
+  >['Root']['$context'],
+  `Context 'js' is provided by the document root; no part sets it with $context`
+> = true
+// @ts-expect-error — the document root provides 'js'
+doc.stylesheet({ Root: { $context: 'js' } })

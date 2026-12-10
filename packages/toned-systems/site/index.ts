@@ -12,6 +12,7 @@
  * (`--color-<name>`, `--font-<name>`), declared as external variables.
  */
 import { defineSystem, defineToken } from '@toned/core'
+import type { ContextDeclaration } from '@toned/core/system'
 import type { CSSProperties } from 'react'
 
 import * as layout from '../base/layout.ts'
@@ -107,6 +108,8 @@ export type SiteBrand<
   Animations extends { animation: unknown; animations: unknown },
   Media extends Record<string, `(${string})`>,
   States extends Record<string, string>,
+  Contexts extends Record<string, ContextDeclaration> = {},
+  Variables extends readonly `--${string}`[] = [],
 > = {
   id: string
   colors: Colors
@@ -128,6 +131,19 @@ export type SiteBrand<
   media?: Media
   /** Added to, or replacing, the default aria and structural states. */
   states?: States
+  /**
+   * Context markers. A section's state for the parts inside it
+   * (`hero: { states: ['in'] }`, read as `'@within hero:in'`), or a document
+   * context the root provides (`js: { root: '[data-js]' }`, the no-JS gate).
+   */
+  contexts?: Contexts
+  /**
+   * Custom properties the page's own scripts or markup write, such as a
+   * scroll progress (`--p`) or a stagger index (`--i`). Declared, a sheet
+   * may read them in `$style` (`'calc(1 - var(--p))'`) and they keep their
+   * names in the generated CSS.
+   */
+  variables?: Variables
 }
 
 /** A 1px solid rule on one side, or on every side, or none. */
@@ -158,6 +174,8 @@ export function defineSiteSystem<
   const Animations extends { animation: any; animations: any },
   const Media extends Record<string, `(${string})`> = {},
   const States extends Record<string, string> = {},
+  const Contexts extends Record<string, ContextDeclaration> = {},
+  const Variables extends readonly `--${string}`[] = [],
 >(
   brand: SiteBrand<
     Colors,
@@ -172,7 +190,9 @@ export function defineSiteSystem<
     Durations,
     Animations,
     Media,
-    States
+    States,
+    Contexts,
+    Variables
   >,
 ) {
   type Color = Colors[number]
@@ -398,11 +418,22 @@ export function defineSiteSystem<
         States,
       bridges: {
         placeholder: { selector: '::placeholder', properties: ['color'] },
+        scrollbar: { selector: '::-webkit-scrollbar', properties: ['display'] },
+        'details-marker': {
+          selector: '::-webkit-details-marker',
+          properties: ['display'],
+        },
       },
+      contexts: (brand.contexts ?? {}) as Contexts,
     },
     externalCssVariables: [
       ...brand.colors.map((name) => `--color-${name}` as const),
       ...brand.fonts.map((name) => `--font-${name}` as const),
-    ] as readonly (`--color-${Color}` | `--font-${Fonts[number]}`)[],
+      ...(brand.variables ?? []),
+    ] as readonly (
+      | `--color-${Color}`
+      | `--font-${Fonts[number]}`
+      | Variables[number]
+    )[],
   })
 }

@@ -37,11 +37,19 @@ type StatesOf<D> = D extends {
   ? V
   : never
 
-/** What `$context` takes: a declared context, or a context and value. */
+/** A context the document root provides (`{ root: '[data-js]' }`). */
+type IsDocument<D> = D extends { readonly root: string } ? true : false
+
+/**
+ * What `$context` takes: a declared context, or a context and value. A
+ * document context is the root's own and is never a marker.
+ */
 export type ContextMarker<S> = {
-  [N in keyof DeclaredContexts<S> & string]:
-    | N
-    | `${N}=${ValuesOf<DeclaredContexts<S>[N]>}`
+  [N in keyof DeclaredContexts<S> & string]: IsDocument<
+    DeclaredContexts<S>[N]
+  > extends true
+    ? never
+    : N | `${N}=${ValuesOf<DeclaredContexts<S>[N]>}`
 }[keyof DeclaredContexts<S> & string]
 
 /** Whether context states may be read here: not in a native target. */
@@ -101,13 +109,15 @@ type MarkerError<M, S> = M extends string
   ? IsLiteral<M> extends true
     ? M extends ContextMarker<S>
       ? unknown
-      : M extends `${infer N}=${infer V}`
-        ? N extends Names<DeclaredContexts<S>>
-          ? TonedError<`Context '${N}' has no value '${V}' in $context. Its values: ${QuoteList<ValuesOf<DeclaredContexts<S>[N]>>}`>
-          : TonedError<UnknownContext<N, '$context', DeclaredContexts<S>>>
-        : M extends `${string}:${string}`
-          ? TonedError<`$context '${M}' is not a marker: a state is the provider's own and is never set; write the context ('${M extends `${infer N}:${string}` ? N : M}')`>
-          : TonedError<UnknownContext<M, '$context', DeclaredContexts<S>>>
+      : M extends Names<DeclaredContexts<S>>
+        ? TonedError<`Context '${M}' is provided by the document root; no part sets it with $context`>
+        : M extends `${infer N}=${infer V}`
+          ? N extends Names<DeclaredContexts<S>>
+            ? TonedError<`Context '${N}' has no value '${V}' in $context. Its values: ${QuoteList<ValuesOf<DeclaredContexts<S>[N]>>}`>
+            : TonedError<UnknownContext<N, '$context', DeclaredContexts<S>>>
+          : M extends `${string}:${string}`
+            ? TonedError<`$context '${M}' is not a marker: a state is the provider's own and is never set; write the context ('${M extends `${infer N}:${string}` ? N : M}')`>
+            : TonedError<UnknownContext<M, '$context', DeclaredContexts<S>>>
     : unknown
   : unknown
 

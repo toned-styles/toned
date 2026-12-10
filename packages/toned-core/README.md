@@ -449,6 +449,24 @@ const title = ui.stylesheet({
   sheet is built, naming the declaration to add. So is `$context` inside a
   condition.
 
+A document context is one the root element provides while it matches an
+attribute or pseudo-class selector. It suits a page-wide fact that no component
+owns: scripting is running, a theme attribute is set, a dialog is open.
+
+```ts
+contexts: { js: { root: '[data-js]' } }
+// <script>document.documentElement.dataset.js = ''</script> in <head>
+Beat: { opacity: 1, '@within js': { opacity: 0 } } // hidden only when JS can reveal it
+```
+
+Without JavaScript the root never matches, so every part keeps its resting
+value; this is the no-JS fallback. The CSS is one rule,
+`:where(:root[data-js]) { … }`, outside any caller scope. A class selector is
+refused because generated class names are namespaced and the page's own class
+would not match. A document context takes no `values` or `states`. No part can
+set it with `$context`: that is a type error and throws when the sheet is
+built. On native the host supplies it as a fact (`'@within js'`).
+
 On the web the provider carries marker classes (`site--_cx_card`, and
 `site--_cx_prose_faq` for a value) and the system's CSS carries one
 `:where()` rule per declared context, value and state, generated from the

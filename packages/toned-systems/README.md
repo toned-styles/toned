@@ -85,6 +85,23 @@ variables. Media conditions default to `sm`, `md`, `lg`, `xl` and `can-hover`,
 and states to the common aria and structural selectors; `media` and `states`
 in the brand add to or replace them.
 
+A brand may also declare `contexts` and `variables`:
+
+```ts
+contexts: {
+  js: { root: '[data-js]' }, // '@within js': the no-JS gate
+  hero: { states: ['in'] },  // '@within hero:in': a section's state for the parts inside it
+},
+states: { in: '[data-in]' },
+variables: ['--p', '--i'],   // written by the page's scripts or markup
+```
+
+A declared variable keeps its name in the generated CSS, so a sheet can read
+it in `$style` (`opacity: 'calc(1 - var(--p) * 1.6)'`). Pseudo-elements other
+than decoration are bridges: `placeholder` (colour), `scrollbar` and
+`details-marker` (display). Decoration that a design draws with an empty
+`::before` or `::after` is an `aria-hidden` part, which keeps every token.
+
 ### Sketch values to tokens (`@toned/systems/site/sketch`)
 
 `sitePalette(brand, variables)` collects a brand's values: colours from `--color-<name>` in
