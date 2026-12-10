@@ -210,6 +210,7 @@ test('effects load the external scripts after the inline ones, in document order
   )
   expect(source).toContain('import(/* @vite-ignore */ src)')
   expect(source).toContain("document.createElement('script')")
+  expect(source).toContain('.catch(reportError)')
 })
 
 test('effects with no external script load none', () => {

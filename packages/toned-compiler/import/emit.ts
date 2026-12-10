@@ -805,8 +805,8 @@ export const externalScripts = (page: Page): ExternalScript[] =>
 
 /**
  * Loads the external scripts in document order, a module by `import()` and a
- * classic script by a script element, and logs one that fails as the browser
- * would, going on to the next.
+ * classic script by a script element, and reports one that fails as the
+ * browser reports an uncaught error, going on to the next.
  */
 const loadSource = (external: ExternalScript[]): string[] =>
   external.length
@@ -831,7 +831,7 @@ const loadSource = (external: ExternalScript[]): string[] =>
         '              script.onerror = reject',
         '              document.body.append(script)',
         '            })',
-        '      ).catch((error) => console.error(error))',
+        '      ).catch(reportError)',
         '  })()',
       ]
     : []
