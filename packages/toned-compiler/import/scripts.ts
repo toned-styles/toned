@@ -55,8 +55,9 @@ const closing = (code: string, open: number): number => {
   const stack: string[] = []
   for (let i = open; i < code.length; i++) {
     const c = code[i]!
-    if (c === "'" || c === '"' || c === '`') {
-      i = skipString(code, i)
+    const skipped = skipOpaque(code, i)
+    if (skipped >= i) {
+      i = skipped
       continue
     }
     if (pairs[c]) stack.push(pairs[c])
@@ -75,6 +76,26 @@ const skipString = (code: string, start: number): number => {
     else if (code[i] === quote) return i
   }
   return code.length
+}
+
+/**
+ * The index of the last character of the string or comment that starts at
+ * `start`, or `start - 1` when none does. Scanners step over both: a quote in
+ * a comment (`// the ring's metal`) opens no string, and a brace in either
+ * opens no block.
+ */
+const skipOpaque = (code: string, start: number): number => {
+  const c = code[start]
+  if (c === "'" || c === '"' || c === '`') return skipString(code, start)
+  if (c === '/' && code[start + 1] === '/') {
+    const end = code.indexOf('\n', start)
+    return end < 0 ? code.length : end - 1
+  }
+  if (c === '/' && code[start + 1] === '*') {
+    const end = code.indexOf('*/', start + 2)
+    return end < 0 ? code.length : end + 1
+  }
+  return start - 1
 }
 
 /** The start of the member expression that ends just before `end`. */
@@ -120,7 +141,8 @@ const splitArgs = (text: string): string[] => {
   let start = 0
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!
-    if (c === "'" || c === '"' || c === '`') i = skipString(text, i)
+    const skipped = skipOpaque(text, i)
+    if (skipped >= i) i = skipped
     else if (c === '(' || c === '[' || c === '{') depth++
     else if (c === ')' || c === ']' || c === '}') depth--
     else if (c === ',' && depth === 0) {
@@ -290,7 +312,8 @@ class Scopes {
     const open: number[] = []
     for (let i = 0; i < code.length; i++) {
       const c = code[i]!
-      if (c === "'" || c === '"' || c === '`') i = skipString(code, i)
+      const skipped = skipOpaque(code, i)
+      if (skipped >= i) i = skipped
       else if (c === '{') open.push(i)
       else if (c === '}') {
         const start = open.pop()
@@ -461,7 +484,8 @@ const expressionEnd = (code: string, from: number): number => {
   let depth = 0
   for (let i = from; i < code.length; i++) {
     const c = code[i]!
-    if (c === "'" || c === '"' || c === '`') i = skipString(code, i)
+    const skipped = skipOpaque(code, i)
+    if (skipped >= i) i = skipped
     else if (c === '(' || c === '[' || c === '{') depth++
     else if (c === ')' || c === ']' || c === '}') {
       if (depth === 0) return i
@@ -500,19 +524,26 @@ const markupOf = (text: string): string =>
     })
     .join('')
 
-/** Methods that draw an element they are given, and never insert it. */
+/** Methods that draw an element they are given, and never insert it, and a constructor. */
 const DRAWS =
-  /^(?:drawImage|texImage2D|texSubImage2D|createImageBitmap|createPattern)$/
+  /^(?:drawImage|texImage2D|texSubImage2D|createImageBitmap|createPattern|new)$/
 
-/** The name of the call whose argument list holds `at`, or ''. */
+/**
+ * The name of the call whose argument list holds `at`, or ''. A constructor
+ * call (`new THREE.CanvasTexture(c)`) reads as `new`: it makes an object of
+ * what it is given, and puts nothing in the page.
+ */
 const calleeOf = (code: string, at: number): string => {
   let depth = 0
   for (let index = at; index >= 0; index--) {
     const char = code[index]
     if (char === ')') depth++
     else if (char === '(') {
-      if (depth === 0)
-        return /([A-Za-z_$][\w$]*)\s*$/.exec(code.slice(0, index))?.[1] ?? ''
+      if (depth === 0) {
+        const before = code.slice(0, index)
+        if (/\bnew\s+[A-Za-z_$][\w$.]*\s*$/.test(before)) return 'new'
+        return /([A-Za-z_$][\w$]*)\s*$/.exec(before)?.[1] ?? ''
+      }
       depth--
     }
   }

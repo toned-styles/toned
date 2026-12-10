@@ -210,3 +210,18 @@ test('a className write is listed only when it can set a state', () => {
     { line: 4, reason: "className write: m.className = 'tab ' + kind" },
   ])
 })
+
+test("a quote in a comment opens no string: a name's scope still ends where its block does", () => {
+  const { placed } = readDynamic([
+    `// the ring's metal
+function shadow(THREE) {
+  const c = document.createElement('canvas')
+  return new THREE.CanvasTexture(c)
+}
+function tint(a) {
+  for (let i = 0; i < 3; i++)
+    for (let c = 0; c < 3; c++) a.setComponent(i, c, 1)
+}`,
+  ])
+  expect(placed!.fragments).toEqual([])
+})

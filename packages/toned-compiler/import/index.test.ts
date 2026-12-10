@@ -977,6 +977,28 @@ test('a rule that matches nothing and that no script builds is left out of the s
   expect(files['report.json']).toMatch(/no script builds it: unused/)
 })
 
+test('an element a script builds only to hand to a constructor, as a texture source, reaches no rule', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.hero { padding: 8px }
+.float > :nth-child(1) { transition-delay: 1.3s }
+</style></head><body>
+<section class="hero"><p>x</p></section>
+<script>
+function shadow(THREE) {
+  const c = document.createElement('canvas')
+  c.width = 256
+  const t = new THREE.CanvasTexture(c)
+  return t
+}
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['structural.css']!).not.toMatch(/float/)
+})
+
 test('an element a script builds gets a contextual rule whose subject is any element', () => {
   const { files } = importPage({
     page: 'index.html',
