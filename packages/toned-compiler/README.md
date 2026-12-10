@@ -232,7 +232,10 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   (`@keyframes`, `animation:`, `el.style.animation =`). A built element the
   browser renders no box for (`<link>`, `<meta>`, `<template>`, the
   `<source>` and `<track>` of a media element) takes only a rule that sets
-  `display`.
+  `display`. A class a script adds to an element it selects
+  (`$('#turn').classList.add('swap')`) reaches a built element only when a
+  built element can be what that selector selects; one added to an element
+  the import cannot follow may reach any.
 - `built.styles.ts` and `built.tsx`: the parts of the elements scripts build.
   A built element is a part when the import knows where it lands and the
   script writes its whole class value as a constant (`class="fill"` in markup

@@ -237,18 +237,64 @@ const fragmentElements = (html: string, parent?: HtmlElement) => {
 }
 
 /** Whether a selector names a class a script may add at runtime. */
-const namesAddedClass = (
-  selectors: string | undefined,
-  anyClasses: ReadonlySet<string>,
-) =>
+const namesAddedClass = (selectors: string | undefined, added: Added) =>
   !!selectors &&
   parseSelectorList(selectors).some((selector) =>
     selector.compounds.some((compound) =>
       compound.simples.some(
-        (simple) => simple.kind === 'class' && anyClasses.has(simple.name),
+        (simple) => simple.kind === 'class' && added.page.has(simple.name),
       ),
     ),
   )
+
+/**
+ * The classes a script may add at runtime: to the page's elements, and to
+ * the elements it builds (`id` -1).
+ */
+type Added = { page: ReadonlySet<string>; built: ReadonlySet<string> }
+
+const addedOf = new WeakMap<BuiltPlaces, Added>()
+
+/**
+ * The classes a script may add. One it adds only to elements it selects
+ * reaches a built element only if some built element can be what a selector
+ * selects; one written any other way, or a state, may reach any.
+ */
+function addedClasses(places: BuiltPlaces, dynamic: Dynamic): Added {
+  const known = addedOf.get(places)
+  if (known) return known
+  const page = new Set([
+    ...places.anyClasses,
+    ...dynamic.stateClasses,
+    ...places.selectedClasses.keys(),
+  ])
+  const built = new Set([
+    ...places.anyClasses,
+    ...[...dynamic.stateClasses].filter(
+      (name) => !places.selectedClasses.has(name),
+    ),
+  ])
+  const elements = places.fragments.flatMap((place) =>
+    fragmentElements(place.html),
+  )
+  const any = { page, built }
+  for (const [name, selectors] of places.selectedClasses) {
+    if (built.has(name)) continue
+    const subjects = [...selectors].flatMap((selector) =>
+      parseSelectorList(selector)
+        .flatMap(expandIs)
+        .flatMap((complex) => complex.compounds.at(-1) ?? []),
+    )
+    if (
+      subjects.some((subject) =>
+        elements.some((element) => mayMatch(element, subject, any)),
+      )
+    )
+      built.add(name)
+  }
+  addedOf.set(places, any)
+  return any
+}
 
 const fragmentsOf = new WeakMap<BuiltPlaces, Fragment[]>()
 
@@ -262,7 +308,7 @@ const fragmentsOf = new WeakMap<BuiltPlaces, Fragment[]>()
 function placedFragments(
   places: BuiltPlaces,
   root: HtmlElement,
-  anyClasses: ReadonlySet<string>,
+  anyClasses: Added,
 ): Fragment[] {
   const known = fragmentsOf.get(places)
   if (known) return known
@@ -316,7 +362,7 @@ export function anchoredBuilt(
 ): HtmlElement[] {
   const places = dynamic.placed
   if (!places) return []
-  const anyClasses = new Set([...places.anyClasses, ...dynamic.stateClasses])
+  const anyClasses = addedClasses(places, dynamic)
   return placedFragments(places, root, anyClasses).flatMap((fragment) =>
     fragment.anchored ? fragment.elements : [],
   )
@@ -332,7 +378,7 @@ export function looseBuiltTags(
 ): Set<string> {
   const places = dynamic.placed
   if (!places) return new Set()
-  const anyClasses = new Set([...places.anyClasses, ...dynamic.stateClasses])
+  const anyClasses = addedClasses(places, dynamic)
   return new Set(
     placedFragments(places, root, anyClasses).flatMap((fragment) =>
       fragment.anchored
@@ -498,13 +544,15 @@ export function planBuilt(
 const mayMatch = (
   element: HtmlElement,
   compound: Compound,
-  anyClasses: ReadonlySet<string>,
+  anyClasses: Added,
 ) =>
   compound.simples.every((simple) =>
     simple.kind === 'type'
       ? element.tag === simple.name.toLowerCase()
       : simple.kind === 'class'
-        ? anyClasses.has(simple.name) || classes(element).includes(simple.name)
+        ? (element.id === -1 ? anyClasses.built : anyClasses.page).has(
+            simple.name,
+          ) || classes(element).includes(simple.name)
         : simple.kind === 'id'
           ? attr(element, 'id') === simple.name
           : true,
@@ -514,7 +562,7 @@ const mayMatchFrom = (
   element: HtmlElement,
   compounds: Compound[],
   index: number,
-  anyClasses: ReadonlySet<string>,
+  anyClasses: Added,
 ): boolean => {
   if (!mayMatch(element, compounds[index]!, anyClasses)) return false
   return mayMatchAbove(element, compounds, index, anyClasses)
@@ -529,7 +577,7 @@ const mayMatchAbove = (
   element: HtmlElement,
   compounds: Compound[],
   index: number,
-  anyClasses: ReadonlySet<string>,
+  anyClasses: Added,
 ): boolean => {
   if (index === 0) return true
   const combinator = compounds[index]!.combinator
@@ -568,7 +616,7 @@ export function builtCanMatch(
 ): boolean {
   const places = dynamic.placed
   if (!places) return scriptBuildsSubject(selectors, dynamic.built)
-  const anyClasses = new Set([...places.anyClasses, ...dynamic.stateClasses])
+  const anyClasses = addedClasses(places, dynamic)
   const fragments = placedFragments(places, root, anyClasses)
   const matching = (text: string, element: HtmlElement, anchored: boolean) =>
     parseSelectorList(text)

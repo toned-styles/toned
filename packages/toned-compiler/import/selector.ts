@@ -316,6 +316,11 @@ export type BuiltPlaces = {
   /** Classes a script writes on elements it does not build here: any built element may carry them. */
   anyClasses: Set<string>
   /**
+   * Classes a script writes only on elements it selects, with the selectors:
+   * a built element carries one only if it can be what a selector selects.
+   */
+  selectedClasses: Map<string, Set<string>>
+  /**
    * Tags of elements a script makes with `createElement` or a constructor,
    * puts in the page and gives no class: no markup holds them, so the import
    * cannot write a class into them.

@@ -249,7 +249,12 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
     dynamicAttributes: new Set(),
     documentAttributes: new Set(),
     built: new Set(),
-    placed: { fragments: [], anyClasses: new Set(), bareTags: new Set() },
+    placed: {
+      fragments: [],
+      anyClasses: new Set(),
+      selectedClasses: new Map(),
+      bareTags: new Set(),
+    },
     animatesBuilt: false,
   }
   for (const code of scripts) {
@@ -886,12 +891,22 @@ function readPlaces(code: string, places: BuiltPlaces): void {
   )) {
     const receiver = code.slice(receiverStart(code, match.index), match.index)
     if (constructed(receiver.trim())) continue
+    // On an element the script selects, the class lands only where that
+    // selector can match.
+    const selector = selectorOf(receiver, match.index)
     const from = match.index + match[0].length
     for (const string of code
       .slice(from, expressionEnd(code, from))
       .matchAll(STRING))
-      for (const word of string[2]!.split(/\s+/))
-        if (/^-?[_a-zA-Z][\w-]*$/.test(word)) places.anyClasses.add(word)
+      for (const word of string[2]!.split(/\s+/)) {
+        if (!/^-?[_a-zA-Z][\w-]*$/.test(word)) continue
+        if (selector === undefined) places.anyClasses.add(word)
+        else
+          places.selectedClasses.set(
+            word,
+            new Set([...(places.selectedClasses.get(word) ?? []), selector]),
+          )
+      }
   }
   for (const found of literals(code)) {
     if (consumed.some(([from, to]) => found.start >= from && found.end <= to))

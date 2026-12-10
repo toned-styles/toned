@@ -1678,3 +1678,28 @@ document.querySelector('#finishes').innerHTML = ['a', 'b'].map((f) => \`<label c
   // The script that styles its own names is served as it was.
   expect(files['public/grain.js']).toBeUndefined()
 })
+
+test('a class a script adds to an element it selects reaches a built element only when the built element can be what it selects', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.cfg h2 .swap { display: inline-block }
+canvas.swap { opacity: 0 }
+</style></head><body>
+<section class="hero"><div class="cfg"><h2><span class="swap">Ring</span></h2></div><canvas id="cv"></canvas><div class="list"></div></section>
+<script>
+const cv = document.querySelector('#cv')
+cv.classList.add('swap')
+setTimeout(() => cv.classList.remove('swap'), 300)
+document.addEventListener('pick', (e) => { e.target.innerHTML = \`<span>\${e.detail}</span>\` })
+</script>
+</body></html>`,
+    classPrefix: 'hq-',
+  })
+  expect(files['structural.css'] ?? '').not.toContain('cfg')
+  const markup = Object.entries(files)
+    .filter(([path]) => path.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(markup).not.toContain('hq-cfg')
+})
