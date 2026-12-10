@@ -11,13 +11,26 @@
  * Colours and fonts are CSS custom properties the site sets itself
  * (`--color-<name>`, `--font-<name>`), declared as external variables.
  */
-import { defineSystem, defineToken } from '@toned/core'
+import { defineSystem, defineToken, type TokenConfig } from '@toned/core'
 import type { ContextDeclaration } from '@toned/core/system'
 import type { CSSProperties } from 'react'
 
 import * as layout from '../base/layout.ts'
 
 type Declarations = Readonly<Record<string, string | number>>
+
+/** CSS properties a brand declares, each with the exact values it allows. */
+export type DeclaredProperties = {
+  readonly [P in keyof CSSProperties]?: readonly string[]
+}
+
+/** A token per declared property, taking only its listed values. */
+type DeclaredTokens<P extends DeclaredProperties> = {
+  readonly [K in keyof P]: TokenConfig<
+    P[K] extends readonly string[] ? P[K] : readonly never[],
+    CSSProperties
+  >
+}
 
 /** Viewport range, in rem, over which a fluid size goes from min to max. */
 const FLUID_FROM = 22.5
@@ -116,6 +129,7 @@ export type SiteBrand<
   States extends Record<string, string>,
   Contexts extends Record<string, ContextDeclaration> = {},
   Variables extends readonly `--${string}`[] = [],
+  Properties extends DeclaredProperties = {},
 > = {
   id: string
   colors: Colors
@@ -150,6 +164,13 @@ export type SiteBrand<
    * names in the generated CSS.
    */
   variables?: Variables
+  /**
+   * CSS properties the site system has no token for, each with the exact
+   * values this brand uses (`translate: ['0 -4px', '-50% 0']`). Each becomes
+   * a token of the same name that takes only those values, so a one-off
+   * value is a visible brand decision, not an escape hatch.
+   */
+  properties?: Properties
 }
 
 /** A 1px solid rule on one side, or on every side, or none. */
@@ -182,6 +203,7 @@ export function defineSiteSystem<
   const States extends Record<string, string> = {},
   const Contexts extends Record<string, ContextDeclaration> = {},
   const Variables extends readonly `--${string}`[] = [],
+  const Properties extends DeclaredProperties = {},
 >(
   brand: SiteBrand<
     Colors,
@@ -198,7 +220,8 @@ export function defineSiteSystem<
     Media,
     States,
     Contexts,
-    Variables
+    Variables,
+    Properties
   >,
 ) {
   type Color = Colors[number]
@@ -413,10 +436,23 @@ export function defineSiteSystem<
     }),
   }
 
+  const declared = {} as Record<string, unknown>
+  for (const [property, values] of Object.entries(brand.properties ?? {})) {
+    if (property in tokens)
+      throw new Error(
+        `${brand.id}: ${property} is a site token; declare its values there, not in properties`,
+      )
+    declared[property] = defineToken({
+      values: values as readonly string[],
+      resolve: (value) => ({ [property]: value }) as CSSProperties,
+    })
+  }
+
   return defineSystem({
     id: brand.id,
     targets: ['web'],
-    tokens,
+    tokens: { ...tokens, ...declared } as typeof tokens &
+      DeclaredTokens<Properties>,
     conditions: {
       animations: brand.animations.animations as Animations['animations'],
       media: { ...SITE_MEDIA, ...brand.media } as typeof SITE_MEDIA & Media,

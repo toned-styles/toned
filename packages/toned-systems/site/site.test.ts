@@ -19,6 +19,7 @@ const brand = defineSiteSystem({
   grids: { split: '1fr 1fr', lead: 'minmax(0, 5fr) minmax(0, 7fr)' },
   ease: 'cubic-bezier(0.2, 0.7, 0.1, 1)',
   durations: { fast: 160, base: 320, slow: 640 },
+  properties: { translate: ['0 -4px', '-50% 0'], visibility: ['hidden'] },
   animations: defineAnimations({
     fade: {
       keyframes: { from: { opacity: '0' }, to: { opacity: '1' } },
@@ -254,6 +255,36 @@ describe('animation timing', () => {
   })
 })
 
+describe('declared properties', () => {
+  test('a property the brand declares takes exactly the values it lists', () => {
+    expect(run({ translate: '-50% 0', visibility: 'hidden' })).toMatchObject({
+      translate: '-50% 0',
+      visibility: 'hidden',
+    })
+  })
+
+  test('a declared property may not shadow a site token', () => {
+    expect(() =>
+      defineSiteSystem({
+        id: 'shadow',
+        colors: [],
+        fonts: [],
+        type: {},
+        radii: {},
+        shadows: {},
+        materials: {},
+        widths: {},
+        fluid: {},
+        grids: {},
+        ease: 'ease',
+        durations: { base: 320 },
+        animations: defineAnimations({}),
+        properties: { display: ['contents'] },
+      }),
+    ).toThrow(/display is a site token/)
+  })
+})
+
 describe('typing', () => {
   test('brand names type-check and unknown names do not', () => {
     brand.stylesheet({
@@ -267,7 +298,12 @@ describe('typing', () => {
         radius: 'full',
         elevation: 'card',
         animation: 'fade',
+        translate: '0 -4px',
       },
+    })
+    brand.stylesheet({
+      // @ts-expect-error -- not a declared translate
+      Root: { translate: '0 -5px' },
     })
     brand.stylesheet({
       // @ts-expect-error -- not a brand colour
