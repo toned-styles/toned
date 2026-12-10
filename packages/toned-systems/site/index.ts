@@ -179,7 +179,7 @@ export type SiteBrand<
   Steps extends readonly number[] = [],
   Backgrounds extends Record<string, string> = {},
   Transitions extends Record<string, readonly TransitionLayer[]> = {},
-  Rules extends Record<string, `${number}px ${BorderStyle}`> = {},
+  Rules extends Record<string, BorderRule> = {},
   Sizes extends readonly string[] = [],
   Values extends Record<string, readonly string[]> = {},
 > = {
@@ -265,7 +265,8 @@ export type SiteBrand<
   /**
    * Border rules beyond the 1px solid hairline, by name
    * (`'px2': '2px solid'`, `'dashed-px1.5': '1.5px dashed'`). Each joins the
-   * `borderWidth`, `borderTopWidth` and `borderBottomWidth` tokens.
+   * `borderWidth`, `borderTopWidth` and `borderBottomWidth` tokens. A rule
+   * with a width alone (`'width-px3': '3px'`) keeps the style the part has.
    */
   rules?: Rules
 }
@@ -280,6 +281,8 @@ export const COLOR_KEYWORDS = [
 export const PAINT_KEYWORDS = ['none', ...COLOR_KEYWORDS] as const
 
 type BorderStyle = 'solid' | 'dashed' | 'dotted' | 'double'
+/** A border rule: a width and a style, or a width alone. */
+type BorderRule = `${number}px ${BorderStyle}` | `${number}px`
 
 const keysOf = <O extends object>(record: O) =>
   Object.keys(record) as (keyof O & string)[]
@@ -306,7 +309,7 @@ export function defineSiteSystem<
   const Steps extends readonly number[] = [],
   const Backgrounds extends Record<string, string> = {},
   const Transitions extends Record<string, readonly TransitionLayer[]> = {},
-  const Rules extends Record<string, `${number}px ${BorderStyle}`> = {},
+  const Rules extends Record<string, BorderRule> = {},
   const Sizes extends readonly string[] = [],
   const Values extends Record<string, readonly string[]> = {},
 >(
@@ -394,6 +397,20 @@ export function defineSiteSystem<
         ),
     })
 
+  /**
+   * A position offset: any site step, below zero too, a brand size, or any
+   * other CSS length, which stays an inline style.
+   */
+  const edge = (field: keyof CSSProperties) =>
+    defineToken({
+      values: [
+        ...(spaceValues as readonly Offset[]),
+        ...NEGATIVE_STEPS,
+        new String(),
+      ] as const,
+      resolve: (value) => ({ [field]: spaceOf(value as Space) }),
+    })
+
   /** A 1px solid rule on one side, or on every side, a brand rule, or none. */
   const rule = (side: 'border' | 'borderTop' | 'borderBottom') =>
     defineToken({
@@ -409,7 +426,10 @@ export function defineSiteSystem<
             : value === 'none'
               ? ['0', 'none']
               : brand.rules![value as keyof Rules]!.split(' ')
-        return { [`${side}Width`]: width, [`${side}Style`]: style }
+        return {
+          [`${side}Width`]: width,
+          ...(style ? { [`${side}Style`]: style } : {}),
+        }
       },
     })
 
@@ -478,10 +498,10 @@ export function defineSiteSystem<
     alignSelf: layout.alignSelf,
     placeItems: layout.placeItems,
     placeSelf: layout.placeSelf,
-    top: layout.top,
-    left: layout.left,
-    right: layout.right,
-    bottom: layout.bottom,
+    top: edge('top'),
+    left: edge('left'),
+    right: edge('right'),
+    bottom: edge('bottom'),
     zIndex: layout.zIndex,
     cursor: layout.cursor,
     opacity: layout.opacity,
@@ -512,6 +532,10 @@ export function defineSiteSystem<
           bold: '700',
         }[value],
       }),
+    }),
+    fontStyle: defineToken({
+      values: ['normal', 'italic'],
+      resolve: (value) => ({ fontStyle: value }),
     }),
     italic: defineToken({
       values: [true],

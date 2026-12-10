@@ -213,11 +213,11 @@ const DRIVEN = (property: string): string | undefined =>
     ? 'bg'
     : (PAINT[property] ??
       (
-        { opacity: 'opacity', borderRadius: 'radius', flex: 'flex' } as Record<
-          string,
-          string
-        >
-      )[property])
+        { opacity: 'opacity', borderRadius: 'radius' } as Record<string, string>
+      )[property] ??
+      (KEYWORDS[property] && !MULTI_FIELD.has(property) ? property : undefined))
+/** Keyword tokens that set more than one field: a literal would set them all. */
+const MULTI_FIELD = new Set(['flexDirection', 'listStyle'])
 /** CSS colours every paint takes; SVG paints also take `none`. */
 const COLOR_KEYWORDS = new Set(['transparent', 'currentColor', 'inherit'])
 const SVG_PAINTS = new Set(['fill', 'stroke'])
@@ -249,6 +249,15 @@ const borderParts = (value: string) => {
       (part) => COLOR_KEYWORDS.has(part) || measureColor(part) !== undefined,
     ),
   }
+}
+/** Border width longhands: a width alone keeps the style the part has. */
+const WIDTHS = new Set(['borderWidth', 'borderTopWidth', 'borderBottomWidth'])
+/** A width-only border rule's site name and width, or none. */
+const widthRule = (value: string) => {
+  const px = words(value).length === 1 ? toPx(value) : undefined
+  return px === undefined
+    ? undefined
+    : { name: `width-px${measuredName(px)}`, width: value.trim() }
 }
 /** A border rule's site name: `thin` is 1px solid; others are brand rules. */
 const ruleName = (px: number, style: string) =>
@@ -319,11 +328,13 @@ const KEYWORDS: Record<string, readonly string[]> = {
       'objectFit',
       'textAlign',
       'listStyle',
+      'fontStyle',
     ].map((name) => [name, siteValues(name)]),
   ),
   flexDirection: ['column', 'column-reverse', 'row', 'row-reverse'],
-  fontStyle: ['italic'],
 }
+const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/
+
 /** Keyword props whose site token takes any string. */
 const FREE = new Set(['aspectRatio', 'objectPosition'])
 const WEIGHTS: Record<string, string> = {
@@ -614,6 +625,8 @@ export function buildVocabulary(
   // Border rules beyond the hairline, named by width and style.
   const rules: Record<string, string> = {}
   for (const use of live) {
+    const alone = WIDTHS.has(use.property) && widthRule(use.value)
+    if (alone) rules[alone.name] = alone.width
     if (!BORDERS[use.property]) continue
     const { width, style } = borderParts(use.value)
     const px = toPx(width ?? '')
@@ -678,13 +691,22 @@ export function buildVocabulary(
     }
   }
 
-  // Values a script drives, whole, by the site token they extend.
+  // Values a site token lacks, whole, by the token they extend: values a
+  // script drives, keywords the site does not list, elliptical radii.
   const values: Record<string, string[]> = {}
   for (const use of uses) {
-    const name = use.runtime?.length && DRIVEN(use.property)
-    if (!name || (BACKGROUNDS[use.property] && isImage(use.value))) continue
+    const name = DRIVEN(use.property)
     const value = squash(use.value)
-    if (!(values[name] ??= []).includes(value)) values[name].push(value)
+    if (!name || (BACKGROUNDS[use.property] && isImage(value))) continue
+    const lacking = use.runtime?.length
+      ? true
+      : KEYWORDS[use.property]
+        ? !KEYWORDS[use.property]!.includes(value) &&
+          !CSS_WIDE.test(value) &&
+          !(use.property === 'zIndex' && /^-?\d+$/.test(value))
+        : use.property === 'borderRadius' && value.includes('/')
+    if (lacking && !(values[name] ??= []).includes(value))
+      values[name].push(value)
   }
 
   // Steps: lengths no step of the shared scale is within tolerance of;
@@ -696,8 +718,7 @@ export function buildVocabulary(
       const px = toPx(part)
       if (measureClamp(part)) continue
       if (px === undefined) {
-        if (part !== '100%' && isSize(part) && !OFFSETS.has(use.property))
-          sizes.add(part)
+        if (part !== '100%' && isSize(part)) sizes.add(part)
         continue
       }
       if (
@@ -900,17 +921,17 @@ export function classify(
 
   if (vocab.properties?.[property]?.includes(value))
     return token(property, { token: value })
+  const extended = DRIVEN(property)
+  if (extended && vocab.values?.[extended]?.includes(value))
+    return token(extended, { token: value })
   if (use.runtime?.length) {
-    const name = DRIVEN(property)
-    if (name && vocab.values?.[name]?.includes(value))
-      return token(name, { token: value })
     const lengths =
       SPACE[property] ||
       MARGIN[property] ||
       OFFSETS.has(property) ||
       property === 'inset'
     const image = BACKGROUNDS[property] && isImage(value)
-    if (!lengths && !image && property !== 'transition')
+    if (!lengths && !image && !FREE.has(property) && property !== 'transition')
       return {
         kind: 'raw',
         reason: `reads a runtime variable (${use.runtime.join(', ')})`,
@@ -921,7 +942,7 @@ export function classify(
     if (property === 'borderRadius') return token('radius', { token: value })
     if (property === 'font') return token('typeRole', { token: value })
   }
-  if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value))
+  if (CSS_WIDE.test(value))
     return { kind: 'raw', reason: `CSS-wide keyword ${value} has no token` }
 
   const background = BACKGROUNDS[property] && isImage(value)
@@ -960,6 +981,13 @@ export function classify(
       }
     }
     return within(hit) ? token(PAINT[property]!, hit) : drift('colour', hit)
+  }
+
+  if (WIDTHS.has(property)) {
+    const alone = widthRule(value)
+    return alone && vocab.rules?.[alone.name]
+      ? token(property, { token: alone.name })
+      : { kind: 'raw', reason: `border width ${value} is not a brand rule` }
   }
 
   if (BORDERS[property]) {
@@ -1047,7 +1075,7 @@ export function classify(
 
   if (OFFSETS.has(property) || property === 'inset') {
     if (property === 'inset') return token('inset', { token: value })
-    const hit = nearestSpace(vocab, value)
+    const hit = nearestOffset(vocab, value)
     if (hit && within(hit) && hit.token !== '100%') return token(property, hit)
     return toPx(value) !== undefined
       ? drift('offset', hit)

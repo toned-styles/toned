@@ -28,7 +28,11 @@ const brand = defineSiteSystem({
       { property: 'translate', duration: 800, easing: 'ease', delay: 100 },
     ],
   },
-  rules: { px2: '2px solid', 'dashed-px1.5': '1.5px dashed' },
+  rules: {
+    px2: '2px solid',
+    'dashed-px1.5': '1.5px dashed',
+    'width-px3': '3px',
+  },
   sizes: ['100svh', '72%', 'calc(100% - 34px)'],
   variables: ['--p', '--deep'],
   values: {
@@ -499,6 +503,35 @@ describe('the CSS vocabulary a page reaches for', () => {
     })
   })
 
+  test('an offset takes the site steps, below zero too, and the brand sizes', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of ['top', 'left', 'right', 'bottom'])
+      expect(values[name]!.values).toEqual(
+        expect.arrayContaining([-10, 14, 3.5, '72%', 'auto']),
+      )
+    expect(run({ top: -10, left: 14, right: '72%', bottom: 'auto' })).toEqual({
+      top: '-2.5rem',
+      left: '3.5rem',
+      right: '72%',
+      bottom: 'auto',
+    })
+  })
+
+  test('alignment takes the first and last baselines; font style takes normal', () => {
+    for (const name of ['alignItems', 'alignSelf'] as const)
+      expect(brand.tokens[name].values).toEqual(
+        expect.arrayContaining(['first baseline', 'last baseline']),
+      )
+    expect(run({ alignItems: 'first baseline', fontStyle: 'normal' })).toEqual({
+      alignItems: 'first baseline',
+      fontStyle: 'normal',
+    })
+    expect(run({ fontStyle: 'italic' })).toEqual({ fontStyle: 'italic' })
+  })
+
   test('a layer may sit behind its parent', () => {
     expect(brand.tokens.zIndex.values).toEqual(expect.arrayContaining([-1, -2]))
   })
@@ -531,7 +564,14 @@ describe('the CSS vocabulary a page reaches for', () => {
       'none',
       'px2',
       'dashed-px1.5',
+      'width-px3',
     ])
+    expect(run({ borderWidth: 'width-px3' })).toEqual({
+      borderTopWidth: '3px',
+      borderRightWidth: '3px',
+      borderBottomWidth: '3px',
+      borderLeftWidth: '3px',
+    })
     expect(run({ borderWidth: 'dashed-px1.5' })).toMatchObject({
       borderTopWidth: '1.5px',
       borderStyle: 'dashed',

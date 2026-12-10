@@ -423,6 +423,7 @@ test('a value a script drives extends its site token; a staggered transition is 
   })
   expect(v.sizes).toEqual([
     'calc(var(--v) * 100%)',
+    'calc(var(--x) * 1%)',
     'max(24px, (100vw - var(--wrap)) / 2)',
   ])
   expect(v.transitions).toEqual({
@@ -451,5 +452,70 @@ test('a value a script drives extends its site token; a staggered transition is 
     'left=calc(var(--x) * 1%)',
     'transition=opacity-2',
     'raw: reads a runtime variable (--s)',
+  ])
+})
+
+test('offsets take negative steps; a keyword or radius the site lacks is a brand value; free props pass runtime reads', () => {
+  const page = [
+    decl('right', '-40px'),
+    decl('top', '-7px'),
+    decl('top', '50%'),
+    decl('alignItems', 'first baseline'),
+    decl('fontStyle', 'normal'),
+    decl('fontStyle', 'italic'),
+    decl('flex', '1 1 100%'),
+    decl('borderRadius', '50% 50% 50% 50% / 60% 60% 40% 40%'),
+    { ...decl('objectPosition', 'var(--pos)'), runtime: ['--pos'] },
+    { ...decl('aspectRatio', 'var(--ar)'), runtime: ['--ar'] },
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.steps).toEqual([-1.75])
+  expect(v.sizes).toEqual(['50%'])
+  expect(v.values).toEqual({
+    flex: ['1 1 100%'],
+    radius: ['50% 50% 50% 50% / 60% 60% 40% 40%'],
+  })
+  const roles = rolesByRule(page, v)
+  expect(
+    page.map((u) => {
+      const o = classify(u, v, roles)
+      return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+    }),
+  ).toEqual([
+    'right=-10',
+    'top=-1.75',
+    'top=50%',
+    'alignItems=first baseline',
+    'fontStyle=normal',
+    'fontStyle=italic',
+    'flex=1 1 100%',
+    'radius=50% 50% 50% 50% / 60% 60% 40% 40%',
+    'objectPosition=var(--pos)',
+    'aspectRatio=var(--ar)',
+  ])
+})
+
+test('a border width alone is a width-only brand rule; the part keeps its style', () => {
+  const page = [
+    decl('border', '4px solid #1e1b19'),
+    decl('borderWidth', '3px'),
+    decl('borderTopWidth', '1px'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.rules).toEqual({
+    px4: '4px solid',
+    'width-px3': '3px',
+    'width-px1': '1px',
+  })
+  const roles = rolesByRule(page, v)
+  expect(
+    page.map((u) => {
+      const o = classify(u, v, roles)
+      return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+    }),
+  ).toEqual([
+    'borderWidth + borderColor=px4 ink',
+    'borderWidth=width-px3',
+    'borderTopWidth=width-px1',
   ])
 })

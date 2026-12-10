@@ -5,8 +5,9 @@
  * A page that writes `--i: 3` on a card and reads `var(--i)` in a delay is
  * passing a parameter. The site system declares each as a token named as the
  * property: `'number'` when every value the page gives is a unitless number,
- * otherwise the exact list of values. A value that reads a variable the page
- * changes at runtime stays raw, and the list holds the rest. A property a
+ * otherwise the exact list of values. A value that reads a variable is listed
+ * as written: the browser reads the variable where the class applies, as it
+ * did where the page set it. A property a
  * script also sets is a parameter only as a number: the script's values are
  * unknown, so no list could hold them.
  *
@@ -28,7 +29,6 @@ export function brandParameters(
   const byName = new Map<string, Use[]>()
   for (const use of uses) {
     if (!use.property.startsWith('--')) continue
-    if (use.runtime?.length || /var\(/.test(use.value)) continue
     const list = byName.get(use.property) ?? []
     list.push(use)
     byName.set(use.property, list)

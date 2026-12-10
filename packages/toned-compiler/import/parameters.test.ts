@@ -30,6 +30,7 @@ test('custom properties the page sets on elements become typed parameters', () =
   expect(parameters).toEqual({
     '--i': 'number',
     '--tint': ['#F4D9CF', '#E9C9B8'],
+    '--w': ['calc(var(--wrap) * 2)'],
   })
   expect(outcomes.get(2)).toEqual({ kind: 'token', prop: '--i', token: '3' })
   expect(outcomes.get(3)).toEqual({ kind: 'token', prop: '--i', token: '.5' })
@@ -38,18 +39,24 @@ test('custom properties the page sets on elements become typed parameters', () =
     prop: '--tint',
     token: '#E9C9B8',
   })
-  expect(outcomes.has(7)).toBe(false)
   expect(outcomes.has(8)).toBe(false)
 })
 
-test('a value that reads a runtime variable stays raw; the rest still form the list', () => {
+test('a value that reads a runtime variable is listed as written: the browser reads the variable where the class applies', () => {
   const { parameters, outcomes } = brandParameters([
     use(1, '--x', '4px'),
     use(2, '--x', 'var(--p)', ['--p']),
+    use(3, '--c', '#0000 calc(var(--r) - .75px), #191614 var(--r)', ['--r']),
   ])
-  expect(parameters).toEqual({ '--x': ['4px'] })
-  expect(outcomes.has(1)).toBe(true)
-  expect(outcomes.has(2)).toBe(false)
+  expect(parameters).toEqual({
+    '--x': ['4px', 'var(--p)'],
+    '--c': ['#0000 calc(var(--r) - .75px), #191614 var(--r)'],
+  })
+  expect(outcomes.get(2)).toEqual({
+    kind: 'token',
+    prop: '--x',
+    token: 'var(--p)',
+  })
 })
 
 test('a property a script also sets is a parameter only when it is a number', () => {
