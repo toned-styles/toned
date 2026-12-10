@@ -202,7 +202,9 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
   `className`, which toned composes into the part's own. A class a script only
   selects is a hook, not a class: the element carries it as `data-hook` (`<S.Card
 data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
-  no stylesheet can reach it. A hook named in script text the import cannot
+  no stylesheet can reach it. Asking an element whether it has a class
+  (`p.classList.contains('ios')`) is selecting it too: the call becomes
+  `p.matches('[data-hook~=ios]')`. A hook named in script text the import cannot
   read as a selector is listed in the report. Elements that differ only by the custom
   properties their style attributes set (`style="--k:3"` on each frame of a
   sequence) share one part: each property is a variant axis of the sheet, and

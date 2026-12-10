@@ -1210,9 +1210,21 @@ type Place = {
   start: number
   end: number
   name: string
-  /** A class list statement, a `class=` value in markup, or a `.name` in a selector. */
-  kind: 'list' | 'markup' | 'selector'
+  /**
+   * A class list statement, a `class=` value in markup, a `.name` in a
+   * selector, or the one name a `classList.contains(…)` call tests.
+   */
+  kind: 'list' | 'markup' | 'selector' | 'test'
+  /** For a test, the span of `classList.contains('name')`, without its dot. */
+  call?: { start: number; end: number }
 }
+
+/** A selection: a selector names the class, or `classList.contains` tests it. */
+const selects = (place: Place) =>
+  place.kind === 'selector' || place.kind === 'test'
+
+/** A `classList.contains(` call open at the end of a literal's context. */
+const CONTAINS_CALL = /\.(classList\s*\.\s*contains\s*\(\s*)$/
 
 /** Where in the code each class name is read or written. */
 function classPlaces(code: string): Place[] {
@@ -1228,6 +1240,22 @@ function classPlaces(code: string): Place[] {
         })
   }
   for (const literal of literals(code)) {
+    // `el.classList.contains('name')` asks what `el.matches('.name')` asks.
+    const contains = CONTAINS_CALL.exec(literal.context)
+    const close = /^\s*\)/.exec(code.slice(literal.end + 1))
+    if (contains && close && /^[\w-]+$/.test(literal.text)) {
+      places.push({
+        start: literal.start,
+        end: literal.end,
+        name: literal.text,
+        kind: 'test',
+        call: {
+          start: literal.start - 1 - contains[1]!.length,
+          end: literal.end + 1 + close[0].length,
+        },
+      })
+      continue
+    }
     if (inClassStatement(literal.context)) {
       tokens(literal.text, literal.start, 'list')
       continue
@@ -1301,7 +1329,7 @@ export const scriptListedClasses = (code: Scripts): Set<string> =>
 export function scriptOwnClasses(code: string): Set<string> {
   const written = new Set(
     classPlaces(code)
-      .filter((place) => place.kind !== 'selector')
+      .filter((place) => !selects(place))
       .map((place) => place.name),
   )
   return new Set(
@@ -1317,7 +1345,7 @@ export function scriptSelectorClasses(code: Scripts): Set<string> {
   const selected = new Set<string>()
   const other = new Set<string>()
   for (const place of pageClassPlaces(code))
-    (place.kind === 'selector' ? selected : other).add(place.name)
+    (selects(place) ? selected : other).add(place.name)
   for (const name of other) selected.delete(name)
   return selected
 }
@@ -1335,12 +1363,13 @@ export function hookScriptClasses(
   let out = ''
   let at = 0
   for (const place of classPlaces(code)) {
-    if (
-      place.kind !== 'selector' ||
-      !hooks.has(place.name) ||
-      own.has(place.name)
-    )
+    if (!selects(place) || !hooks.has(place.name) || own.has(place.name))
       continue
+    if (place.call) {
+      out += `${code.slice(at, place.call.start)}matches('[data-hook~=${place.name}]')`
+      at = place.call.end
+      continue
+    }
     out += `${code.slice(at, place.start - 1)}[data-hook~=${place.name}]`
     at = place.end
   }
@@ -1583,7 +1612,7 @@ export const unsureBuiltTags = (code: string): Set<string> =>
 export const scriptSelectedClasses = (code: Scripts): Set<string> =>
   new Set(
     pageClassPlaces(code)
-      .filter((place) => place.kind === 'selector')
+      .filter(selects)
       .map((place) => place.name),
   )
 

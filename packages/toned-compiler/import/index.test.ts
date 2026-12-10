@@ -349,10 +349,11 @@ if (document.querySelector('.phone').classList.contains('ios')) go()
   const sketch = files['feats.sketch.tsx']!
   expect(sketch).toMatch(/':run': \{\s+opacity: '0'/)
   expect(sketch).toContain('data-run=""')
-  // The script only selects .phone: a hook. It reads .ios as a class.
-  expect(sketch).toContain("className: 'ios'")
-  expect(sketch).toContain('data-hook="phone"')
-  expect(files['effects.js']).toContain("classList.contains('ios')")
+  // The script only selects .phone and asks whether it has .ios: both hooks.
+  expect(sketch).toContain('data-hook="phone ios"')
+  expect(files['effects.js']).toContain(
+    "querySelector('[data-hook~=phone]').matches('[data-hook~=ios]')",
+  )
 })
 
 test('html and body are the parts of a document sketch; * is the brand document layer', () => {
@@ -1602,10 +1603,36 @@ if (document.querySelector('.box').classList.contains('box')) document.body.data
         : undefined,
     classPrefix: 'hq-',
   })
-  expect(files['hero.tsx']).toContain('hq-box')
-  expect(files['effects.js']).toContain("querySelector('.hq-box')")
+  // The page script only selects .box: a hook, which the prefix leaves.
+  expect(files['hero.tsx']).toMatch(/data-hook="box"/)
+  expect(files['effects.js']).toContain(
+    "querySelector('[data-hook~=box]').matches('[data-hook~=box]')",
+  )
   const grain = files['public/grain.js'] ?? ''
   expect(grain).not.toContain('hq-box')
+})
+
+test('a class a script only asks an element whether it has is a hook, and the script matches it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.duo[data-front="ios"] .ios { z-index: 2 }
+.duo[data-front="and"] .and { z-index: 2 }
+</style></head><body>
+<section class="hero"><div class="duo" data-front="ios"><figure class="ph ios"></figure><figure class="ph and"></figure></div></section>
+<script>
+const duo = document.querySelector('.duo')
+duo.querySelectorAll('.ph').forEach(p => p.addEventListener('click', () => { duo.dataset.front = p.classList.contains('ios') ? 'ios' : 'and' }))
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+    classPrefix: 'hq-',
+  })
+  expect(files['effects.js']).toContain(
+    "p.matches('[data-hook~=ios]') ? 'ios' : 'and'",
+  )
+  expect(files['hero.tsx']).not.toMatch(/hq-ios/)
+  expect(files['hero.tsx']).toMatch(/data-hook="[^"]*\bios\b/)
 })
 
 test('a class prefix leaves a string a script stores as data as it is, though it spells a class', () => {
