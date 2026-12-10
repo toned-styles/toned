@@ -254,12 +254,12 @@ test('an !important declaration takes part in the cascade above every normal one
     color: 'red',
     ':hover': { color: 'blue' },
     opacity: '1',
-    ':nth-child(2)': { opacity: '.5' },
+    ':nth-child-2': { opacity: '.5' },
   })
   expect(styles.Badge).toEqual({
     color: 'green',
     opacity: '1',
-    ':nth-child(2)': { opacity: '.5' },
+    ':nth-child-2': { opacity: '.5' },
   })
   expect(result.notes.join('\n')).toMatch(
     /Btn: `.btn:hover` color is overridden in the source by `.btn`/,
@@ -291,8 +291,8 @@ test('branches that each hold an !important value keep their order', () => {
 `)
   expect(result.notes.filter((n) => n.includes('moved'))).toEqual([])
   expect(Object.keys(result.sections[0]!.styles.Title!)).toEqual([
-    ':nth-child(2)',
-    ':nth-child(3)',
+    ':nth-child-2',
+    ':nth-child-3',
   ])
 })
 

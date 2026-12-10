@@ -358,6 +358,15 @@ const BUILT_IN_ATTRIBUTE_STATES: Record<string, string> = {
   '[open]': 'open',
 }
 
+/** Pseudo-classes the core offers without a declaration. */
+const BUILT_IN_STATES = new Set([
+  'hover',
+  'focus',
+  'focus-visible',
+  'focus-within',
+  'active',
+])
+
 /** Pseudo-classes a context offers without a declaration. */
 const BUILT_IN_CONTEXT_STATES = new Set([
   'hover',
@@ -591,10 +600,12 @@ export function planSelector(
         return state.name
       const condition = subjectCondition(state, dynamic, plan)
       if (typeof condition === 'object') return condition
-      if (state.kind === 'pseudo-class' && state.name !== 'has') {
-        // Any other pseudo-class (`:nth-child(2)`, `:not(.in)`) is a state the
-        // ancestor declares, named after the selector it matches. `:has()`
-        // declares its own.
+      if (
+        state.kind === 'pseudo-class' &&
+        !(condition.slice(1) in plan.states)
+      ) {
+        // A `:not(.in)` is a state the ancestor declares, named after the
+        // selector it matches. Other pseudo-classes declare their own.
         const alias = stateName(condition)
         plan.states[alias] = condition
         return alias
@@ -755,5 +766,11 @@ function subjectCondition(
   }
   if (['is', 'where', 'matches', 'any'].includes(simple.name))
     return { reason: `${simple.text} has no toned form` }
-  return simple.text
+  if (BUILT_IN_STATES.has(simple.name) && simple.arg === undefined)
+    return simple.text
+  // Any other pseudo-class (`:first-child`, `:nth-child(2)`, `:disabled`) is
+  // a state the brand declares, named after the selector it matches.
+  const name = stateName(simple.text)
+  plan.states[name] = simple.text
+  return `:${name}`
 }
