@@ -16,7 +16,9 @@ import { SITE_BRIDGES } from '@toned/systems/site'
 
 import type { Rules, Sources } from './structure.ts'
 import { words } from './values.ts'
-import type { Outcome } from './vocabulary.ts'
+import { STEP_PROPS, type Outcome } from './vocabulary.ts'
+
+const STEP = /^-?\d+(\.\d+)?$/
 
 export type TokenRules = { [key: string]: string | number | TokenRules }
 
@@ -103,7 +105,10 @@ export function tokenRules(
       const token = tokens[i]!
       // A later value wins, as in the cascade: it moves to the end.
       delete out[prop]
-      out[prop] = numeric.has(prop) ? Number(token) : token
+      out[prop] =
+        numeric.has(prop) || (STEP_PROPS.has(prop) && STEP.test(token))
+          ? Number(token)
+          : token
     }
   }
   return out

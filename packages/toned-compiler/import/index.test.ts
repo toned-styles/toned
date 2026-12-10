@@ -421,13 +421,13 @@ test('toned: each section is a brand stylesheet of tokens and a component spread
 
 export const heroStyles = brand.stylesheet({
   Root: {
-    paddingY: '0',
-    paddingX: '7',
+    paddingY: 0,
+    paddingX: 7,
     bgColor: 'paper',
     '--d': 2,
     '@md': {
-      paddingY: '0',
-      paddingX: '16',
+      paddingY: 0,
+      paddingX: 16,
     },
   },
   Title: {

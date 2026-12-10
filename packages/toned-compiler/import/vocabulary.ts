@@ -313,6 +313,16 @@ const MARGIN: Record<string, string> = {
   marginRight: 'marginRight',
 }
 const OFFSETS = new Set(['top', 'left', 'right', 'bottom'])
+/**
+ * The site props a space step writes to: the scale holds numbers, so a step
+ * there is a number, never the string of one, which the site would pass
+ * through as a unitless length.
+ */
+export const STEP_PROPS: ReadonlySet<string> = new Set([
+  ...Object.values(SPACE),
+  ...Object.values(MARGIN),
+  ...OFFSETS,
+])
 const TYPE_PROPS = new Set([
   'fontSize',
   'lineHeight',

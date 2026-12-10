@@ -37,9 +37,42 @@ test('a shorthand outcome is its props in order, a token holding spaces kept who
     ),
   ).toEqual({
     paddingTop: 'calc(var(--pt) + 4px)',
-    paddingBottom: '4.5',
-    paddingRight: '4.5',
-    paddingLeft: '6.5',
+    paddingBottom: 4.5,
+    paddingRight: 4.5,
+    paddingLeft: 6.5,
+  })
+})
+
+test('a space, margin or edge step is the number the site scale holds, a keyword or length kept', () => {
+  expect(
+    tokens(
+      {
+        gap: '28px',
+        height: '72px',
+        marginTop: '-8px',
+        top: '28px',
+        left: '50%',
+        width: 'auto',
+        paddingY: '10px',
+      },
+      {
+        gap: { kind: 'token', prop: 'gap', token: '7' },
+        height: { kind: 'token', prop: 'height', token: '18' },
+        marginTop: { kind: 'token', prop: 'marginTop', token: '-2' },
+        top: { kind: 'token', prop: 'top', token: '7' },
+        left: { kind: 'token', prop: 'left', token: '50%' },
+        width: { kind: 'token', prop: 'width', token: 'auto' },
+        paddingY: { kind: 'token', prop: 'paddingY', token: '2.5' },
+      },
+    ),
+  ).toEqual({
+    gap: 7,
+    height: 18,
+    marginTop: -2,
+    top: 7,
+    left: '50%',
+    width: 'auto',
+    paddingY: 2.5,
   })
 })
 
