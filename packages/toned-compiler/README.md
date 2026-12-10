@@ -230,11 +230,14 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
 - `built.styles.ts` and `built.tsx`: the parts of the elements scripts build.
   A built element is a part when the import knows where it lands and the
   script writes its whole class value as a constant (`class="fill"` in markup
-  it builds, or `el.className = 'fill'`), no script both sets and selects
-  that class or toggles it as a state, and no head script writes it. A name
-  a script only selects goes on the built element as `data-hook="fill"`
-  beside the part's class, and the script's selectors read the hook, as they
-  do for markup. Every copy of a value
+  it builds, or `el.className = 'fill'`), no script toggles that class as a
+  state, and no head script writes it. A name a script only selects goes on
+  the built element as `data-hook="fill"` beside the part's class, and the
+  script's selectors read the hook, as they do for markup; a name a script
+  both sets and selects stays beside the part's class as it is. A name a
+  script writes and styles itself, in a stylesheet it injects, is that
+  script's own: a class prefix leaves it as it is there, though the markup
+  carries the same name. Every copy of a value
   is one part. A copy that matches more rules than the others reads them
   under a valued context, `@within built-fill=v1`, that the page element
   holding it provides with `$context: 'built-fill=v1'`; a value whose copies

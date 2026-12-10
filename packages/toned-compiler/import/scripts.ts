@@ -1159,6 +1159,23 @@ export const scriptListedClasses = (code: string): Set<string> =>
   )
 
 /**
+ * The class names a script styles itself: it writes them (a class list
+ * statement, or markup it builds) and names them in text that is no selector
+ * the import reads, such as a stylesheet it injects. They are the script's
+ * own, whatever the markup calls its elements.
+ */
+export function scriptOwnClasses(code: string): Set<string> {
+  const written = new Set(
+    classPlaces(code)
+      .filter((place) => place.kind !== 'selector')
+      .map((place) => place.name),
+  )
+  return new Set(
+    unplacedClassMentions(code, written).map((mention) => mention.name),
+  )
+}
+
+/**
  * The class names a script reads only through selectors: it never sets them,
  * lists them or writes them into markup it builds.
  */

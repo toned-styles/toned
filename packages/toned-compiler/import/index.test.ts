@@ -606,7 +606,7 @@ test('a class prefix: kept classes carry it in markup, structural CSS, effects a
 <nav class="nav"><i class="dot"></i><b class="hint">by and now</b></nav>
 <script>
 // a hint, by default
-document.querySelector('.nav').insertAdjacentHTML('beforeend', '<i class="made"></i>')
+document.querySelector('.nav')\nwhere().insertAdjacentHTML('beforeend', '<i class="made"></i>')
 </script>
 </body></html>`,
     readAsset: (href) =>
@@ -615,8 +615,8 @@ document.querySelector('.nav').insertAdjacentHTML('beforeend', '<i class="made">
         : undefined,
     classPrefix: 'hq-',
   })
-  // A script both selects and sets the built .made, so it is no part: the
-  // rule for it keeps .nav a class, and that class takes the prefix.
+  // A script builds .made where the import cannot follow, so it is no part:
+  // the rule for it keeps .nav a class, and that class takes the prefix.
   expect(files['nav.tsx']).toContain('className="hq-nav"')
   expect(files['structural.css']).toMatch(/\.hq-nav\b[^{]*\.made\b/)
   expect(files['effects.js']).toContain("querySelector('.hq-nav')")
@@ -1421,4 +1421,56 @@ test('the built-class reader ends its statement, so a script that opens with a p
     `${effects.replace(/^export /gm, '')}\nrunEffects()`,
   )(document)
   expect(written).toEqual(['<li class="tnd-fill">a</li>'])
+})
+
+test('a built element whose class a script both sets and selects is a part, and keeps the name beside the part class', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.feat { padding: 8px }
+.feat > * { position: relative; z-index: 1 }
+</style></head><body>
+<section class="hero"><div class="feat" id="feat"><p>a</p></div></section>
+<script>
+const g = document.createElement('span')
+g.className = 'grain'
+const feat = document.querySelector('#feat')
+if (!feat.querySelector('.grain')) feat.append(g)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['built.styles.ts']).toMatch(
+    /Grain: \{[^}]*position: 'relative',[^}]*zIndex: '1',/,
+  )
+  expect(files['structural.css'] ?? '').not.toMatch(/toned-built|\.feat/)
+  expect(files['effects.js']).toContain(
+    "g.className = 'grain ' + tonedBuilt('grain') + ''",
+  )
+  expect(files['effects.js']).toContain("feat.querySelector('.grain')")
+})
+
+test('a class prefix leaves a name a script sets and styles itself as it is in that script, though the markup carries the same name', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.opts .box { padding: 2px }
+</style>
+<script type="module" src="/grain.js"></script>
+</head><body>
+<section class="hero"><div class="opts"><span class="box"></span></div></section>
+<script>
+if (document.querySelector('.box').classList.contains('box')) document.body.dataset.ok = ''
+</script>
+</body></html>`,
+    readAsset: (href) =>
+      href === '/grain.js'
+        ? "const css = '.grain.box { inset: 0 }'\nconst g = document.createElement('span')\ng.className = 'grain box'\nif (!document.querySelector(':scope > .grain.box')) document.body.append(g)\n"
+        : undefined,
+    classPrefix: 'hq-',
+  })
+  expect(files['hero.tsx']).toContain('hq-box')
+  expect(files['effects.js']).toContain("querySelector('.hq-box')")
+  const grain = files['public/grain.js'] ?? ''
+  expect(grain).not.toContain('hq-box')
 })

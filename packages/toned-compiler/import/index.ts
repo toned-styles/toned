@@ -54,6 +54,7 @@ import {
   builtClassValues,
   scriptSelectedClasses,
   scriptListedClasses,
+  scriptOwnClasses,
   writeBuiltClasses,
   unsureBuiltTags,
   scriptClassReferences,
@@ -537,20 +538,6 @@ function builtParts(
       .filter(kept)
       .flatMap((script) => [...builtClassValues(script.text)]),
   )
-  // A name a script only selects goes on as a hook, and one it only sets is
-  // the part's class; one it both sets and selects must stay a class, and
-  // then the value is no part.
-  const texts = [...inlineScripts, ...external].flatMap((script) =>
-    script.text ? [script.text] : [],
-  )
-  const listedNames = new Set(
-    texts.flatMap((text) => [...scriptListedClasses(text)]),
-  )
-  const read = new Set(
-    texts
-      .flatMap((text) => [...scriptSelectedClasses(text)])
-      .filter((name) => listedNames.has(name)),
-  )
   // A tag without a class is keyed `<tag>`: the script writes a class into
   // every such tag, so each must be one the import can write and place.
   for (const script of [...inlineScripts, ...external])
@@ -568,7 +555,7 @@ function builtParts(
       !key ||
       !rewritable.has(key) ||
       fixed.has(key) ||
-      names.some((name) => read.has(name) || dynamic.stateClasses.has(name))
+      names.some((name) => dynamic.stateClasses.has(name))
     )
       continue
     parted.set(element, key)
@@ -952,28 +939,40 @@ export function emitPage(
       ? `${prefix}${name}`
       : undefined
   const className = (name: string) => marker(name) ?? name
+  // A name a script writes and styles itself is its own there.
+  const renameIn = (code: string, own = scriptOwnClasses(code)) =>
+    renameScriptClasses(code, (name) =>
+      own.has(name) ? undefined : marker(name),
+    )
   if (prefix) {
     for (const effect of effects)
-      if (effect.code) effect.code = renameScriptClasses(effect.code, marker)
-    for (const [line, code] of inlineHead)
-      inlineHead.set(line, renameScriptClasses(code, marker))
+      if (effect.code) effect.code = renameIn(effect.code)
+    for (const [line, code] of inlineHead) inlineHead.set(line, renameIn(code))
     const renamed = new Set(
       [...keptClasses].filter((name) => markupClasses.has(name)),
     )
     const unplaced = (origin: string, code: string, firstLine: number) => {
+      const own = scriptOwnClasses(code)
       for (const { line, name } of unplacedClassMentions(code, renamed))
-        unrewritten.push({
-          origin,
-          line: firstLine + line,
-          reason: `.${name} is named in text the import cannot read as a selector; it keeps its old name there`,
-        })
+        if (!own.has(name))
+          unrewritten.push({
+            origin,
+            line: firstLine + line,
+            reason: `.${name} is named in text the import cannot read as a selector; it keeps its old name there`,
+          })
     }
     for (const script of inlineScripts)
       unplaced(options.page, script.text, script.line)
     for (const script of external)
       if (script.text) unplaced(script.src, script.text, 1)
-    for (const [src, code] of externalCode)
-      externalCode.set(src, renameScriptClasses(code, marker))
+    for (const script of external) {
+      const code = externalCode.get(script.src)
+      if (code !== undefined)
+        externalCode.set(
+          script.src,
+          renameIn(code, scriptOwnClasses(script.text ?? code)),
+        )
+    }
   }
   for (const script of external) {
     const code = externalCode.get(script.src)
