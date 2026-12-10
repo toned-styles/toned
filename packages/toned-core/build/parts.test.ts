@@ -140,12 +140,15 @@ describe('a compiled part writes its conditions as native CSS', () => {
     Card: { $context: 'card', gap: 4, opacity: 0, ':on': { opacity: 1 } },
     Wash: { bg: 'red', ':on': { opacity: 1 } },
     Tint: { bg: 'red/50', ':on': { opacity: 1 } },
+    Glow: { opacity: 0, ':on': { bg: 'blue' } },
+    Fade: { bg: 'red/50', ':on': { bg: 'blue' } },
   })
   const subset = buildStyles(nt, { subset: { sheets: [sheet] } })
   const renderer = createWebRenderer(nt, { manifest: subset.manifest })
   const resolved = renderer.resolve(sheet)
-  const part = (name: 'Root' | 'Faq' | 'Mark' | 'Card' | 'Wash' | 'Tint') =>
-    resolved[name].className!.split(' ').find((c) => c.startsWith('nt--_p'))!
+  const part = (
+    name: 'Root' | 'Faq' | 'Mark' | 'Card' | 'Wash' | 'Tint' | 'Glow' | 'Fade',
+  ) => resolved[name].className!.split(' ').find((c) => c.startsWith('nt--_p'))!
   const rules = (name: string) =>
     subset.css
       .split('\n')
@@ -193,6 +196,14 @@ describe('a compiled part writes its conditions as native CSS', () => {
     const tint = part('Tint')
     expect(rules(tint)).toContain('color-mix(in oklab, red')
     expect(rules(tint)).toContain('--nt-toned-alpha-background-color:')
+  })
+
+  it("writes a condition's alpha colour as its plain value where nothing sets the alpha", () => {
+    const glow = part('Glow')
+    expect(rules(glow)).toContain(
+      `.${glow}.${glow}:where([data-on]){background-color:blue}`,
+    )
+    expect(rules(part('Fade'))).toContain('rgb(from blue')
   })
 
   it("writes a pseudo element's condition as a rule that sets the host's channel", () => {

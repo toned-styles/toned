@@ -12,7 +12,13 @@ import {
   assertManifestConditions,
   systemDefinition,
 } from '../build/manifest.ts'
-import { partClass, partHash, partMarkers, partPrefix } from '../build/parts.ts'
+import {
+  partAtoms,
+  partClass,
+  partHash,
+  partMarkers,
+  partPrefix,
+} from '../build/parts.ts'
 import { assertPlanInSubset } from '../build/subset.ts'
 import {
   type CompiledPlan,
@@ -257,7 +263,10 @@ export function createRenderer<S extends TokenStyleDeclaration>(
     const hash = compiledParts && partHash(props.style)
     if (!hash) return loose(props)
     // A part that carries its atoms leaves only the markers on the element.
-    const carrying = partHash(props.style, props.className ?? '')
+    const carrying = partHash(
+      props.style,
+      partAtoms(props.className ?? '', system.id).join(' '),
+    )
     if (carrying && compiledParts!.has(carrying))
       return {
         className: [

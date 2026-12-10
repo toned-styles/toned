@@ -112,6 +112,13 @@ export function partMarkers(className: string, id?: string): string[] {
     .filter((name) => name && isMarkerClass(name, id))
 }
 
+/** The classes a compiled part may carry: all but the markers. */
+export function partAtoms(className: string, id?: string): string[] {
+  return className
+    .split(/\s+/)
+    .filter((name) => name && !isMarkerClass(name, id))
+}
+
 type Atom = { readonly order: number; readonly body: string }
 
 const CLASS = /\.((?:\\.|[a-zA-Z0-9_-])+)/g
@@ -215,6 +222,9 @@ function declarationList(body: string): [string, string][] {
 }
 
 const ALPHA = /var\((--[\w-]*toned-alpha-[\w-]+)\s*,/
+/** An alpha colour a style writes as one value, scaled by its parameter. */
+const SCALED =
+  /^rgb\(from (.+) r g b \/ calc\(alpha \* var\((--[\w-]*toned-alpha-[\w-]+), 1\)\)\)$/
 
 /**
  * The declarations a part carries for its atoms, in the order the CSS wrote
@@ -455,13 +465,17 @@ function unread(style: Record<string, unknown>): string[] {
 /**
  * A part's rules: its base declarations, then one rule per condition in the
  * order the chain read them. A field whose chain reads a toggle CSS cannot
- * select natively keeps its chain in the base rule.
+ * select natively keeps its chain in the base rule. When the part knows
+ * every class on its element (it carries them all, or there are none), an
+ * alpha colour whose parameter nothing on the element sets computes to its
+ * colour, so the rule writes the colour (see carry).
  */
 function partRules(
   style: Style,
   selector: string,
   toggles: ReadonlyMap<string, Native>,
   carried = '',
+  known = false,
 ): string {
   const base: Record<string, unknown> = { ...style }
   const links: Link[] = []
@@ -480,6 +494,20 @@ function partRules(
   // to it with `revert-layer`; in one rule that keyword would skip it. A
   // field the atom already sets to the same value needs no second write.
   const atoms = new Map(declarationList(carried))
+  if (known) {
+    const set = new Set(
+      [...Object.keys(style), ...atoms.keys()].filter((name) =>
+        name.startsWith('--'),
+      ),
+    )
+    const plain = (value: unknown) => {
+      const match = typeof value === 'string' && SCALED.exec(value.trim())
+      return match && !set.has(match[2]!) ? match[1]! : value
+    }
+    for (const [field, value] of Object.entries(base))
+      base[field] = plain(value)
+    for (const link of links) link.value = plain(link.value) as string
+  }
   for (const [field, value] of Object.entries(base)) {
     const atom = atoms.get(cssName(field))
     if (
@@ -572,7 +600,10 @@ export function compileParts(
   const carriedClasses = new Set<string>()
   const loose = new Set<string>()
   const capped: CompiledPlan[] = []
-  const rules = new Map<string, { key: string; style: Style; body: string }>()
+  const rules = new Map<
+    string,
+    { key: string; style: Style; body: string; known: boolean }
+  >()
   const prefix = partPrefix(system)
   // A scoped system's toggles hold only under its scope: its chains stay.
   const toggles = scope
@@ -597,33 +628,32 @@ export function compileParts(
           continue
         }
         let key = plainKey(style)!
-        // A scoped system's atoms hold only under its scope: they stay.
-        const carried = scope
-          ? []
-          : className
-              .split(/\s+/)
-              .filter((name) => name && !isMarkerClass(name, system.id))
+        const classes = partAtoms(className, system.id)
         let body = ''
-        if (!carried.every((name) => atoms.has(name)))
-          for (const name of carried) loose.add(name)
-        else if (carried.length) {
-          for (const name of carried) carriedClasses.add(name)
-          hash = partHash(style, className)!
-          key = `${className}\0${key}`
+        let known = false
+        // A scoped system's atoms hold only under its scope: they stay.
+        if (scope ? classes.length : !classes.every((name) => atoms.has(name)))
+          for (const name of classes) loose.add(name)
+        else {
+          // The part knows every class on its element: it carries them.
+          for (const name of classes) carriedClasses.add(name)
+          hash = partHash(style, classes.join(' '))!
+          key = `${classes.join(' ')}\0${key}`
           body = carry(
-            carried.map((name) => atoms.get(name)!),
+            classes.map((name) => atoms.get(name)!),
             style,
           )
+          known = true
         }
-        const known = rules.get(hash)
-        if (known) {
-          if (known.key !== key)
+        const seen = rules.get(hash)
+        if (seen) {
+          if (seen.key !== key)
             throw new Error(
               `Toned build: two part styles share the hash ${hash}`,
             )
           continue
         }
-        rules.set(hash, { key, style, body })
+        rules.set(hash, { key, style, body, known })
       }
     }
   }
@@ -632,9 +662,9 @@ export function compileParts(
     hashes,
     css: hashes
       .map((hash, index) => {
-        const { style, body } = rules.get(hash)!
+        const { style, body, known } = rules.get(hash)!
         const name = `.${partClass(prefix, index)}`
-        return partRules(style, `${name}${name}`, toggles, body)
+        return partRules(style, `${name}${name}`, toggles, body, known)
       })
       .join('\n'),
     carried: carriedClasses,
