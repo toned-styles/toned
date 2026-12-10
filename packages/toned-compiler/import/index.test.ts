@@ -17,6 +17,7 @@ body { margin: 0; font: 16px/1.5 system-ui }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none } }
 @keyframes rise { from { opacity: 0 } to { opacity: 1 } }
 .ghost { color: red }
+.lift { translate: 0 calc(var(--p) * -4px) }
 `
 
 const html = `<!doctype html><html><head>
@@ -25,7 +26,7 @@ const html = `<!doctype html><html><head>
 <style>.note { margin: 0 4px; float: left }</style>
 <script>document.documentElement.classList.add('js')</script>
 </head><body>
-<section class="hero"><h1>Title</h1><a class="btn" href="#" style="margin-top: 8px">Go</a>
+<section class="hero"><h1 class="lift">Title</h1><a class="btn" href="#" style="margin-top: 8px">Go</a>
 <p class="note reveal">n</p></section>
 <nav class="menu"><button onclick="x()">m</button><div class="card"><img src="a.png" alt=""></div></nav>
 <script>
@@ -115,6 +116,13 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   expect(hero).toContain("padding: 'clamp(1.25rem, 1rem + 1vw, 2.5rem)'")
   expect(hero).toContain("'@reduced-motion': {")
   expect(hero).toContain("'reduced-motion': '(prefers-reduced-motion: reduce)'")
+  expect(files['brand.ts']).toContain(
+    "  properties: {\n    float: ['left'],\n    translate: ['0 calc(var(--p) * -4px)'],\n  },",
+  )
+  expect(files['brand.ts']).toContain("\n  variables: ['--p'],")
+  expect(
+    report.declarations.find((d) => d.property === 'float')?.outcome,
+  ).toEqual({ kind: 'token', prop: 'float', token: 'left' })
   expect(files['brand.ts']).toContain(
     "media: {\n    'reduced-motion': '(prefers-reduced-motion: reduce)',",
   )

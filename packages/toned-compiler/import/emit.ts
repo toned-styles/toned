@@ -406,6 +406,7 @@ export function brandSource(
   contexts: Record<string, unknown>,
   states: Record<string, string>,
   media: Record<string, string> = {},
+  runtime: string[] = [],
 ): string {
   const durations = { ...vocab.durations }
   if (durations.base === undefined) durations.base = 320
@@ -439,6 +440,9 @@ export function brandSource(
     grids: {},
     ease: vocab.ease || 'ease',
     durations,
+    ...(vocab.properties && Object.keys(vocab.properties).length
+      ? { properties: vocab.properties }
+      : {}),
   }
   const body = literal(brand)
     .slice(0, -2)
@@ -453,7 +457,7 @@ export function brandSource(
         Object.keys(contexts).length
           ? `\n  contexts: ${literal(contexts, '  ')},`
           : ''
-      }\n}`,
+      }${runtime.length ? `\n  variables: ${literal(runtime, '  ')},` : ''}\n}`,
     )
   const variables = {
     ...Object.fromEntries(

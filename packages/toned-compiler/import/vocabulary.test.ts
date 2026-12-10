@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import {
   buildVocabulary,
   classify,
+  declaredProperties,
   rolesByRule,
   type Use,
 } from './vocabulary.ts'
@@ -141,4 +142,32 @@ test('a 3- or 4-value padding is named side by side', () => {
     'paddingY + paddingRight + paddingLeft=2.5 3 2.5',
   )
   expect(name('10px 13px 50% 10px')).toMatch(/^raw: 50% is not a step/)
+})
+
+test('a property with no site token is declared with the values the page uses', () => {
+  const page: Use[] = [
+    decl('translate', '0 -4px'),
+    decl('translate', '0  -4px'),
+    { ...decl('translate', 'calc(var(--p) * 2px)'), runtime: ['--p'] },
+    decl('strokeLinecap', 'round'),
+    decl('marginTop', '4px'),
+    decl('--tint', 'red'),
+    decl('opacity', '.5'),
+  ]
+  const roles = rolesByRule(page, vocab)
+  const properties = declaredProperties(page, vocab, roles)
+  expect(properties).toEqual({
+    translate: ['0 -4px', 'calc(var(--p) * 2px)'],
+    strokeLinecap: ['round'],
+  })
+  const named = { ...vocab, properties }
+  expect(classify(page[2]!, named, roles)).toEqual({
+    kind: 'token',
+    prop: 'translate',
+    token: 'calc(var(--p) * 2px)',
+  })
+  expect(classify(decl('translate', '0 -5px'), named, roles)).toEqual({
+    kind: 'raw',
+    reason: 'no site token for translate',
+  })
 })

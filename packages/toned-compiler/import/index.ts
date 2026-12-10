@@ -49,6 +49,7 @@ import {
 import {
   buildVocabulary,
   classify,
+  declaredProperties,
   rolesByRule,
   type Outcome,
   type Use,
@@ -220,6 +221,12 @@ export function importPage(options: ImportOptions): ImportResult {
       rootVars,
     )
   const roles = rolesByRule(uses, vocab)
+  if (!options.system)
+    vocab.properties = declaredProperties(
+      uses.filter((use) => !rootDeclaration.has(use.id)),
+      vocab,
+      roles,
+    )
   const {
     sections,
     overrides,
@@ -336,6 +343,7 @@ export function importPage(options: ImportOptions): ImportResult {
       contexts,
       states,
       media,
+      [...new Set(uses.flatMap((use) => use.runtime ?? []))].sort(),
     )
   }
 

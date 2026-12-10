@@ -51,6 +51,11 @@ export interface Vocabulary {
   fluid: Record<string, string>
   ease: string
   durations: Record<string, number>
+  /**
+   * Properties with no site token, each with the exact values the brand
+   * allows: `defineSiteSystem`'s `properties`.
+   */
+  properties?: Record<string, string[]>
 }
 
 /** One declaration's value, after root variables are substituted. */
@@ -621,6 +626,8 @@ export function classify(
     reason: `${what} ${value} is outside tolerance${describe(hit)}`,
   })
 
+  if (vocab.properties?.[property]?.includes(value))
+    return token(property, { token: value })
   if (use.runtime?.length)
     return {
       kind: 'raw',
@@ -840,6 +847,37 @@ export function classify(
       reason: 'a custom property the page sets on this element',
     }
   return { kind: 'raw', reason: `no site token for ${property}` }
+}
+
+/**
+ * The properties no site token covers, with the values the page gives them:
+ * what the brand declares so that each such value is a token. A value that
+ * reads a runtime variable counts: the brand declares the variable too.
+ */
+export function declaredProperties(
+  uses: Use[],
+  vocab: Vocabulary,
+  roles: ReadonlyMap<number, string | undefined>,
+): Record<string, string[]> {
+  const found = new Map<string, Set<string>>()
+  for (const use of uses) {
+    if (use.property.startsWith('--')) continue
+    const { runtime: _, ...plain } = use
+    const outcome = classify(plain, { ...vocab, properties: {} }, roles)
+    if (
+      outcome.kind !== 'raw' ||
+      outcome.reason !== `no site token for ${use.property}`
+    )
+      continue
+    let values = found.get(use.property)
+    if (!values) found.set(use.property, (values = new Set()))
+    values.add(squash(use.value))
+  }
+  return Object.fromEntries(
+    [...found]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([property, values]) => [property, [...values]]),
+  )
 }
 
 /** The type role each rule's font tuple names, for `classify`. */
