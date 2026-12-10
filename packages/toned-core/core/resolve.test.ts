@@ -31,6 +31,9 @@ describe('a token resolves only the values it takes', () => {
     expect(resolveConfiguredToken(anyNumber, '10', tokens)).toEqual({
       zIndex: '10',
     })
+    expect(resolveConfiguredToken(anyNumber, '.05', tokens)).toEqual({
+      zIndex: '.05',
+    })
     expect(() => resolveConfiguredToken(anyNumber, 'top', tokens)).toThrow(
       /"top" is not a value/,
     )

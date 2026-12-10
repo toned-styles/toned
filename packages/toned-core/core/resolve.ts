@@ -115,7 +115,7 @@ export function resolveAlphaChannels(
   ]
 }
 
-const NUMERAL = /^-?\d+(\.\d+)?$/
+const NUMERAL = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/
 
 /** A closed token takes only the values it lists. A `dynamic` token, one that
  * lists none, or one listing a boxed sentinel (`new String()` takes any string,
