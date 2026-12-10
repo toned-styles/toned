@@ -401,17 +401,45 @@ const resting = (frame: AnimationFrame | undefined, keyframes: string) =>
  */
 export function animationCss(
   animations: Readonly<Record<string, AnimationInput>>,
+  played: Readonly<Record<string, AnimationInput>> = animations,
 ): string {
+  const names = keyframesNames(animations)
   const timed: Record<string, AnimationInput> = {}
   const scrolled: Record<string, AnimationInput> = {}
-  for (const [name, entry] of Object.entries(animations))
+  for (const [name, entry] of Object.entries(played))
     (isAnimationDefinition(entry) && entry.timeline !== undefined
       ? scrolled
       : timed)[name] = entry
-  const gated = keyframesCss(scrolled)
+  const gated = keyframesCss(scrolled, names)
   return gated
-    ? `${keyframesCss(timed)}${SCROLL_TIMELINE_SUPPORTS} {${gated}}`
-    : keyframesCss(timed)
+    ? `${keyframesCss(timed, names)}${SCROLL_TIMELINE_SUPPORTS} {${gated}}`
+    : keyframesCss(timed, names)
+}
+
+/**
+ * The name each animation's keyframes go by: the first animation's with the
+ * same keyframes, reduced-motion form, last frame and kind of timeline. Animations that
+ * differ only in timing (an importer's `on`, `on-2`, `on-3`) play one
+ * `@keyframes`, each with its own duration, delay and easing.
+ */
+export function keyframesNames(
+  animations: Readonly<Record<string, AnimationInput>>,
+): ReadonlyMap<string, string> {
+  const first = new Map<string, string>()
+  const names = new Map<string, string>()
+  for (const [name, entry] of Object.entries(animations)) {
+    if (!isAnimationDefinition(entry)) continue
+    const key = JSON.stringify([
+      entry.keyframes,
+      entry.reducedMotion,
+      endOffset(entry),
+      entry.timeline !== undefined,
+    ])
+    const known = first.get(key)
+    if (known === undefined) first.set(key, name)
+    else names.set(name, known)
+  }
+  return names
 }
 
 /**
@@ -424,17 +452,22 @@ export const SCROLL_TIMELINE_SUPPORTS =
 
 function keyframesCss(
   animations: Readonly<Record<string, AnimationInput>>,
+  names: ReadonlyMap<string, string>,
 ): string {
   let styles = ''
   let reduced = ''
   let variables = ''
-  for (const [name, entry] of Object.entries(animations)) {
+  const written = new Set<string>()
+  for (const [played, entry] of Object.entries(animations)) {
     // A bare keyframes record (a declaration built without defineAnimations)
     // has no reduced-motion behaviour to emit.
     if (!isAnimationDefinition(entry)) {
-      styles += keyframesRule(`toned_${name}`, authored(entry))
+      styles += keyframesRule(`toned_${played}`, authored(entry))
       continue
     }
+    const name = names.get(played) ?? played
+    if (written.has(name)) continue
+    written.add(name)
     const body = authored(entry.keyframes)
     styles += keyframesRule(`toned_${name}`, body)
     if (entry.reducedMotion === undefined) continue

@@ -340,6 +340,7 @@ export function generate<const S extends TokenStyleDeclaration>(
   // come from the `animation` token through the ordinary token loop below.
   if (animations)
     styles += animationCss(
+      animations,
       opts?.subset
         ? playedAnimations(
             animations,

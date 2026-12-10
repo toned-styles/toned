@@ -48,6 +48,7 @@ import type { AnyTokenConfig } from '../types/tokens.ts'
 import {
   type AnimationRole,
   cssTime,
+  keyframesNames,
   modeSlug,
   overrideModes,
   overrideValue,
@@ -220,6 +221,7 @@ export function defineAnimations<
   const durations = (options.durations ?? {}) as Record<string, number>
   const easings = (options.easings ?? {}) as Record<string, string>
   const names = Object.keys(animations)
+  const keyframes = keyframesNames(definitions)
   // Runtime values also carry every override a part can fold in
   // (`pulse~keep`); the type admits only the names and 'none'.
   const folded = names.flatMap((name) =>
@@ -239,10 +241,11 @@ export function defineAnimations<
       const mode = slug
         ? overrideModes(def, name).find((m) => modeSlug(m) === slug)!
         : undefined
+      const played = keyframes.get(name) ?? name
       return {
         animationName: mode
-          ? `var(${overrideVariable(name, mode)}, toned_${name})`
-          : `toned_${name}`,
+          ? `var(${overrideVariable(played, mode)}, toned_${played})`
+          : `toned_${played}`,
         ...(def.duration !== undefined && {
           animationDuration: cssTime(def.duration),
         }),

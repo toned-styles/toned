@@ -296,6 +296,39 @@ describe('a subset build with animations', async () => {
   })
 })
 
+describe('animations with the same keyframes', async () => {
+  const { defineAnimations } = await import('../system/index.ts')
+  const keyframes = { from: { opacity: 0 }, to: { opacity: 1 } }
+  const motion = defineAnimations({
+    on: { keyframes, duration: 100, reducedMotion: 'end' },
+    'on-2': { keyframes, duration: 300, delay: 50, reducedMotion: 'end' },
+    held: { keyframes, duration: 100, reducedMotion: 'none' },
+  })
+  const shared = defineSystem({
+    id: 'same',
+    tokens: { ...motion.tokens },
+    conditions: { animations: motion.animations },
+  })
+  const late = shared.stylesheet({ Root: { animation: 'on-2' } })
+
+  it('write those keyframes once, and each animation plays them with its own timing', () => {
+    const { css } = buildStyles(shared)
+    expect(css.match(/@keyframes same-toned_on \{from/g)).toHaveLength(1)
+    expect(css).not.toContain('same-toned_on-2')
+    expect(css).toContain(
+      '.same--animation_on-2{animation-name:same-toned_on;animation-duration:300ms;animation-delay:50ms;',
+    )
+    // Another reduced-motion form is another animation.
+    expect(css).toContain('@keyframes same-toned_held {from')
+  })
+
+  it('keep them in a subset that plays only the later name', () => {
+    const { css } = buildStyles(shared, { subset: { sheets: [late] } })
+    expect(css).toContain('@keyframes same-toned_on {from')
+    expect(css).not.toContain('same-toned_held')
+  })
+})
+
 describe('a subset build with states', () => {
   const stated = defineSystem({
     id: 'st',
