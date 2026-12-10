@@ -70,6 +70,13 @@ test('root variables are substituted; runtime ones are kept', () => {
     runtime: ['--p'],
   })
   expect(resolveVars('var(--nope, 2px)', root, new Set()).value).toBe('2px')
+  // A runtime variable keeps its var(); a root one in its fallback is still substituted.
+  expect(
+    resolveVars('var(--deep, var(--ink))', root, new Set(['--deep'])),
+  ).toEqual({
+    value: 'var(--deep, #1e1b19)',
+    runtime: ['--deep'],
+  })
 })
 
 test('property names to camelCase', () => {

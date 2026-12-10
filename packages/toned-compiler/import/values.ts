@@ -174,7 +174,14 @@ export function resolveVars(
     out = out.replace(VAR, (whole, name: string, fallback?: string) => {
       if (runtime.has(name)) {
         kept.push(name)
-        return whole
+        if (fallback === undefined) return whole
+        // The fallback is read when the page leaves the variable unset, so
+        // a root variable in it is substituted as anywhere else.
+        const inner = resolveVars(fallback.trim(), root, runtime)
+        kept.push(...inner.runtime)
+        const next = `var(${name}, ${inner.value})`
+        if (next !== whole) changed = true
+        return next
       }
       const own = root.get(name)
       if (own !== undefined) {
