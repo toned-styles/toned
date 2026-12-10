@@ -334,6 +334,8 @@ export interface Dynamic {
    * starts in that state, and a rule naming only the class matches it.
    */
   markupStates?: ReadonlySet<string>
+  /** Some script writes CSS animation text, so what it builds may play one. */
+  animatesBuilt?: boolean
 }
 
 export interface ContextPlan {

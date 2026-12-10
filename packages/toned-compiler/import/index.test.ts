@@ -1474,3 +1474,35 @@ if (document.querySelector('.box').classList.contains('box')) document.body.data
   const grain = files['public/grain.js'] ?? ''
   expect(grain).not.toContain('hq-box')
 })
+
+test('a rule that only pauses animations reaches a built element only when something may animate it', () => {
+  const page = (css: string, script = '') =>
+    importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.art { padding: 4px }
+main > section.zz * { animation-play-state: paused !important }
+${css}
+</style></head><body><main>
+<section class="feature" id="f"><div class="art" id="art"></div></section>
+</main>
+<script>
+const f = document.querySelector('#f')
+new IntersectionObserver(([e]) => f.classList.toggle('zz', !e.isIntersecting)).observe(f)
+const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+document.querySelector('#art').appendChild(svg)
+${script}
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    }).files['structural.css'] ?? ''
+  expect(page('')).not.toMatch(/animation-play-state/)
+  expect(page('', "svg.style.animation = 'spin 1s infinite'")).toMatch(
+    /animation-play-state: paused !important/,
+  )
+  expect(
+    page(
+      '@keyframes spin { to { rotate: 1turn } }\nsvg { animation: spin 1s infinite }',
+    ),
+  ).toMatch(/@layer toned-built[\s\S]*animation-play-state: paused !important/)
+})

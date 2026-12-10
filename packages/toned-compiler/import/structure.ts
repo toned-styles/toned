@@ -542,36 +542,53 @@ export function builtCanMatch(
   root: HtmlElement,
   /** Built elements that are parts: their rules are theirs, not the layer's. */
   parted: ReadonlySet<HtmlElement> = new Set(),
+  /**
+   * The page's rules, when the rule only pauses or plays animations: then a
+   * built element counts only if a rule or a script may animate it.
+   */
+  animatedBy?: readonly SourceRule[],
 ): boolean {
   const places = dynamic.placed
   if (!places) return scriptBuildsSubject(selectors, dynamic.built)
   const anyClasses = new Set([...places.anyClasses, ...dynamic.stateClasses])
   const fragments = placedFragments(places, root, anyClasses)
-  return parseSelectorList(selectors)
-    .flatMap(expandIs)
-    .some((selector) => {
-      const compounds = selector.compounds
-      const subject = compounds.at(-1)
-      if (!subject) return false
-      const named = subject.simples.some(
-        (simple) => simple.kind === 'type' || simple.kind === 'class',
-      )
-      if (!named && compounds.length === 1) return false
-      return fragments.some((fragment) =>
-        fragment.elements.some(
-          (element) =>
-            !parted.has(element) &&
-            (fragment.anchored
-              ? mayMatchFrom(
-                  element,
-                  compounds,
-                  compounds.length - 1,
-                  anyClasses,
-                )
-              : mayMatch(element, subject, anyClasses)),
-        ),
-      )
-    })
+  const matching = (text: string, element: HtmlElement, anchored: boolean) =>
+    parseSelectorList(text)
+      .flatMap(expandIs)
+      .some((selector) => {
+        const compounds = selector.compounds
+        const subject = compounds.at(-1)
+        if (!subject) return false
+        const named = subject.simples.some(
+          (simple) => simple.kind === 'type' || simple.kind === 'class',
+        )
+        if (!named && compounds.length === 1) return false
+        return anchored
+          ? mayMatchFrom(element, compounds, compounds.length - 1, anyClasses)
+          : mayMatch(element, subject, anyClasses)
+      })
+  const animations = animatedBy?.filter(
+    (rule) =>
+      rule.kind === 'style' &&
+      rule.declarations.some(
+        (declaration) =>
+          (declaration.property === 'animation' ||
+            declaration.property === 'animation-name') &&
+          declaration.value.trim() !== 'none',
+      ),
+  )
+  const mayAnimate = (element: HtmlElement, anchored: boolean) =>
+    !animations ||
+    dynamic.animatesBuilt ||
+    animations.some((rule) => matching(rule.selector, element, anchored))
+  return fragments.some((fragment) =>
+    fragment.elements.some(
+      (element) =>
+        !parted.has(element) &&
+        matching(selectors, element, fragment.anchored) &&
+        mayAnimate(element, fragment.anchored),
+    ),
+  )
 }
 
 /**
@@ -644,7 +661,13 @@ export function planRules(
     if (planned.applied.every((applied) => !applied.elements.size))
       planned.reason = (
         root && dynamic.placed
-          ? builtCanMatch(rule.selector, dynamic, root, parted)
+          ? builtCanMatch(
+              rule.selector,
+              dynamic,
+              root,
+              parted,
+              animatedOnly ? rules : undefined,
+            )
           : builtByScript(rule.selector, dynamic.built)
       )
         ? SCRIPT_BUILT

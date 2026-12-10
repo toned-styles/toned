@@ -26,6 +26,8 @@ export type ScriptDynamic = {
   built: Set<string>
   /** The markup it builds, and where it puts it. */
   placed: BuiltPlaces
+  /** Some script writes CSS animation text, so what it builds may play one. */
+  animatesBuilt: boolean
 }
 
 export type Unrewritten = { line: number; reason: string }
@@ -201,6 +203,10 @@ const CONSTRUCTED: Record<string, string> = {
 }
 const CONSTRUCTOR = /\bnew\s+(Image|Audio|Option)\s*\(/g
 
+/** CSS animation a script writes: a stylesheet's or a style's, not an event name. */
+const SCRIPT_ANIMATION =
+  /@keyframes\b|\banimation(?:-name)?\s*:|\.animation(?:Name)?\s*=|setProperty\(\s*['"]animation/
+
 const DOCUMENT_ALIAS =
   /\b([A-Za-z_$][\w$]*)\s*=\s*document\s*\.\s*(?:documentElement|body)\b/g
 
@@ -213,9 +219,11 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
     documentAttributes: new Set(),
     built: new Set(),
     placed: { fragments: [], anyClasses: new Set() },
+    animatesBuilt: false,
   }
   for (const code of scripts) {
     readPlaces(code, dynamic.placed)
+    if (SCRIPT_ANIMATION.test(code)) dynamic.animatesBuilt = true
     const classes = (list: string) => {
       for (const name of list.split(/\s+/))
         if (name) dynamic.built.add(`.${name}`)

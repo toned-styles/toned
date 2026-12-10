@@ -227,6 +227,9 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   and only passes on, to a call or a `return` the import does not follow, may
   go anywhere; one only kept, drawn or given to a constructor, like a
   preloaded image or a canvas made into a texture, never reaches the page.
+  A rule that only sets `animation-play-state` reaches a built element only
+  when a rule may give it an animation or a script writes CSS animation text
+  (`@keyframes`, `animation:`, `el.style.animation =`).
 - `built.styles.ts` and `built.tsx`: the parts of the elements scripts build.
   A built element is a part when the import knows where it lands and the
   script writes its whole class value as a constant (`class="fill"` in markup

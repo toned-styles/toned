@@ -744,6 +744,11 @@ export function emitPage(
               dynamic,
               page.root,
               new Set(parted.keys()),
+              rule.declarations.every(
+                (d) => d.property === 'animation-play-state',
+              )
+                ? rules
+                : undefined,
             )
           ? rule.declarations
               .filter(
