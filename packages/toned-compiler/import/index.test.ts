@@ -567,10 +567,6 @@ export const head = {
       rel: 'modulepreload',
       href: '/orb.js',
     },
-    {
-      rel: 'modulepreload',
-      href: '/grain.js',
-    },
   ],
   scripts: [
     {

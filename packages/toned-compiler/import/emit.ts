@@ -681,7 +681,10 @@ export function headSource(
         ...(script.type ? { type: script.type } : {}),
         src: script.src,
       })
-    else if (script.src)
+    // A browser finds a script the page writes in its body only once the
+    // bytes reach it; preloaded in the head it would take bandwidth from the
+    // first paint. The effects load it once the document is parsed.
+    else if (script.src && script.head)
       head.links.push(
         script.type === 'module'
           ? { rel: 'modulepreload', href: script.src }
