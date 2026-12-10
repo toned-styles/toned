@@ -549,18 +549,16 @@ function builtParts(
   for (const tag of looseBuiltTags(dynamic, page.root)) fixed.add(tag)
   const parted = new Map<HtmlElement, string>()
   for (const element of anchoredBuilt(dynamic, page.root)) {
-    const names = classes(element)
+    // A state class is written as an attribute, so the part is keyed by the
+    // element's other classes: the value the script sets before it adds one.
+    const names = classes(element).filter(
+      (name) => !dynamic.stateClasses.has(name),
+    )
     const key =
       attr(element, 'class') === undefined
         ? `<${element.tag}>`
         : names.join(' ')
-    if (
-      !key ||
-      !rewritable.has(key) ||
-      fixed.has(key) ||
-      names.some((name) => dynamic.stateClasses.has(name))
-    )
-      continue
+    if (!key || !rewritable.has(key) || fixed.has(key)) continue
     parted.set(element, key)
   }
   return parted

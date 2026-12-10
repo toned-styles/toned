@@ -1377,6 +1377,35 @@ im.src = 'c.webp'
   )
 })
 
+test('a built element a script then gives a state class is the part of its other classes, with the state as an attribute', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.stagebox { position: relative }
+.stagebox > * { position: absolute; inset: 0 }
+.stagebox .layer { opacity: 0; transition: opacity .5s }
+.stagebox .layer.on { opacity: 1 }
+</style></head><body>
+<section class="hero"><div class="stagebox" id="stagebox"><img class="still" src="a.webp" alt=""></div></section>
+<script>
+const box = document.querySelector('#stagebox')
+const el = document.createElement('img')
+el.className = 'layer'
+box.appendChild(el)
+requestAnimationFrame(() => el.classList.add('on'))
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css'] ?? ''
+  expect(css).not.toMatch(/toned-built|\.stagebox|\.layer/)
+  expect(files['built.styles.ts']).toMatch(/Layer: \{[^]*opacity: '0',/)
+  const effects = files['effects.js']!
+  expect(effects).toContain("el.className = '' + tonedBuilt('layer') + ''")
+  expect(effects).toContain("el.toggleAttribute('data-on', true)")
+  expect(files['built.styles.ts']).toMatch(/':on': \{\s*opacity: '1',/)
+})
+
 test('a tag whose attributes an expression writes is still a part, unless an expression may write its class', () => {
   const page = (attrs: string) =>
     importPage({

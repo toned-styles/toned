@@ -234,7 +234,9 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   A built element is a part when the import knows where it lands and the
   script writes its whole class value as a constant (`class="fill"` in markup
   it builds, or `el.className = 'fill'`), no script toggles that class as a
-  state, and no head script writes it. A name a script only selects goes on
+  state, and no head script writes it. A state class the script adds after
+  (`el.classList.add('on')`) is no part of the value: it becomes `data-on`
+  on the part, and a rule on `.fill.on` is the part's `:on` state. A name a script only selects goes on
   the built element as `data-hook="fill"` beside the part's class, and the
   script's selectors read the hook, as they do for markup; a name a script
   both sets and selects stays beside the part's class as it is. A name a
