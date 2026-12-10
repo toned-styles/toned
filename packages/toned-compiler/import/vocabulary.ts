@@ -1,3 +1,4 @@
+import { defineAnimations } from '@toned/core'
 /**
  * The vocabulary: the fewest tokens that cover a page's values within
  * tolerance, and the outcome of each declaration against it.
@@ -12,7 +13,7 @@
  * @module import/vocabulary
  */
 import { DEFAULT_TOLERANCE, deltaE, type Rgba } from '@toned/core/nearest'
-import { STEPS } from '@toned/systems/site'
+import { defineSiteSystem, STEPS } from '@toned/systems/site'
 import { expandPadding } from '@toned/systems/site/sketch'
 
 import { splitList } from './css.ts'
@@ -57,6 +58,27 @@ export interface Vocabulary {
    */
   properties?: Record<string, string[]>
 }
+
+/** The site system's token names: a brand may not declare these as properties. */
+const SITE_TOKENS: ReadonlySet<string> = new Set(
+  Object.keys(
+    defineSiteSystem({
+      id: 'probe',
+      colors: [],
+      fonts: [],
+      type: {},
+      radii: {},
+      shadows: {},
+      materials: {},
+      widths: {},
+      fluid: {},
+      grids: {},
+      ease: 'ease',
+      durations: { base: 0 },
+      animations: defineAnimations({}),
+    }).tokens,
+  ),
+)
 
 /** One declaration's value, after root variables are substituted. */
 export interface Use {
@@ -845,6 +867,11 @@ export function classify(
     return {
       kind: 'raw',
       reason: 'a custom property the page sets on this element',
+    }
+  if (SITE_TOKENS.has(property))
+    return {
+      kind: 'raw',
+      reason: `${property} is a site token and ${value} is not one of its values`,
     }
   return { kind: 'raw', reason: `no site token for ${property}` }
 }

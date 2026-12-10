@@ -153,6 +153,7 @@ test('a property with no site token is declared with the values the page uses', 
     decl('marginTop', '4px'),
     decl('--tint', 'red'),
     decl('opacity', '.5'),
+    decl('animation', 'spin 2s linear infinite'),
   ]
   const roles = rolesByRule(page, vocab)
   const properties = declaredProperties(page, vocab, roles)
