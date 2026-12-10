@@ -91,6 +91,11 @@ describe('a compiled part writes its conditions as native CSS', () => {
         values: [0, 4, 12],
         resolve: (gap: number) => ({ gap }),
       }),
+      bg: defineToken({
+        values: ['red', 'blue'],
+        resolve: (backgroundColor: string) => ({ backgroundColor }),
+        alphaChannel: ['backgroundColor'],
+      }),
     },
     conditions: {
       media: { md: 768 },
@@ -114,11 +119,13 @@ describe('a compiled part writes its conditions as native CSS', () => {
     Faq: { gap: 4, '@within prose=faq': { gap: 12 } },
     Mark: { '::before': { opacity: 0, ':on': { opacity: 1 } } },
     Card: { $context: 'card', gap: 4, opacity: 0, ':on': { opacity: 1 } },
+    Wash: { bg: 'red', ':on': { opacity: 1 } },
+    Tint: { bg: 'red/50', ':on': { opacity: 1 } },
   })
   const subset = buildStyles(nt, { subset: { sheets: [sheet] } })
   const renderer = createWebRenderer(nt, { manifest: subset.manifest })
   const resolved = renderer.resolve(sheet)
-  const part = (name: 'Root' | 'Faq' | 'Mark' | 'Card') =>
+  const part = (name: 'Root' | 'Faq' | 'Mark' | 'Card' | 'Wash' | 'Tint') =>
     resolved[name].className!.split(' ').find((c) => c.startsWith('nt--p_'))!
   const rules = (name: string) =>
     subset.css
@@ -157,6 +164,16 @@ describe('a compiled part writes its conditions as native CSS', () => {
     const self = `.${card}.${card}`
     expect(rules(card)).toContain(`${self}{opacity:0;gap:4px}`)
     expect(rules(card)).toContain(`${self}:where([data-on]){opacity:1}`)
+  })
+
+  it('carries an alpha colour as its plain value where nothing sets the alpha', () => {
+    const wash = part('Wash')
+    expect(rules(wash)).toContain(
+      `.${wash}.${wash}{background-color:red;opacity:revert-layer}`,
+    )
+    const tint = part('Tint')
+    expect(rules(tint)).toContain('color-mix(in oklab, red')
+    expect(rules(tint)).toContain('--nt-toned-alpha-background-color:')
   })
 
   it("writes a pseudo element's condition as a rule that sets the host's channel", () => {

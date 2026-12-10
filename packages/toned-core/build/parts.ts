@@ -185,10 +185,9 @@ export function foldableAtoms(css: string): ReadonlyMap<string, Atom> {
   return atoms
 }
 
-/** A declaration block's values by property (the last one wins), split at
- *  top-level semicolons. */
-function properties(body: string): Map<string, string> {
-  const values = new Map<string, string>()
+/** A declaration block's declarations, split at top-level semicolons. */
+function declarationList(body: string): [string, string][] {
+  const list: [string, string][] = []
   let depth = 0
   let start = 0
   for (let index = 0; index <= body.length; index++) {
@@ -198,14 +197,45 @@ function properties(body: string): Map<string, string> {
     else if (index === body.length || (char === ';' && depth === 0)) {
       const colon = body.indexOf(':', start)
       if (colon > start && colon < index)
-        values.set(
+        list.push([
           body.slice(start, colon).trim(),
           body.slice(colon + 1, index).trim(),
-        )
+        ])
       start = index + 1
     }
   }
-  return values
+  return list
+}
+
+const ALPHA = /var\((--[\w-]*toned-alpha-[\w-]+)\s*,/
+
+/**
+ * The declarations a part carries for its atoms, in the order the CSS wrote
+ * them. An alpha colour atom writes its colour three times, the later two
+ * scaled by the property's alpha parameter. The parameter is registered
+ * without inheritance and starts at 1, so on an element that never sets it
+ * those two compute to the first: the part carries the first alone.
+ */
+function carry(atoms: readonly Atom[], style: Style): string {
+  const bodies = [...atoms]
+    .sort((a, b) => a.order - b.order)
+    .map((atom) => declarationList(atom.body))
+  const set = new Set(Object.keys(style))
+  for (const list of bodies)
+    for (const [property] of list)
+      if (property.startsWith('--')) set.add(property)
+  return bodies
+    .flatMap((list) => {
+      const seen = new Set<string>()
+      return list.filter(([property, value]) => {
+        const alpha = ALPHA.exec(value)?.[1]
+        const keep = !seen.has(property) || !alpha || set.has(alpha)
+        seen.add(property)
+        return keep
+      })
+    })
+    .map(([property, value]) => `${property}:${value}`)
+    .join(';')
 }
 
 /**
@@ -442,7 +472,7 @@ function partRules(
   // A carried atom stood under the inline style, which rolled a field back
   // to it with `revert-layer`; in one rule that keyword would skip it. A
   // field the atom already sets to the same value needs no second write.
-  const atoms = properties(carried)
+  const atoms = new Map(declarationList(carried))
   for (const [field, value] of Object.entries(base)) {
     const atom = atoms.get(cssName(field))
     if (
@@ -548,11 +578,10 @@ export function compileParts(
         if (carried.length && carried.every((name) => atoms.has(name))) {
           hash = partHash(style, className)!
           key = `${className}\0${key}`
-          body = carried
-            .map((name) => atoms.get(name)!)
-            .sort((a, b) => a.order - b.order)
-            .map((atom) => atom.body)
-            .join(';')
+          body = carry(
+            carried.map((name) => atoms.get(name)!),
+            style,
+          )
         }
         const known = rules.get(hash)
         if (known) {
