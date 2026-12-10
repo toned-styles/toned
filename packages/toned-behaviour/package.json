@@ -21,6 +21,13 @@
     "directory": "packages/toned-behaviour"
   },
   "type": "module",
+  "sideEffects": false,
+  "imports": {
+    "#dev": {
+      "production": "./dev/production.ts",
+      "default": "./dev/development.ts"
+    }
+  },
   "exports": {
     ".": "./index.ts",
     "./web": "./web/index.ts",

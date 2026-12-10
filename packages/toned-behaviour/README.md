@@ -101,6 +101,24 @@ time to run. Under reduced motion every `visible` part counts as seen at once. A
 mostly sideways, fires `swipe-left` or `swipe-right` on the part it started in. `bind(instance, root)` binds an instance
 you already made.
 
+`attach` and `bind` carry every host feature. A page that weighs its script builds a host from only the features its
+behaviours use:
+
+```ts
+import { createHost, intersection } from '@toned/behaviour/web'
+
+const { attach } = createHost(intersection)
+attach(reveal, list, {}, { visible: { rootMargin: '0px 0px -12% 0px' } })
+```
+
+The features are `pointer` (clicks, animation ends, pointer enter and leave), `roving` (arrow keys and the tab stop),
+`holds` (hover, focus, a hidden tab, reduced motion), `swipe`, `intersection` (`visible` parts and the offscreen hold) and
+`clock` (a timed advance). A host given too few refuses the behaviour, naming the missing features.
+
+Author checks (a definition's unknown intents and holds, a missing host feature, an unknown part) run in development and
+fold away in a production build: the package's `#dev` import resolves to `false` under the `production` condition, which
+Vite and rolldown set for a production build.
+
 ## React
 
 ```tsx

@@ -8,7 +8,7 @@ import { toggledKeys } from '../collection/index.ts'
 import { defineBehaviour } from '../kernel.ts'
 
 /** A trigger that shows and hides a panel. */
-export const disclosure = defineBehaviour({
+export const disclosure = /* @__PURE__ */ defineBehaviour({
   name: 'disclosure',
   options: { open: false },
   init: (options) => ({ open: options.open }),
@@ -33,7 +33,7 @@ export const disclosure = defineBehaviour({
 })
 
 /** Tabs with one tab stop; arrows move it and select as they go. */
-export const tabs = defineBehaviour({
+export const tabs = /* @__PURE__ */ defineBehaviour({
   name: 'tabs',
   options: { selected: 0 },
   init: (options) => ({ selected: options.selected }),
@@ -61,7 +61,7 @@ export const tabs = defineBehaviour({
 })
 
 /** Radios with one tab stop; arrows on both axes check as they go. */
-export const radioGroup = defineBehaviour({
+export const radioGroup = /* @__PURE__ */ defineBehaviour({
   name: 'radio-group',
   options: { checked: -1 },
   init: (options) => ({ checked: options.checked }),
@@ -83,7 +83,7 @@ export const radioGroup = defineBehaviour({
 })
 
 /** Toggle buttons with one tab stop; arrows move focus without pressing. */
-export const toggleGroup = defineBehaviour({
+export const toggleGroup = /* @__PURE__ */ defineBehaviour({
   name: 'toggle-group',
   options: { pressed: [] as readonly number[], multiple: true },
   init: (options) => ({ pressed: options.pressed }),
@@ -117,7 +117,7 @@ export const toggleGroup = defineBehaviour({
  * the duration and pausing it pauses the carousel. `every` sets a clock period
  * instead, for slides without a timed part.
  */
-export const carousel = defineBehaviour({
+export const carousel = /* @__PURE__ */ defineBehaviour({
   name: 'carousel',
   options: { start: 0, every: 0, loop: true },
   init: (options) => ({ index: options.start, was: -1 }),
@@ -169,7 +169,7 @@ export const carousel = defineBehaviour({
 })
 
 /** Parts that take an `in` state the first time they scroll into view. */
-export const reveal = defineBehaviour({
+export const reveal = /* @__PURE__ */ defineBehaviour({
   name: 'reveal',
   options: {},
   init: () => ({ seen: [] as readonly number[] }),

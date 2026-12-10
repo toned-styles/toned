@@ -113,6 +113,13 @@ const transformPkg = async () => {
     await assertExportTargets(pkg.exports)
   }
 
+  // Subpath imports (`#name`) point at sources too; the shipped `.js` keeps
+  // the specifier, so the published map must name the compiled files.
+  if (pkg.imports) {
+    pkg.imports = toDistTarget(pkg.imports)
+    await assertExportTargets(pkg.imports, 'imports')
+  }
+
   if (pkg.bin) {
     pkg.bin = toDistTarget(pkg.bin)
     for (const target of typeof pkg.bin === 'string'

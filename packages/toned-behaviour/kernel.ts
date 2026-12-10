@@ -9,6 +9,8 @@
  * @module kernel
  */
 
+import { DEV } from '#dev'
+
 /** The ARIA states a part may carry: a closed set, so every host can map each one. */
 export const ARIA_STATES = [
   'selected',
@@ -145,6 +147,17 @@ export function defineBehaviour<
   P extends string,
   H extends HoldReason = never,
 >(definition: BehaviourDefinition<O, S, I, P, H>): Behaviour<O, S, I, P, H> {
+  if (DEV) checkDefinition(definition)
+  return { ...definition, kind: 'behaviour' }
+}
+
+function checkDefinition<
+  O extends object,
+  S,
+  I extends string,
+  P extends string,
+  H extends HoldReason,
+>(definition: BehaviourDefinition<O, S, I, P, H>): void {
   for (const [name, part] of Object.entries<PartSpec<S, O, I, P>>(
     definition.parts,
   )) {
@@ -170,7 +183,6 @@ export function defineBehaviour<
     throw new Error(
       `${definition.name} advances by the unknown intent "${definition.advance.intent}"`,
     )
-  return { ...definition, kind: 'behaviour' }
 }
 
 /** A part's meaning, for any host: what `attributes` writes on the web. */
@@ -260,16 +272,18 @@ export function createBehaviour<
   }
   const spec = (part: P): PartSpec<S, O, I, P> => {
     const found = behaviour.parts[part]
-    if (!found) throw new Error(`${behaviour.name} has no part "${part}"`)
+    if (DEV && !found)
+      throw new Error(`${behaviour.name} has no part "${part}"`)
     return found
   }
   const dispatch = (intent: I, item = 0) => {
     const reducer = behaviour.intents[intent]
-    if (!reducer) throw new Error(`${behaviour.name} has no intent "${intent}"`)
+    if (DEV && !reducer)
+      throw new Error(`${behaviour.name} has no intent "${intent}"`)
     set(reducer(state, context(item)))
   }
   const assertHold = (reason: H) => {
-    if (!declaredHolds.has(reason))
+    if (DEV && !declaredHolds.has(reason))
       throw new Error(`${behaviour.name} does not hold for "${reason}"`)
   }
   const partId = (part: P, item: number) => {
