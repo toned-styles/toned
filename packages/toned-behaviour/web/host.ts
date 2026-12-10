@@ -21,6 +21,7 @@ import {
   type PartEvent,
   type PartSpec,
 } from '../kernel.ts'
+import { toAttributes } from './attributes.ts'
 
 /** The slice of a toned motion clock the host drives time from. */
 export interface HostClock {
@@ -156,7 +157,7 @@ export function needsOf(instance: AnyInstance): Set<HostNeed> {
   )) {
     for (const event of Object.keys(spec.on ?? {}))
       needs.add(`on:${event as PartEvent}`)
-    if (spec.focus === 'roving') needs.add('roving')
+    if (spec.focus?.kind === 'roving') needs.add('roving')
   }
   for (const reason of behaviour.holds ?? []) needs.add(`hold:${reason}`)
   if (behaviour.advance?.on) needs.add(`on:${behaviour.advance.on.event}`)
@@ -211,7 +212,7 @@ export function createHost(...features: HostFeature[]): Host {
     const written = new WeakMap<HTMLElement, Set<string>>()
     const render = () => {
       for (const [element, { part, item }] of elements) {
-        const attributes = any.attributes(part, item)
+        const attributes = toAttributes(any.semantics(part, item))
         const previous = written.get(element) ?? new Set<string>()
         for (const key of previous)
           if (!(key in attributes)) element.removeAttribute(key)
@@ -324,13 +325,10 @@ export const roving: HostFeature = {
       if (!found) return
       const [, { part, item }] = found
       const partSpec = spec(part)
-      if (partSpec.focus !== 'roving') return
+      const focus = partSpec.focus
+      if (focus?.kind !== 'roving') return
       const key = (event as KeyboardEvent).key
-      const step = stepFor(
-        key,
-        partSpec.orientation ?? 'horizontal',
-        isRtl(root),
-      )
+      const step = stepFor(key, focus.orientation ?? 'horizontal', isRtl(root))
       if (step === undefined) return
       const list = byPart.get(part) ?? []
       const next = moveIndex(item, step, list.length, true)
@@ -341,7 +339,7 @@ export const roving: HostFeature = {
     })
     listen(root, 'focusin', (event) => {
       const found = boundOf(event.target)
-      if (found && spec(found[1].part).focus === 'roving')
+      if (found && spec(found[1].part).focus?.kind === 'roving')
         instance.focused(found[1].part, found[1].item)
     })
   },

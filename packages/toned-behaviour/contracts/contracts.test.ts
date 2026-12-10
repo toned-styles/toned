@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
 import * as families from '../families/index.ts'
+import { rovingFocus } from '../focus.ts'
 import { defineBehaviour, type Behaviour } from '../kernel.ts'
 import { checkBehaviour, checkIntents } from './index.ts'
 
@@ -51,8 +52,8 @@ describe('checkBehaviour', () => {
       init: () => ({}),
       intents: { noop: (state) => state },
       parts: {
-        Lone: { focus: 'roving', role: 'tab' },
-        Row: { item: true, focus: 'roving', role: 'link' },
+        Lone: { focus: rovingFocus(), role: 'tab' },
+        Row: { item: true, focus: rovingFocus(), role: 'link' },
       },
     })
     expect(

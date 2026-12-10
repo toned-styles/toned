@@ -57,6 +57,14 @@ the whole section.
 ARIA states come from a closed set (`selected`, `checked`, `expanded`, `disabled`, `busy`, `invalid`, `pressed`,
 `current`), so every host can map each one.
 
+A part that takes focus imports its helper from `@toned/behaviour`: `rovingFocus({ orientation })` gives one item the
+tab stop (the last focused, else the selected, checked, pressed or current one, else the first) and the arrows that move
+it, and `focusable` makes the part a tab stop. A behaviour with no focusable part carries none of that code.
+
+The kernel gives each part its semantics: role, ARIA, relations, states, `hidden` and tab stop. Writing them is the
+host's job, so the web attribute mapping (`toAttributes`) lives in `@toned/behaviour/web`, and a native host maps the
+same semantics to its own accessibility props.
+
 ## Shipped behaviours
 
 `@toned/behaviour/families`: `disclosure`, `tabs`, `radioGroup`, `toggleGroup`, `carousel` and `reveal`.

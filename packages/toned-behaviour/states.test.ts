@@ -8,6 +8,7 @@ import {
   statesOf,
   type Behaviour,
 } from './index.ts'
+import { toAttributes } from './web/index.ts'
 
 // Every shipped behaviour, as one type the checks take.
 const shipped = Object.values(families) as unknown as readonly Behaviour[]
@@ -37,6 +38,6 @@ test('statesOf lists the states a behaviour can write, held included', () => {
     'was',
   ])
   expect(
-    createBehaviour(families.carousel).attributes('Root'),
+    toAttributes(createBehaviour(families.carousel).semantics('Root')),
   ).not.toHaveProperty('data-held')
 })

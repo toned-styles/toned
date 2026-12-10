@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
-import { createBehaviour, defineBehaviour } from './index.ts'
+import { createBehaviour, defineBehaviour, rovingFocus } from './index.ts'
+import { toAttributes } from './web/index.ts'
 
 const disclosure = defineBehaviour({
   name: 'disclosure',
@@ -37,7 +38,7 @@ const tabs = defineBehaviour({
     Tab: {
       item: true,
       role: 'tab',
-      focus: 'roving',
+      focus: rovingFocus(),
       controls: 'Panel',
       aria: (state, item) => ({ selected: state.selected === item }),
       states: (state, item) => ({ current: state.selected === item }),
@@ -55,14 +56,14 @@ const tabs = defineBehaviour({
 describe('kernel', () => {
   test('a part writes its role, ARIA state and behaviour states as attributes', () => {
     const instance = createBehaviour(disclosure, { id: 'faq' })
-    expect(instance.attributes('Trigger')).toEqual({
+    expect(toAttributes(instance.semantics('Trigger'))).toEqual({
       'data-part': 'disclosure.Trigger',
       id: 'faq-Trigger',
       role: 'button',
       'aria-controls': 'faq-Panel',
       'aria-expanded': 'false',
     })
-    expect(instance.attributes('Panel')).toEqual({
+    expect(toAttributes(instance.semantics('Panel'))).toEqual({
       'data-part': 'disclosure.Panel',
       id: 'faq-Panel',
       hidden: '',
@@ -75,12 +76,14 @@ describe('kernel', () => {
     instance.subscribe(() => seen.push(instance.state().open))
     instance.dispatch('activate')
     expect(seen).toEqual([true])
-    expect(instance.attributes('Panel')).toEqual({
+    expect(toAttributes(instance.semantics('Panel'))).toEqual({
       'data-part': 'disclosure.Panel',
       id: 'faq-Panel',
       'data-open': '',
     })
-    expect(instance.attributes('Trigger')['aria-expanded']).toBe('true')
+    expect(toAttributes(instance.semantics('Trigger'))['aria-expanded']).toBe(
+      'true',
+    )
   })
 
   test('an intent that returns the same state does not notify', () => {
@@ -93,7 +96,7 @@ describe('kernel', () => {
 
   test('item parts get indexed ids and relations to the same item', () => {
     const instance = createBehaviour(tabs, { id: 't', selected: 1 })
-    expect(instance.attributes('Tab', 1)).toEqual({
+    expect(toAttributes(instance.semantics('Tab', 1))).toEqual({
       'data-part': 'tabs.Tab',
       id: 't-Tab-1',
       role: 'tab',
@@ -102,8 +105,8 @@ describe('kernel', () => {
       'data-current': '',
       tabindex: '0',
     })
-    expect(instance.attributes('Tab', 0)['tabindex']).toBe('-1')
-    expect(instance.attributes('Panel', 0)).toEqual({
+    expect(toAttributes(instance.semantics('Tab', 0))['tabindex']).toBe('-1')
+    expect(toAttributes(instance.semantics('Panel', 0))).toEqual({
       'data-part': 'tabs.Panel',
       id: 't-Panel-0',
       role: 'tabpanel',
@@ -152,9 +155,11 @@ describe('kernel', () => {
       holds: ['hover'],
     })
     const instance = createBehaviour(held)
-    expect(instance.attributes('Frame')['data-paused']).toBeUndefined()
+    expect(
+      toAttributes(instance.semantics('Frame'))['data-paused'],
+    ).toBeUndefined()
     instance.hold('hover')
-    expect(instance.attributes('Frame')['data-paused']).toBe('')
+    expect(toAttributes(instance.semantics('Frame'))['data-paused']).toBe('')
   })
 })
 
@@ -200,11 +205,13 @@ describe('holds and time', () => {
     const instance = createBehaviour(carousel, { id: 'c' })
     instance.hold('hover')
     instance.hold('focus')
-    expect(instance.attributes('Root')['data-held']).toBe('')
+    expect(toAttributes(instance.semantics('Root'))['data-held']).toBe('')
     instance.release('hover')
     expect(instance.held()).toEqual(['focus'])
     instance.release('focus')
-    expect(instance.attributes('Root')['data-held']).toBeUndefined()
+    expect(
+      toAttributes(instance.semantics('Root'))['data-held'],
+    ).toBeUndefined()
   })
 
   test('a hold the behaviour does not declare throws', () => {

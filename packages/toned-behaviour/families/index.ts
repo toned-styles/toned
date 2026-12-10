@@ -5,6 +5,7 @@
  * @module families
  */
 import { toggledKeys } from '../collection/index.ts'
+import { rovingFocus } from '../focus.ts'
 import { defineBehaviour } from '../kernel.ts'
 
 /** A trigger that shows and hides a panel. */
@@ -45,7 +46,7 @@ export const tabs = /* @__PURE__ */ defineBehaviour({
     Tab: {
       item: true,
       role: 'tab',
-      focus: 'roving',
+      focus: rovingFocus(),
       controls: 'Panel',
       aria: (state, item) => ({ selected: state.selected === item }),
       states: (state, item) => ({ current: state.selected === item }),
@@ -73,8 +74,7 @@ export const radioGroup = /* @__PURE__ */ defineBehaviour({
     Radio: {
       item: true,
       role: 'radio',
-      focus: 'roving',
-      orientation: 'both',
+      focus: rovingFocus({ orientation: 'both' }),
       aria: (state, item) => ({ checked: state.checked === item }),
       states: (state, item) => ({ current: state.checked === item }),
       on: { activate: 'check', focus: 'check' },
@@ -103,7 +103,7 @@ export const toggleGroup = /* @__PURE__ */ defineBehaviour({
     Root: { role: 'group' },
     Item: {
       item: true,
-      focus: 'roving',
+      focus: rovingFocus(),
       aria: (state, item) => ({ pressed: state.pressed.includes(item) }),
       states: (state, item) => ({ current: state.pressed.includes(item) }),
       on: { activate: 'toggle' },

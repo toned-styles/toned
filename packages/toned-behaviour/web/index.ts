@@ -40,6 +40,7 @@ export {
   type HostNeed,
   type WebEnvironment,
 } from './host.ts'
+export { toAttributes } from './attributes.ts'
 
 const full = /* @__PURE__ */ createHost(
   pointer,

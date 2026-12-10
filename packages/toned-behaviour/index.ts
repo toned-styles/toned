@@ -4,13 +4,11 @@ export {
   PART_EVENTS,
   createBehaviour,
   defineBehaviour,
-  toAttributes,
   type AdvanceSpec,
   type AriaState,
   type Behaviour,
   type BehaviourDefinition,
   type BehaviourInstance,
-  type FocusMode,
   type HoldReason,
   type InstanceOptions,
   type IntentContext,
@@ -20,4 +18,10 @@ export {
   type PartStatus,
   type Reducer,
 } from './kernel.ts'
+export {
+  focusable,
+  rovingFocus,
+  type FocusContext,
+  type FocusSpec,
+} from './focus.ts'
 export { behaviourStates, statesOf, type BehaviourStateName } from './states.ts'

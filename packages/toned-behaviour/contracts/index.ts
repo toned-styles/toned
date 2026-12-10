@@ -72,7 +72,7 @@ export function checkBehaviour<
           message: `${at} ${relation} the item part ${target} but is not an item, so it cannot name one`,
         })
     }
-    if (spec.focus === 'roving') {
+    if (spec.focus?.kind === 'roving') {
       if (!spec.item)
         violations.push({
           contract: 'keyboard',

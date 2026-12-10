@@ -26,7 +26,7 @@ import {
   type HoldReason,
   type InstanceOptions,
 } from '../kernel.ts'
-import { bind, type WebEnvironment } from '../web/index.ts'
+import { bind, toAttributes, type WebEnvironment } from '../web/index.ts'
 
 /** The props a part spreads: ARIA and `data-*` attributes, and the few React names them. */
 export interface BehaviourProps {
@@ -83,7 +83,7 @@ export function useBehaviour<
   }, [instance, env])
 
   const props = (part: P, item = 0) =>
-    reactProps(instance.attributes(part, item))
+    reactProps(toAttributes(instance.semantics(part, item)))
   const rootPart = 'Root' in behaviour.parts ? props('Root' as P) : {}
   return {
     instance,

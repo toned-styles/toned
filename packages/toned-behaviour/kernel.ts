@@ -3,13 +3,16 @@
  * of each of its parts, and the intents that change it.
  *
  * It owns no DOM, no React and no timers. A host (./web, ./react, a native
- * host) reads `semantics` or `attributes`, maps its events to `trigger`,
+ * host) reads `semantics` and writes them its own way (./web writes the
+ * attributes), maps its events to `trigger`,
  * reports `hold` and `release`, and drives `elapse` from a clock.
  *
  * @module kernel
  */
 
 import { DEV } from '#dev'
+
+import type { FocusSpec } from './focus.ts'
 
 /** The ARIA states a part may carry: a closed set, so every host can map each one. */
 export const ARIA_STATES = [
@@ -49,8 +52,6 @@ export const HOLD_REASONS = [
 ] as const
 export type HoldReason = (typeof HOLD_REASONS)[number]
 
-export type FocusMode = 'none' | 'self' | 'roving'
-
 /** What a reducer sees besides the state. */
 export interface IntentContext<O> {
   /** The item the intent came from, or 0 for a part that is not an item. */
@@ -80,10 +81,8 @@ export interface PartSpec<S, O, I extends string, P extends string> {
   readonly item?: boolean
   readonly role?: string
   readonly roleDescription?: string
-  /** `roving` gives one item the tab stop; `self` makes the part focusable. */
-  readonly focus?: FocusMode
-  /** The arrows that move a roving tab stop; horizontal unless set. */
-  readonly orientation?: 'horizontal' | 'vertical' | 'both'
+  /** Where the tab stop sits: `rovingFocus()` or `focusable`, from ./focus. */
+  readonly focus?: FocusSpec
   /** The part (the same item, for item parts) this one controls. */
   readonly controls?: P
   readonly labelledBy?: P
@@ -187,7 +186,7 @@ function checkDefinition<
     )
 }
 
-/** A part's meaning, for any host: what `attributes` writes on the web. */
+/** A part's meaning, for any host; ./web turns it into attributes. */
 export interface PartSemantics {
   readonly part: string
   readonly id: string | undefined
@@ -229,13 +228,8 @@ export interface BehaviourInstance<
   /** Lets time pass; a timed behaviour advances on its period while not held. */
   elapse(ms: number): void
   semantics(part: P, item?: number): PartSemantics
-  attributes(part: P, item?: number): Record<string, string>
   subscribe(listener: () => void): () => void
 }
-
-// An item part scans at most this many items for the tab stop before the
-// host has counted them, as during a server render.
-const UNCOUNTED_SCAN = 256
 
 export function createBehaviour<
   O extends object,
@@ -294,25 +288,6 @@ export function createBehaviour<
   }
   const isCurrent = (part: P, item: number) =>
     spec(part).states?.(state, item, options, status())['current'] !== false
-  const preferred = (part: P, item: number) => {
-    const found = spec(part)
-    const aria = found.aria?.(state, item, options, status()) ?? {}
-    return (
-      aria.selected === true ||
-      aria.checked === true ||
-      aria.pressed === true ||
-      found.states?.(state, item, options, status())['current'] === true
-    )
-  }
-  const tabStop = (part: P, item: number): boolean => {
-    const known = remembered.get(part)
-    if (known !== undefined) return known === item
-    const limit = counts.get(part) || UNCOUNTED_SCAN
-    for (let at = 0; at < limit; at++)
-      if (preferred(part, at)) return at === item
-    return item === 0
-  }
-
   const period = () => Math.max(0, behaviour.advance?.every?.(options) ?? 0)
 
   const semantics = (part: P, item = 0): PartSemantics => {
@@ -347,12 +322,13 @@ export function createBehaviour<
       relations,
       states,
       hidden: found.hidden?.(state, item, options, status()) ?? false,
-      tabStop:
-        found.focus === 'roving'
-          ? tabStop(part, item)
-          : found.focus === 'self'
-            ? true
-            : undefined,
+      tabStop: found.focus?.tabStop({
+        item,
+        remembered: remembered.get(part),
+        count: counts.get(part) ?? 0,
+        aria: (at) => found.aria?.(state, at, options, status()) ?? {},
+        states: (at) => found.states?.(state, at, options, status()) ?? {},
+      }),
     }
   }
 
@@ -402,7 +378,6 @@ export function createBehaviour<
       if (waited >= period()) dispatch(behaviour.advance.intent)
     },
     semantics,
-    attributes: (part, item = 0) => toAttributes(semantics(part, item)),
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -423,34 +398,3 @@ const isPlain = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' &&
   value !== null &&
   Object.getPrototypeOf(value) === Object.prototype
-
-// `current` false means "not the current one", which ARIA spells by leaving
-// the attribute off; every other state writes "false".
-const ariaValue = (
-  key: AriaState,
-  value: boolean | string,
-): string | undefined => {
-  if (value === false && key === 'current') return undefined
-  return String(value)
-}
-
-/** The web attributes for a part's semantics, as a server render writes them. */
-export function toAttributes(semantics: PartSemantics): Record<string, string> {
-  const attributes: Record<string, string> = { 'data-part': semantics.part }
-  if (semantics.id) attributes['id'] = semantics.id
-  if (semantics.role) attributes['role'] = semantics.role
-  if (semantics.roleDescription)
-    attributes['aria-roledescription'] = semantics.roleDescription
-  for (const [key, target] of Object.entries(semantics.relations))
-    attributes[`aria-${key}`] = target
-  for (const [key, value] of Object.entries(semantics.aria)) {
-    const written = ariaValue(key as AriaState, value)
-    if (written !== undefined) attributes[`aria-${key}`] = written
-  }
-  for (const [name, on] of Object.entries(semantics.states))
-    if (on) attributes[`data-${name}`] = ''
-  if (semantics.hidden) attributes['hidden'] = ''
-  if (semantics.tabStop !== undefined)
-    attributes['tabindex'] = semantics.tabStop ? '0' : '-1'
-  return attributes
-}
