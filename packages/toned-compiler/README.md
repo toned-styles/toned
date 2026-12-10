@@ -271,7 +271,10 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   head script runs before first paint, so it stays a head script, rewritten
   like the effects. A stylesheet the import read is left out.
 - `effects.js`: the body's inline scripts, with `classList` toggles rewritten to
-  `data-*` attributes, then the external scripts the body loaded. It is the
+  `data-*` attributes (a constant `className` holding a state keeps its other
+  classes and sets the state after: `ni.className = 'out'` becomes
+  `ni.className = ''; ni.toggleAttribute('data-out', true)`), then the
+  external scripts the body loaded. It is the
   page's own JavaScript, so it is a `.js` file exporting `runEffects`. A static
   page, rendered on the server and not hydrated, runs it as the original did:
   its text and `runEffects()` in an inline module script at the end of the

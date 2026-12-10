@@ -202,13 +202,22 @@ test('shader source is not a stylesheet: its swizzles name no class', () => {
   ])
 })
 
-test('a className write is listed only when it can set a state', () => {
+test('a className write is listed only when it may set a state the import cannot write', () => {
   const code =
     "c.className = 'orb'\ng.className = big ? 'grain box' : 'grain'\nn.className = 'tab on'\nm.className = 'tab ' + kind\n"
   expect(rewriteScript(code, new Set(['on']), 1).unrewritten).toEqual([
-    { line: 3, reason: "className write: n.className = 'tab on'" },
     { line: 4, reason: "className write: m.className = 'tab ' + kind" },
   ])
+})
+
+test('a constant className write sets its states as attributes beside the other classes', () => {
+  const code =
+    "n.className = 'tab on'\nconst ni = new Image(); ni.className = 'out'; vis.appendChild(ni)\n"
+  const out = rewriteScript(code, new Set(['on', 'out']), 1)
+  expect(out.code).toBe(
+    "n.className = 'tab'; n.toggleAttribute('data-on', true)\nconst ni = new Image(); ni.className = ''; ni.toggleAttribute('data-out', true); vis.appendChild(ni)\n",
+  )
+  expect(out.unrewritten).toEqual([])
 })
 
 test("a quote in a comment opens no string: a name's scope still ends where its block does", () => {

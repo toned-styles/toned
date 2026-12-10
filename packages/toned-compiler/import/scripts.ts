@@ -1016,6 +1016,34 @@ export const rewriteScript = (
     const sets = strings.some((m) =>
       m[2]!.split(/\s+/).some((name) => states.has(name)),
     )
+    const receiver = code.slice(start, match.index).trim()
+    // One constant value on a plain name, as a statement of its own: the
+    // states in it are set as attributes after the other classes.
+    const only = /^\s*(['"])([^'"\\]*)\1\s*$/.exec(value)
+    if (
+      !computed &&
+      sets &&
+      only &&
+      /^[A-Za-z_$][\w$]*$/.test(receiver) &&
+      /(?:^|[;{}\n])\s*$/.test(code.slice(0, start)) &&
+      !only[2]!.split(/\s+/).some((name) => own.has(name))
+    ) {
+      const names = only[2]!.split(/\s+/).filter(Boolean)
+      const quote = only[1]!
+      const kept = names.filter((name) => !states.has(name)).join(' ')
+      edits.push({
+        start: from,
+        end: from + value.length,
+        text: ` ${quote}${kept}${quote}${names
+          .filter((name) => states.has(name))
+          .map(
+            (name) =>
+              `; ${receiver}.toggleAttribute('data-${stateName(name)}', true)`,
+          )
+          .join('')}`,
+      })
+      continue
+    }
     if (computed || sets)
       list(start, `className write: ${code.slice(start, from)}${value}`)
   }
