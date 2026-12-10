@@ -335,3 +335,28 @@ describe('a part whose style overrides a shorthand atom', () => {
     expect(rule.split(';')[last('align-items')]).toBe('align-items:end')
   })
 })
+
+describe('a part whose style sets a vendor-prefixed property', () => {
+  const mask = defineSystem({
+    id: 'pm',
+    tokens: {
+      mask: defineToken({
+        values: ['fade', 'none'],
+        resolve: (mask: string) => {
+          const image =
+            mask === 'fade' ? 'linear-gradient(#000, transparent)' : 'none'
+          return { WebkitMaskImage: image, maskImage: image }
+        },
+      }),
+    },
+  })
+  const sheet = mask.stylesheet({
+    Root: { mask: 'fade', ':hover': { mask: 'none' } },
+  } as never)
+
+  it('writes the prefixed property, not a custom property of the same name', () => {
+    const subset = buildStyles(mask, { subset: { sheets: [sheet] } })
+    expect(subset.css).toContain('-webkit-mask-image:linear-gradient')
+    expect(subset.css).not.toContain('--webkit-mask-image')
+  })
+})

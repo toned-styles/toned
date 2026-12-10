@@ -64,10 +64,14 @@ function fnv(text: string, seed: number): string {
   return (hash >>> 0).toString(36).padStart(7, '0')
 }
 
+/**
+ * The property a style field writes. `WebkitX` and `MozX` already kebab to a
+ * leading dash; only React's lower-case `msX` needs one added.
+ */
 const cssName = (field: string) =>
   field.startsWith('--')
     ? field
-    : /^(Webkit|Moz|ms)[A-Z]/.test(field)
+    : /^ms[A-Z]/.test(field)
       ? `-${camelToKebab(field)}`
       : camelToKebab(field)
 

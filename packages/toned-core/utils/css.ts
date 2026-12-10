@@ -15,7 +15,7 @@ const kebabNames = new Map<string, string>()
  * @example
  * ```ts
  * camelToKebab('backgroundColor') // 'background-color'
- * camelToKebab('WebkitTransform') // 'webkit-transform'
+ * camelToKebab('WebkitTransform') // '-webkit-transform'
  * ```
  */
 export function camelToKebab(str: string): string {
