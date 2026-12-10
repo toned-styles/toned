@@ -126,10 +126,11 @@ test('rules with no toned form or no element are structural, with a reason', () 
   const reasons = Object.fromEntries(
     planned.map((rule) => [rule.rule.selector, rule.reason]),
   )
-  expect(reasons['.hero:has(.btn)']).toBe(':has has no toned form')
-  expect(reasons['.title + .btn']).toBe(
-    'sibling combinator (+ or ~) has no toned form',
+  expect(reasons['.hero:has(.btn)']).toBe(
+    ':has(.btn) names .btn, which the port does not keep; :has() reads tags, attributes and states',
   )
+  // The markup decides a sibling of static classes: the first .btn follows .title.
+  expect(reasons['.title + .btn']).toBeUndefined()
   expect(reasons['.gone']).toMatch(/^matches no element/)
   expect(
     planned.find((rule) => rule.rule.selector === '.hero')?.reason,
@@ -149,6 +150,13 @@ test('a section folds into parts with media, context, state and pseudo keys', ()
     Root: { padding: '16px', '@supports-display-grid': { display: 'grid' } },
     Title: { color: '#111', '@within js': { opacity: '0' } },
     Btn: {
+      color: 'red',
+      margin: '0',
+      ':hover': { color: 'blue' },
+      '@md': { padding: '8px' },
+      ':open': { opacity: '.5' },
+    },
+    Btn2: {
       color: 'red',
       ':hover': { color: 'blue' },
       '@md': { padding: '8px' },

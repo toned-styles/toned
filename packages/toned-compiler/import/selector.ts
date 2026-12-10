@@ -6,8 +6,10 @@
  * condition: pseudo-classes and state classes on the subject become states,
  * a state on an ancestor becomes a parent condition (`'@within nav:scrolled'`),
  * a document class such as `.js` becomes a document context (`'@within js'`).
- * What has no toned form (`:has`, sibling combinators, a complex `:not`) is
- * structural, with the reason.
+ * Sibling combinators and a `:not()` of static markup are the markup's to
+ * decide, like a descendant. `:has()` is a state named after what it holds.
+ * What has no toned form (a sibling in a state, a complex `:not` of a state)
+ * is structural, with the reason.
  *
  * @module import/selector
  */
@@ -295,6 +297,46 @@ export const stateName = (text: string) =>
 
 const attributeSelector = (name: string) => `[data-${name}]`
 
+/**
+ * Whether the markup alone decides a selector: tags, classes, ids,
+ * attributes, any combinator, and `:not()` of the same. Given what scripts
+ * change, a state class or a dynamic attribute is not static either.
+ */
+export function isStaticSelector(
+  selector: ComplexSelector,
+  dynamic?: Dynamic,
+): boolean {
+  return selector.compounds.every((compound) =>
+    compound.simples.every((simple) => {
+      switch (simple.kind) {
+        case 'type':
+        case 'universal':
+        case 'id':
+          return true
+        case 'class':
+          return !dynamic?.stateClasses.has(simple.name)
+        case 'attribute':
+          return !dynamic || !isDynamicAttribute(simple, dynamic)
+        case 'pseudo-class':
+          return isStaticNot(simple, dynamic)
+        default:
+          return false
+      }
+    }),
+  )
+}
+
+const isStaticNot = (simple: Simple, dynamic?: Dynamic) =>
+  simple.kind === 'pseudo-class' &&
+  simple.name === 'not' &&
+  simple.arg !== undefined &&
+  parseSelectorList(simple.arg).every((inner) =>
+    isStaticSelector(inner, dynamic),
+  )
+
+const isSibling = (compound: Compound | undefined) =>
+  compound?.combinator === '+' || compound?.combinator === '~'
+
 export function isDynamicAttribute(simple: Simple, dynamic: Dynamic) {
   return (
     simple.kind === 'attribute' &&
@@ -318,9 +360,6 @@ export function planSelector(
   const fail = (reason: string) => ({ ...plan, structural: reason })
   const { compounds } = selector
   if (!compounds.length) return fail('empty selector')
-  if (selector.text.includes(':has(')) return fail(':has has no toned form')
-  if (compounds.some((c) => c.combinator === '+' || c.combinator === '~'))
-    return fail('sibling combinator (+ or ~) has no toned form')
   if (compounds.some((c) => c.simples.some((s) => s.kind === 'nesting')))
     return fail('unresolved & selector')
 
@@ -343,6 +382,7 @@ export function planSelector(
       )
         dynamicSimples.push(simple)
       else if (isDynamicAttribute(simple, dynamic)) dynamicSimples.push(simple)
+      else if (isStaticNot(simple, dynamic)) statics.push(simple)
       else if (simple.kind === 'pseudo-class') {
         if (simple.name === 'root') {
           statics.push({ kind: 'type', text: 'html', name: 'html' })
@@ -351,7 +391,16 @@ export function planSelector(
         dynamicSimples.push(simple)
       } else statics.push(simple)
     }
-    const staticText = statics.map((s) => s.text).join('')
+    const staticText = statics.map((s) => s.text).join('') || '*'
+    // A sibling the subject or an ancestor follows is the markup's to decide
+    // only while no state of its own is read.
+    if (isSibling(compounds[index + 1]) && dynamicSimples.length)
+      return fail(
+        `sibling ${compound.simples.map((s) => s.text).join('')} is read in a state; a sibling state needs a relation`,
+      )
+    const ownElement = statics.some(
+      (s) => s.kind !== 'universal' && s.kind !== 'pseudo-class',
+    )
     const documentLevel = statics.every(
       (s) =>
         (s.kind === 'type' && DOCUMENT_TAGS.has(s.name)) ||
@@ -359,10 +408,7 @@ export function planSelector(
     )
 
     if (subject) {
-      if (
-        !statics.length ||
-        (statics.length === 1 && statics[0]!.kind === 'universal')
-      ) {
+      if (!ownElement) {
         // A state the markup already sets names the elements that carry it:
         // they are the subject, under that state.
         const carried = dynamicSimples.find(
@@ -395,7 +441,7 @@ export function planSelector(
             if (typeof condition === 'object') return fail(condition.reason)
             plan.conditions.push(condition)
           }
-          matchParts.push({ combinator: '>', text: '*' })
+          matchParts.push({ combinator: '>', text: staticText })
           continue
         }
         if (compounds.length === 1 || documentLevel)
@@ -477,11 +523,15 @@ export function planSelector(
         alias = state.name
       else if (state.kind === 'pseudo-class') {
         // Any other pseudo-class (`:nth-child(2)`, `:not(.in)`) is a state the
-        // ancestor declares, named after the selector it matches.
+        // ancestor declares, named after the selector it matches. `:has()`
+        // declares its own.
         const condition = subjectCondition(state, dynamic, plan)
         if (typeof condition === 'object') return fail(condition.reason)
-        alias = stateName(condition)
-        plan.states[alias] = condition
+        if (state.name === 'has') alias = condition.slice(1)
+        else {
+          alias = stateName(condition)
+          plan.states[alias] = condition
+        }
       } else {
         const condition = subjectCondition(state, dynamic, plan)
         if (typeof condition === 'object') return fail(condition.reason)
@@ -497,7 +547,7 @@ export function planSelector(
     .map((part, i) =>
       i === 0
         ? part.text
-        : `${part.combinator === '>' ? ' > ' : ' '}${part.text}`,
+        : `${part.combinator === ' ' ? ' ' : ` ${part.combinator} `}${part.text}`,
     )
     .join('')
   return plan
@@ -546,6 +596,26 @@ function subjectCondition(
       return s.text
     })
     return `:not(${parts.join('')})`
+  }
+  if (simple.name === 'has' && simple.arg !== undefined) {
+    // What it holds, with each state class as the attribute toned sets. A
+    // class the markup keeps only as a name is gone in the port.
+    let kept: string | undefined
+    const held = simple.arg
+      .trim()
+      .replace(/([.#])(-?[_a-zA-Z][-\w]*)/g, (text, sigil: string, name) => {
+        if (sigil === '.' && dynamic.stateClasses.has(name))
+          return attributeSelector(stateName(name))
+        kept ??= text
+        return text
+      })
+    if (kept)
+      return {
+        reason: `${simple.text} names ${kept}, which the port does not keep; :has() reads tags, attributes and states`,
+      }
+    const name = stateName(`has-${held}`)
+    plan.states[name] = `:has(${held})`
+    return `:${name}`
   }
   if (['is', 'where', 'matches', 'any'].includes(simple.name))
     return { reason: `${simple.text} has no toned form` }

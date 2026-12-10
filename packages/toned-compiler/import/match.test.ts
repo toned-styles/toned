@@ -32,3 +32,34 @@ test('compound classes, ids and attribute operators', () => {
   expect(hits('a[href$=a]')).toEqual(['a/a'])
   expect(hits('[href*="/"]')).toEqual(['a/a', 'a/b'])
 })
+
+const lists = readPage(`<!doctype html><html><body>
+<div class="terms"><div>1</div><p>x</p><div>2</div><div>3</div></div>
+<div class="bstage"><div class="picker" id="in"></div></div>
+<div class="picker" id="out"></div>
+</body></html>`)
+const listHits = (selector: string) => {
+  const match = compileMatcher(selector)
+  return [...walk(lists.root)]
+    .filter(match)
+    .map((e) =>
+      [e.tag, e.attrs.find(([k]) => k === 'id')?.[1], textOf(e)]
+        .filter(Boolean)
+        .join(':'),
+    )
+}
+const textOf = (e: { children: { type: string; value?: string }[] }) =>
+  e.children.find((c) => c.type === 'text')?.value ?? ''
+
+test('sibling combinators are the markup to decide', () => {
+  expect(listHits('.terms div + div')).toEqual(['div:3'])
+  expect(listHits('.terms div ~ div')).toEqual(['div:2', 'div:3'])
+  expect(listHits('.terms p + div')).toEqual(['div:2'])
+  expect(listHits('.terms > div + p')).toEqual(['p:x'])
+})
+
+test('a :not() of a static selector is the markup to decide; a state is not', () => {
+  expect(listHits('.picker:not(.bstage .picker)')).toEqual(['div:out'])
+  expect(listHits('.picker:not(#out)')).toEqual(['div:in'])
+  expect(listHits('.picker:not(:hover)')).toEqual(['div:in', 'div:out'])
+})

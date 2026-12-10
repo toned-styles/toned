@@ -1,12 +1,13 @@
 /**
  * Match a static selector against the page tree. Only what the markup decides
- * takes part: tags, classes, ids, attributes, and the descendant and child
- * combinators. Conditions (pseudo-classes, states) are toned's to apply.
+ * takes part: tags, classes, ids, attributes, every combinator, and a
+ * `:not()` of such a selector. Conditions (pseudo-classes, states) are
+ * toned's to apply.
  */
 import type { HtmlElement } from './html.ts'
 import { attr, classes } from './html.ts'
-import type { Compound, Simple } from './selector.ts'
-import { parseSelectorList } from './selector.ts'
+import type { ComplexSelector, Compound, Simple } from './selector.ts'
+import { isStaticSelector, parseSelectorList } from './selector.ts'
 
 const matchesAttribute = (element: HtmlElement, simple: Simple) => {
   const value = attr(element, simple.name)
@@ -43,6 +44,13 @@ const matchesSimple = (element: HtmlElement, simple: Simple) => {
       return attr(element, 'id') === simple.name
     case 'attribute':
       return matchesAttribute(element, simple)
+    case 'pseudo-class':
+      if (simple.name === 'not' && simple.arg !== undefined) {
+        const inner = parseSelectorList(simple.arg)
+        if (inner.every((complex) => isStaticSelector(complex)))
+          return !inner.some((complex) => matchesComplex(element, complex))
+      }
+      return true
     default:
       // Conditions are not the markup's to decide.
       return true
@@ -60,6 +68,17 @@ const matchesFrom = (
   const compound = compounds[index]!
   if (!matchesCompound(element, compound)) return false
   if (index === 0) return true
+  if (compound.combinator === '+') {
+    const before = previousElement(element)
+    return before ? matchesFrom(before, compounds, index - 1) : false
+  }
+  if (compound.combinator === '~') {
+    for (let before = previousElement(element); before;) {
+      if (matchesFrom(before, compounds, index - 1)) return true
+      before = previousElement(before)
+    }
+    return false
+  }
   if (compound.combinator === '>') {
     return element.parent
       ? matchesFrom(element.parent, compounds, index - 1)
@@ -71,11 +90,22 @@ const matchesFrom = (
   return false
 }
 
+const previousElement = (element: HtmlElement): HtmlElement | undefined => {
+  const siblings = element.parent?.children ?? []
+  let before: HtmlElement | undefined
+  for (const node of siblings) {
+    if (node === element) return before
+    if (node.type === 'element') before = node
+  }
+  return undefined
+}
+
+const matchesComplex = (element: HtmlElement, complex: ComplexSelector) =>
+  matchesFrom(element, complex.compounds, complex.compounds.length - 1)
+
 /** A matcher for a static selector such as `.nav .links > a`. */
 export const compileMatcher = (selector: string) => {
   const lists = parseSelectorList(selector)
   return (element: HtmlElement) =>
-    lists.some((complex) =>
-      matchesFrom(element, complex.compounds, complex.compounds.length - 1),
-    )
+    lists.some((complex) => matchesComplex(element, complex))
 }

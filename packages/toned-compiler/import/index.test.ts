@@ -13,6 +13,7 @@ body { margin: 0; font: 16px/1.5 system-ui }
 .menu.open { display: block !important }
 .js .reveal { opacity: 0 }
 .card:has(img) { gap: 12px }
+.chip:has(.ghost) { color: red }
 @media (min-width: 48rem) { .hero { padding: 64px } }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none } }
 @keyframes rise { from { opacity: 0 } to { opacity: 1 } }
@@ -78,9 +79,15 @@ test('outcomes carry tokens, drift distances and reasons', () => {
   })
   // Importance is settled in the cascade the importer folds: a token.
   expect(outcome('.menu.open', 'display')?.kind).toBe('token')
-  expect(outcome('.card:has(img)', 'gap')).toEqual({
+  // :has() of a tag is a named element state.
+  expect(outcome('.card:has(img)', 'gap')).toMatchObject({
+    kind: 'token',
+    prop: 'gap',
+  })
+  expect(outcome('.chip:has(.ghost)', 'color')).toEqual({
     kind: 'structural',
-    reason: ':has has no toned form',
+    reason:
+      ':has(.ghost) names .ghost, which the port does not keep; :has() reads tags, attributes and states',
   })
   expect(outcome('.ghost', 'color')?.kind).toBe('structural')
   expect(outcome('from', 'opacity')).toMatchObject({
@@ -146,7 +153,8 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   expect(files['brand.ts']).toContain(
     "media: {\n    'reduced-motion': '(prefers-reduced-motion: reduce)',",
   )
-  expect(files['menu.sketch.tsx']).toContain('<div className="card">')
+  expect(files['menu.sketch.tsx']).toContain('<div {...s.Card}>')
+  expect(files['menu.sketch.tsx']).toContain("'has-img': ':has(img)'")
   expect(files['structural.css']).not.toContain('.menu[data-open]')
   expect(files['menu.sketch.tsx']).toMatch(/':open': \{\s+display: 'block'/)
   // The brand declares rise, so the structural sheet does not repeat it.

@@ -114,10 +114,6 @@ test('a child with no class of its own is each child the parent holds, under its
 })
 
 test('what toned cannot express is structural, with a reason', () => {
-  expect(plan('.a + .b').structural).toMatch(/sibling/)
-  expect(plan('.a ~ .b').structural).toMatch(/sibling/)
-  expect(plan('.a:has(img)').structural).toMatch(/:has/)
-  expect(plan('.a:not(.b .c)').structural).toMatch(/:not/)
   expect(plan('.dark :focus-visible').structural).toMatch(
     /no element of its own/,
   )
@@ -161,7 +157,7 @@ test('an ancestor pseudo-class toned has no name for is a state the ancestor dec
     states: { 'not-data-in': ':not([data-in])' },
     contexts: { faq: { states: ['not-data-in'] } },
   })
-  expect(plan('.faq:not(.a .b) p').structural).toMatch(/complex :not/)
+  expect(plan('.faq:not(.on .b) p').structural).toMatch(/complex :not/)
 })
 
 test('html:not(.js) is a document context the root provides while it matches', () => {
@@ -179,4 +175,55 @@ test('html, body and :root as the subject are their own element; * is still the 
   expect(plan('body').structural).toBeUndefined()
   expect(plan('*').structural).toMatch(/document/)
   expect(plan('html *').structural).toMatch(/document/)
+})
+
+test('a sibling with no state is the markup to decide', () => {
+  expect(plan('.letter p + p')).toMatchObject({
+    match: '.letter p + p',
+    conditions: [],
+  })
+  expect(plan('.letter p + p').structural).toBeUndefined()
+  expect(plan('.a ~ .b:hover')).toMatchObject({
+    match: '.a ~ .b',
+    conditions: [':hover'],
+  })
+  expect(plan('.list > li + li')).toMatchObject({ match: '.list > li + li' })
+  // A sibling in a state needs a relation the importer does not plan yet.
+  expect(plan('.tab.on + .panel').structural).toMatch(/sibling .* state/)
+})
+
+test('a :not() of static markup is the markup to decide', () => {
+  expect(plan('.picker:not(.bstage .picker)')).toMatchObject({
+    match: '.picker:not(.bstage .picker)',
+    conditions: [],
+  })
+  expect(plan('.x:not(.y) a')).toMatchObject({
+    match: '.x:not(.y) a',
+    within: [],
+  })
+  // A :not() of a state stays a condition.
+  expect(plan('.x:not(.on)')).toMatchObject({
+    match: '.x',
+    conditions: [':not([data-on])'],
+  })
+})
+
+test(':has() on the subject is a state named after what it holds', () => {
+  expect(plan('.opt:has(input:checked)')).toMatchObject({
+    match: '.opt',
+    conditions: [':has-input-checked'],
+    states: { 'has-input-checked': ':has(input:checked)' },
+  })
+  expect(plan('.opt:has(.on)')).toMatchObject({
+    states: { 'has-data-on': ':has([data-on])' },
+  })
+  // A class the port does not keep cannot be named in a state.
+  expect(plan('.opt:has(.chip)').structural).toMatch(/:has.*\.chip/)
+  // On an ancestor it is a state that ancestor's context declares.
+  expect(plan('.opt:has(input:checked) .x')).toMatchObject({
+    match: '.opt .x',
+    within: ['@within opt:has-input-checked'],
+    states: { 'has-input-checked': ':has(input:checked)' },
+    contexts: { opt: { states: ['has-input-checked'] } },
+  })
 })

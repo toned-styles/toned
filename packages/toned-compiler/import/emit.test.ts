@@ -74,6 +74,9 @@ export default defineSketch({
         opacity: '.5',
       },
     },
+    Note: {
+      color: 'red',
+    },
   },
   Page: ({ s }) => (
     <section {...s.Root} data-toned-import="" id="top">
@@ -87,7 +90,7 @@ export default defineSketch({
         {" three"}
       </p>
       <button {...s.Btn} className={\`\${s.Btn.className} x-hook\`} data-open="" disabled>Go</button>
-      <label className="note" htmlFor="a">x</label>
+      <label {...s.Note} className={\`\${s.Note.className} note\`} htmlFor="a">x</label>
       <img src="a.png" alt="" />
       <svg viewBox="0 0 1 1" strokeWidth="2">
         <use href="#i" />
