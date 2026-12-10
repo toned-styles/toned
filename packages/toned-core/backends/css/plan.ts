@@ -27,6 +27,7 @@ import {
 import { atomSlug, lengthToPx } from '../../utils/conditions.ts'
 import { isCssWideKeyword, serializeCssValue } from '../../utils/css-value.ts'
 import { PSEUDO_CASCADE_ORDER } from '../../utils/pseudo.ts'
+import { valueClassName } from '../../utils/value-class.ts'
 import { warnOnce } from '../../utils/warn.ts'
 import { compileWebRules, isWebRules } from '../../web/rules.ts'
 import type { ResolvedProps } from '../index.ts'
@@ -431,7 +432,7 @@ function lowerCssOperations(
       operation.predicate.fact.kind === 'media'
     ) {
       classes.add(
-        `@${operation.predicate.fact.name}:${token}_${String(operation.tokenValue)}`,
+        `@${operation.predicate.fact.name}:${token}_${valueClassName(operation.tokenValue)}`,
       )
       atomicGroups.add(id)
     } else if (
@@ -443,7 +444,7 @@ function lowerCssOperations(
         : null
       const value = alpha?.base ?? operation.tokenValue
       if (!tokenConfig.values.includes(value)) continue
-      classes.add(`${token}_${String(value)}`)
+      classes.add(`${token}_${valueClassName(value)}`)
       atomicGroups.add(id)
       if (alpha) {
         if (
@@ -686,13 +687,15 @@ export function resolveCssPlan(
         system.id && options.namespace !== false ? `${system.id}--` : ''
       const family = new Set(
         vocabulary.map(
-          (value) => `${namespace}${effect.token}_${String(value)}`,
+          (value) => `${namespace}${effect.token}_${valueClassName(value)}`,
         ),
       )
       const classes = (part.className ?? '')
         .split(/\s+/)
         .filter((name) => name && !family.has(name))
-      classes.push(`${namespace}${effect.token}_${String(effect.value)}`)
+      classes.push(
+        `${namespace}${effect.token}_${valueClassName(effect.value)}`,
+      )
       output[extension.origin.part] = {
         ...part,
         className: [...new Set(classes)].join(' '),

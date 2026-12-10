@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { buildStyles } from '../../build/index.ts'
 import { compilePlan, compileRules, resolvePlan } from '../../core/plan.ts'
+import { generate } from '../../dom/generate.ts'
 import { createNativeRenderer, createWebRenderer } from '../../server/index.ts'
 import { RULE_LAYERS } from '../../stylesheet/rule-protocol.ts'
 import { StyleMatcher } from '../../stylesheet/StyleMatcher.ts'
@@ -534,5 +535,44 @@ describe('legacy cascade ranking', () => {
     } finally {
       keys.mockRestore()
     }
+  })
+})
+
+describe('value class names', () => {
+  const top = defineToken({
+    values: [
+      'calc(100% - 34px)',
+      'clamp(\n    16px,\n    calc(50% - 8px),\n    40px\n  )',
+    ],
+    resolve: (value: string) => ({ top: value }),
+  })
+
+  it('names a static value with whitespace as one class that its generated rule selects', () => {
+    const system = defineSystem({ top })
+    for (const value of top.values) {
+      const sheet = system.stylesheet({ Root: { top: value } } as never)
+      const className = resolveCssPlan(
+        compilePlan(system, sheet, 'web'),
+        system,
+        {},
+      )['Root']!.className!
+      const names = className.split(/\s+/).filter((name) => name !== '_')
+      expect(names).toHaveLength(1)
+      const css = generate(system.system)
+      // A raw newline cannot be escaped inside a selector; the class must not carry one.
+      expect(css).not.toMatch(/\\\n/)
+      const selector = names[0]!.replace(/[^a-zA-Z0-9_-]/g, (c) => `\\${c}`)
+      expect(css).toContain(`.${selector}{top:`)
+    }
+  })
+
+  it('refuses two values of one token that would share a class name', () => {
+    const system = defineSystem({
+      top: defineToken({
+        values: ['calc(1px + 2px)', 'calc(1px  +  2px)'],
+        resolve: (value: string) => ({ top: value }),
+      }),
+    })
+    expect(() => generate(system.system)).toThrow(/share the class/)
   })
 })

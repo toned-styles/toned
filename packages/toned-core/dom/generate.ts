@@ -36,6 +36,10 @@ import { bridgeVarName, camelToKebab } from '../utils/css.ts'
  * @module dom/generate
  */
 import { conditionRule, isMediaCondition } from '../utils/media-query.ts'
+import {
+  assertDistinctValueClasses,
+  valueClassName,
+} from '../utils/value-class.ts'
 
 /** Four-sided shorthands: the longhands a rule may replace with the shorthand
  *  when it sets all four to one value. */
@@ -457,6 +461,7 @@ export function generate<const S extends TokenStyleDeclaration>(
       }
     }
 
+    assertDistinctValueClasses(key, token.values)
     // oxlint-disable-next-line typescript/no-explicit-any -- token values are dynamically typed
     token.values.forEach((value: any) => {
       if (value instanceof Number || value instanceof String) {
@@ -508,7 +513,7 @@ export function generate<const S extends TokenStyleDeclaration>(
         cssRule += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, cssValue)};`
       }
 
-      const ruleKey = `${key}_${value}`
+      const ruleKey = `${key}_${valueClassName(value)}`
 
       // The class NAME may contain characters that are valid in a class
       // attribute but meta-characters in a selector — `paddingX_0.5` needs to
@@ -594,7 +599,7 @@ export function generate<const S extends TokenStyleDeclaration>(
             cssRule += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, fields[cssProp])};`
           }
           if (!cssRule) return
-          const ruleKey = `@${bpKey}:${key}_${value}`
+          const ruleKey = `@${bpKey}:${key}_${valueClassName(value)}`
           const selector = ruleKey.replace(/[^a-zA-Z0-9_-]/g, (c) => `\\${c}`)
           block += `${scope}.${selector}{${cssRule}}`
         })
