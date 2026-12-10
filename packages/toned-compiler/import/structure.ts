@@ -332,8 +332,25 @@ const mayMatchFrom = (
   anyClasses: ReadonlySet<string>,
 ): boolean => {
   if (!mayMatch(element, compounds[index]!, anyClasses)) return false
+  return mayMatchAbove(element, compounds, index, anyClasses)
+}
+
+/**
+ * Whether what comes before `compounds[index]` can hold for `element`. A
+ * sibling compound is any element of the same parent, so it is passed over
+ * and what comes before it is checked from the shared parent.
+ */
+const mayMatchAbove = (
+  element: HtmlElement,
+  compounds: Compound[],
+  index: number,
+  anyClasses: ReadonlySet<string>,
+): boolean => {
   if (index === 0) return true
-  if (compounds[index]!.combinator === '>')
+  const combinator = compounds[index]!.combinator
+  if (combinator === '+' || combinator === '~')
+    return mayMatchAbove(element, compounds, index - 1, anyClasses)
+  if (combinator === '>')
     return (
       !!element.parent &&
       mayMatchFrom(element.parent, compounds, index - 1, anyClasses)
@@ -345,10 +362,10 @@ const mayMatchFrom = (
 
 /**
  * Whether an element a script builds can be the subject of a selector in a
- * list, where the script puts it. Markup the import cannot place, and a
- * selector with a sibling combinator, is checked by the subject alone, as
- * {@link scriptBuildsSubject} does, but against each built element's own tag
- * and classes.
+ * list, where the script puts it. Markup the import cannot place is checked
+ * by the subject alone, as {@link scriptBuildsSubject} does, but against each
+ * built element's own tag and classes. A sibling in the selector may be any
+ * element of the same parent.
  */
 export function builtCanMatch(
   selectors: string,
@@ -369,13 +386,9 @@ export function builtCanMatch(
         (simple) => simple.kind === 'type' || simple.kind === 'class',
       )
       if (!named && compounds.length === 1) return false
-      const siblings = compounds.some(
-        (compound) =>
-          compound.combinator === '+' || compound.combinator === '~',
-      )
       return fragments.some((fragment) =>
         fragment.elements.some((element) =>
-          fragment.anchored && !siblings
+          fragment.anchored
             ? mayMatchFrom(element, compounds, compounds.length - 1, anyClasses)
             : mayMatch(element, subject, anyClasses),
         ),

@@ -416,6 +416,24 @@ test('a small fragment placed beside many elements stays where it is placed', ()
   expect(can('.key span')).toBe(false)
 })
 
+test('a sibling in a selector shares its parent, so what is above it still decides where a built element can match', () => {
+  const page = readPage(`<!doctype html><html><body>
+<div class="terms"><div>a</div><div>b</div></div>
+<p class="msg"><span>a</span></p>
+<div class="host"></div>
+</body></html>`)
+  const dynamic = readDynamic([
+    `document.querySelector('.host').innerHTML = '<div>x</div><span>y</span>'`,
+  ])
+  const can = (selector: string) => builtCanMatch(selector, dynamic, page.root)
+  expect(can('.host div + span')).toBe(true)
+  expect(can('.host > div + span')).toBe(true)
+  expect(can('body .host > * ~ span')).toBe(true)
+  // The built div and span land in the host, never in the terms or the message.
+  expect(can('.terms div + div')).toBe(false)
+  expect(can('.msg > span + span')).toBe(false)
+})
+
 test('an !important declaration takes part in the cascade above every normal one, inline styles too', () => {
   const { result, planned } = setup(`
 .btn { color: red !important }
