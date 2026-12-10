@@ -418,7 +418,7 @@ describe('a state declared as a selector list', () => {
     expect(rules(css)).toContain('._[open],._[data-open]')
     const built = buildStyles(listed, { subset: { sheets: [sheet] } }).css
     expect(built).toContain(
-      ':where(.lst--_cx_menu[open],.lst--_cx_menu[data-open],.lst--_cx_menu[open] *,.lst--_cx_menu[data-open] *)',
+      ':where(.lst--_cx_menu[open]),:where(.lst--_cx_menu[open]) .lst--_p',
     )
     for (const out of [css, built])
       expect(out).not.toMatch(/(^|[\s,(])\[data-open\]/m)

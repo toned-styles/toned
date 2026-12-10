@@ -287,6 +287,8 @@ function carry(atoms: readonly Atom[], style: Style): string {
 type Native = {
   readonly at: readonly string[]
   readonly where: readonly string[]
+  /** Each a provider the element must be or sit under, by its branches. */
+  readonly within?: readonly (readonly string[])[]
 }
 
 const HOVER = '@media (hover: hover)'
@@ -353,24 +355,25 @@ function nativeToggles(
       declaration.root !== undefined
         ? `:root${declaration.root}`
         : `.${marker(`_cx_${name}`)}`
-    const under = (...selectors: string[]) => [
-      [...selectors, ...selectors.map((selector) => `${selector} *`)].join(','),
-    ]
+    const under = (...selectors: string[]) => ({
+      where: [],
+      within: [selectors],
+    })
     toggles.set(variable(withinVariable({ name })), {
       at: [],
-      where: under(provider),
+      ...under(provider),
     })
     if (declaration.providers !== 'any') continue
     for (const value of declaration.values ?? [])
       toggles.set(variable(withinVariable({ name, value })), {
         at: [],
-        where: under(`.${marker(`_cx_${name}_${value}`)}`),
+        ...under(`.${marker(`_cx_${name}_${value}`)}`),
       })
     for (const state of declaration.states ?? []) {
       const selector = stateSuffix(state, config.states)
       toggles.set(variable(withinVariable({ name, state })), {
         at: needsHover(selector) ? [HOVER] : [],
-        where: under(
+        ...under(
           ...stateBranches(selector).map((branch) => `${provider}${branch}`),
         ),
       })
@@ -453,6 +456,13 @@ function lowerChain(
       native: {
         at: [...new Set(guard.natives.flatMap((native) => native.at))],
         where: [...new Set(guard.natives.flatMap((native) => native.where))],
+        within: [
+          ...new Map(
+            guard.natives
+              .flatMap((native) => native.within ?? [])
+              .map((branches) => [JSON.stringify(branches), branches]),
+          ).values(),
+        ],
       },
       field,
       value: guard.rest.trim(),
@@ -502,7 +512,13 @@ function unread(style: Record<string, unknown>): string[] {
  *  condition's, in the order the chain read them. */
 type PartRules = {
   body: string
-  conditions: { at: readonly string[]; where: string; body: string }[]
+  conditions: {
+    at: readonly string[]
+    where: string
+    /** The provider's branches the part is or sits under (writeParts). */
+    within: readonly string[]
+    body: string
+  }[]
 }
 
 function partRules(
@@ -622,9 +638,21 @@ function partRules(
       index++
     )
       group[links[index]!.field] = links[index]!.value
+    // One provider is read through a combinator; a second, held at once,
+    // stays the part's own condition: the descendant spelling of every
+    // order the two could nest in would multiply the selector.
+    const [within = [], ...also] = native.within ?? []
     out.conditions.push({
       at: native.at,
-      where: native.where.map((item) => `:where(${item})`).join(''),
+      where: [
+        ...native.where,
+        ...also.map((branches) =>
+          [...branches, ...branches.map((branch) => `${branch} *`)].join(','),
+        ),
+      ]
+        .map((item) => `:where(${item})`)
+        .join(''),
+      within,
       body: declarations(group),
     })
   }
@@ -638,14 +666,33 @@ function partRules(
  *  order after its base rule. A list, not one `:is()` of the parts: a
  *  browser files a rule under its last compound's class and tries only the
  *  rules filed under an element's classes, while an `:is()` of several is
- *  filed with the rules it tries on every element. */
+ *  filed with the rules it tries on every element. A provider is read
+ *  through a combinator, `:where(.cx) .p.p` with `:where(.cx).p.p` for the
+ *  provider itself: a descendant branch inside the part's own `:where()`
+ *  (`.p.p:where(.cx *)`) made Chrome restyle the whole page whenever any
+ *  node under a `:has()` provider changed. */
 function writeParts(names: readonly string[], parts: readonly PartRules[]) {
-  const selector = (members: readonly string[], where = '') =>
-    members.map((member) => `${member}${member}${where}`).join(',')
+  const selector = (
+    members: readonly string[],
+    where = '',
+    within: readonly string[] = [],
+  ) =>
+    members
+      .flatMap((member) => {
+        const self = `${member}${member}${where}`
+        return within.length
+          ? within.flatMap((branch) => [
+              `${self}:where(${branch})`,
+              `:where(${branch}) ${self}`,
+            ])
+          : [self]
+      })
+      .join(',')
   const bases = new Map<string, string[]>()
   type Group = {
     at: readonly string[]
     where: string
+    within: readonly string[]
     body: string
     members: string[]
   }
@@ -661,6 +708,7 @@ function writeParts(names: readonly string[], parts: readonly PartRules[]) {
       const key = JSON.stringify([
         condition.at,
         condition.where,
+        condition.within,
         condition.body,
       ])
       const found = open.get(key)?.find((at) => at > last)
@@ -675,10 +723,10 @@ function writeParts(names: readonly string[], parts: readonly PartRules[]) {
   })
   return [
     ...[...bases].map(([body, members]) => `${selector(members)}{${body}}`),
-    ...groups.map(({ at, where, body, members }) =>
+    ...groups.map(({ at, where, within, body, members }) =>
       at.reduceRight(
         (rule, wrap) => `${wrap}{${rule}}`,
-        `${selector(members, where)}{${body}}`,
+        `${selector(members, where, within)}{${body}}`,
       ),
     ),
   ].join('\n')

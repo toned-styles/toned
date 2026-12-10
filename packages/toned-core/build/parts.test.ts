@@ -28,10 +28,12 @@ function ownRules(css: string, name: string): string {
     .map((line) => {
       const [, wraps = '', list = '', rest = ''] =
         /^((?:@[^{]*\{)*)([^{]*)(\{.*)$/.exec(line) ?? []
-      const own = members(list).find((member) =>
-        new RegExp(`^\\.${name}\\.${name}(?![\\w-])`).test(member),
+      // A part is the subject of its own selectors, on its own or under a
+      // provider (`:where(.cx) .p.p`, `:where(.cx).p.p`).
+      const own = members(list).filter((member) =>
+        new RegExp(`(^|[\\s)])\\.${name}\\.${name}(?![\\w-])`).test(member),
       )
-      return own ? `${wraps}${own}${rest}` : ''
+      return own.length ? `${wraps}${own.join(',')}${rest}` : ''
     })
     .filter(Boolean)
     .join('\n')
@@ -199,9 +201,9 @@ describe('a compiled part writes its conditions as native CSS', () => {
       `${self}{opacity:1;gap:4px}`,
       `@media (hover: hover){${self}:where(:hover){opacity:0.5}}`,
       `@media (min-width: 768px){${self}{gap:12px}}`,
-      `${self}:where(:root[data-js],:root[data-js] *){opacity:0}`,
-      `${self}:where(:root[data-js],:root[data-js] *):where([data-on]){opacity:1}`,
-      `${self}:where(.nt--_cx_card,.nt--_cx_card *){gap:0px}`,
+      `${self}:where(:root[data-js]),:where(:root[data-js]) ${self}{opacity:0}`,
+      `${self}:where([data-on]):where(:root[data-js]),:where(:root[data-js]) ${self}:where([data-on]){opacity:1}`,
+      `${self}:where(.nt--_cx_card),:where(.nt--_cx_card) ${self}{gap:0px}`,
     ]
     let at = -1
     for (const rule of expected) {
@@ -314,13 +316,56 @@ describe('a context any enclosing provider answers is a descendant selector', ()
     const css = subset.css.slice(subset.css.indexOf(self))
     expect(css).not.toContain('toned-rule-')
     expect(css).toContain(
-      `${self}:where(.na--_cx_feats[data-in],.na--_cx_feats[data-in] *){opacity:1}`,
+      `${self}:where(.na--_cx_feats[data-in]),:where(.na--_cx_feats[data-in]) ${self}{opacity:1}`,
     )
     expect(css).toContain(
-      `@media (hover: hover){${self}:where(.na--_cx_feats:hover,.na--_cx_feats:hover *){opacity:0.5}}`,
+      `@media (hover: hover){${self}:where(.na--_cx_feats:hover),:where(.na--_cx_feats:hover) ${self}{opacity:0.5}}`,
     )
     expect(css).toContain(
-      `${self}:where(.na--_cx_feats_wide,.na--_cx_feats_wide *){opacity:0.5}`,
+      `${self}:where(.na--_cx_feats_wide),:where(.na--_cx_feats_wide) ${self}{opacity:0.5}`,
+    )
+  })
+})
+
+describe('a part under a context', () => {
+  const two = defineSystem({
+    id: 'tw',
+    tokens: {
+      opacity: defineToken({
+        values: [0, 1],
+        resolve: (opacity: number) => ({ opacity }),
+      }),
+    },
+    conditions: {
+      contexts: {
+        js: { root: '[data-js]' },
+        card: {},
+      },
+    },
+  })
+  const sheet = two.stylesheet({
+    Root: {
+      opacity: 0,
+      '@within js': { opacity: 1, '@within card': { opacity: 0 } },
+    },
+  })
+  const built = buildStyles(two, { subset: { sheets: [sheet] } })
+  const name = createWebRenderer(two, { manifest: built.manifest })
+    .resolve(sheet)
+    .Root.className!.split(' ')
+    .find((c) => c.startsWith('tw--_p'))!
+  const self = `.${name}.${name}`
+
+  it('reads its provider through a combinator: a descendant branch inside the part restyles the page on every DOM change', () => {
+    expect(built.css).toContain(
+      `${self}:where(:root[data-js]),:where(:root[data-js]) ${self}{opacity:1}`,
+    )
+    expect(built.css).not.toContain(':root[data-js] *')
+  })
+
+  it('holds under both of two contexts, the second as the part’s own condition', () => {
+    expect(built.css).toContain(
+      `${self}:where(.tw--_cx_card,.tw--_cx_card *):where(:root[data-js]),:where(:root[data-js]) ${self}:where(.tw--_cx_card,.tw--_cx_card *){opacity:0}`,
     )
   })
 })
