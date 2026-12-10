@@ -19,7 +19,11 @@
  */
 import { resolveCssPlan } from '../backends/css/plan.ts'
 import type { CompiledPlan, Predicate } from '../core/plan.ts'
-import { type Contexts, withinVariable } from '../system/contexts.ts'
+import {
+  type Contexts,
+  stateSuffix,
+  withinVariable,
+} from '../system/contexts.ts'
 import {
   isElementSelector,
   needsHover,
@@ -104,11 +108,12 @@ const PSEUDO_STATES = [
  * - a pseudo state or a declared element state holds on the element itself;
  *   one that needs `:hover` is gated on a hovering device, as its toggle is;
  * - a named media condition is its query;
- * - a context with no values or states holds under any of its providers, the
- *   provider included, and a document context under the root.
- * A context's value or state answers to its NEAREST provider, which no
- * descendant selector says, and a container query toggles per container:
- * their chains stay.
+ * - a context holds under any of its providers, the provider included, and a
+ *   document context under the root;
+ * - so do the values and states of a context any provider answers.
+ * The value or state of a context its NEAREST provider answers is not a
+ * descendant selector, and a container query toggles per container: their
+ * chains stay.
  */
 function nativeToggles(
   config: {
@@ -151,10 +156,24 @@ function nativeToggles(
       declaration.root !== undefined
         ? `:root${declaration.root}`
         : `.${marker(`_cx_${name}`)}`
+    const under = (selector: string) => [`${selector},${selector} *`]
     toggles.set(variable(withinVariable({ name })), {
       at: [],
-      where: [`${provider},${provider} *`],
+      where: under(provider),
     })
+    if (declaration.providers !== 'any') continue
+    for (const value of declaration.values ?? [])
+      toggles.set(variable(withinVariable({ name, value })), {
+        at: [],
+        where: under(`.${marker(`_cx_${name}_${value}`)}`),
+      })
+    for (const state of declaration.states ?? []) {
+      const selector = stateSuffix(state, config.states)
+      toggles.set(variable(withinVariable({ name, state })), {
+        at: needsHover(selector) ? [HOVER] : [],
+        where: under(`${provider}${selector}`),
+      })
+    }
   }
   return toggles
 }

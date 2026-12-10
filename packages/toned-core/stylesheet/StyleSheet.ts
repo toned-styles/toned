@@ -20,7 +20,7 @@ import {
   recordAnimation,
 } from '../system/animations.ts'
 import { getConfig } from '../system/config.ts'
-import { isWithinKey } from '../system/contexts.ts'
+import { answersAny, type Contexts, isWithinKey } from '../system/contexts.ts'
 import { assertDeclaredCssVariables } from '../system/css-variables.ts'
 import type { SystemOptions } from '../system/definition.ts'
 import {
@@ -1206,6 +1206,15 @@ export class Base {
         markers.set(marker.split('=')[0]!, marker)
     }
     return markers ? [...markers.values()] : EMPTY_CONTAINER_NAMES
+  }
+
+  /** Whether every enclosing provider of the context answers, not only the
+   * nearest (system/contexts.ts). */
+  contextAnswersAny(name: string): boolean {
+    return answersAny(
+      (this.ref.system as { contexts?: Contexts }).contexts,
+      name,
+    )
   }
 
   /**

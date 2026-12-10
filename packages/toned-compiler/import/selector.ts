@@ -334,6 +334,12 @@ export interface ContextPlan {
    * sibling's state, read on the parent that holds both.
    */
   parentOf?: string
+  /**
+   * `'any'` when a descendant selector reads the context: every enclosing
+   * provider answers, as the source CSS does, not only the nearest. A
+   * sibling's state keeps the nearest: the parent holding both is the one.
+   */
+  providers?: 'any'
 }
 
 /** A sibling state the markup must confirm: each `child`'s parent holds one
@@ -692,6 +698,7 @@ export function planSelector(
       plan.contexts[context] = {
         match: joinMatch(matchParts),
         states: [alias],
+        providers: 'any',
       }
       plan.within.push(`@within ${context}:${alias}`)
       continue
@@ -741,6 +748,7 @@ export function planSelector(
       if (typeof alias === 'object') return fail(alias.reason)
       const declared = (plan.contexts[context] ??= {})
       declared.states = [...new Set([...(declared.states ?? []), alias])]
+      declared.providers = 'any'
       plan.within.push(`@within ${context}:${alias}`)
     }
     matchParts.push({ combinator: compound.combinator, text: staticText })

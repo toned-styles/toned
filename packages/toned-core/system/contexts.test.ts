@@ -341,3 +341,51 @@ describe('pseudo-class context states', () => {
     )
   })
 })
+
+describe('a context any enclosing provider answers', () => {
+  const site = defineSystem({
+    id: 'any',
+    tokens: { gap, opacity },
+    conditions: {
+      contexts: {
+        feats: { states: ['focus'], values: ['wide'], providers: 'any' },
+      },
+    },
+  })
+
+  test('no provider resets a state or value an outer one set, as a descendant selector reads it', () => {
+    const css = generate(site.system, { id: 'any' })
+    expect(css).toContain(':where(.any--_cx_feats) {--any-toned_cx_feats: ;}')
+    expect(css).toContain(
+      ':where(.any--_cx_feats:focus) {--any-toned_cx_feats_focus: ;}',
+    )
+    expect(css).toContain(
+      ':where(.any--_cx_feats_wide) {--any-toned_cx_feats_wide: ;}',
+    )
+    expect(css).not.toContain('--any-toned_cx_feats_focus: initial')
+    expect(css).not.toContain('--any-toned_cx_feats_wide: initial')
+  })
+
+  test('providers is nearest or any, and a document context takes only root', () => {
+    expect(() =>
+      defineSystem({
+        id: 'bad',
+        tokens: { gap },
+        conditions: {
+          contexts: { card: { providers: 'outer' as 'any' } },
+        },
+      }),
+    ).toThrow(
+      "Toned: context 'card' providers must be 'nearest' or 'any'; got 'outer'",
+    )
+    expect(() =>
+      defineSystem({
+        id: 'bad',
+        tokens: { gap },
+        conditions: {
+          contexts: { js: { root: '[data-js]', providers: 'any' } },
+        },
+      }),
+    ).toThrow("Toned: document context 'js' takes only 'root'")
+  })
+})

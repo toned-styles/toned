@@ -151,3 +151,49 @@ describe('a compiled part writes its conditions as native CSS', () => {
     expect(resolved.Faq.style).toEqual({})
   })
 })
+
+describe('a context any enclosing provider answers is a descendant selector', () => {
+  const any = defineSystem({
+    id: 'na',
+    tokens: {
+      opacity: defineToken({
+        values: [0, 0.5, 1],
+        resolve: (opacity: number) => ({ opacity }),
+      }),
+    },
+    conditions: {
+      states: { in: '[data-in]' },
+      contexts: {
+        feats: { states: ['in', 'hover'], values: ['wide'], providers: 'any' },
+      },
+    },
+  })
+  const sheet = any.stylesheet({
+    Root: {
+      opacity: 0,
+      '@within feats:in': { opacity: 1 },
+      '@within feats:hover': { opacity: 0.5 },
+      '@within feats=wide': { opacity: 0.5 },
+    },
+  })
+  const subset = buildStyles(any, { subset: { sheets: [sheet] } })
+  const name = createWebRenderer(any, { manifest: subset.manifest })
+    .resolve(sheet)
+    .Root.className!.split(' ')
+    .find((c) => c.startsWith('na--p_'))!
+  const self = `.${name}.${name}`
+
+  it('writes the state and the value as the provider selector, the provider included', () => {
+    const css = subset.css.slice(subset.css.indexOf(self))
+    expect(css).not.toContain('toned-rule-')
+    expect(css).toContain(
+      `${self}:where(.na--_cx_feats[data-in],.na--_cx_feats[data-in] *){opacity:1}`,
+    )
+    expect(css).toContain(
+      `@media (hover: hover){${self}:where(.na--_cx_feats:hover,.na--_cx_feats:hover *){opacity:0.5}}`,
+    )
+    expect(css).toContain(
+      `${self}:where(.na--_cx_feats_wide,.na--_cx_feats_wide *){opacity:0.5}`,
+    )
+  })
+})

@@ -314,7 +314,7 @@ test('a context found by position is provided by the elements that hold its read
   const { result } = setup(sheet, page)
   const [hero] = result.sections
   expect(hero!.contexts).toEqual({
-    'dots-aria-current': { states: ['aria-current-true'] },
+    'dots-aria-current': { states: ['aria-current-true'], providers: 'any' },
   })
   expect(hero!.styles).toEqual({
     Root: {},
@@ -482,4 +482,15 @@ test('a sibling state stops the plan when a parent holds two such siblings', () 
   expect(planned[0]!.reason).toMatch(
     /\.opt input \+ \.box: its parent holds 2 input/,
   )
+})
+
+test('a context an ancestor class provides answers from any enclosing provider, as the descendant selector does', () => {
+  const { result } = setup(
+    `.feats.in .card { opacity: 1 }`,
+    `<!doctype html><html><body><section class="feats"><div class="card">a</div></section><script>document.querySelector('.feats').classList.add('in')</script></body></html>`,
+  )
+  expect(result.sections[0]!.contexts.feats).toEqual({
+    states: ['in'],
+    providers: 'any',
+  })
 })

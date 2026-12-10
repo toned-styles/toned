@@ -567,6 +567,7 @@ export function buildSections(
               placed.set(name, entry)
             }
             if (context.root) known.root = context.root
+            if (context.providers) known.providers = context.providers
             if (context.states)
               known.states = [
                 ...new Set([...(known.states ?? []), ...context.states]),

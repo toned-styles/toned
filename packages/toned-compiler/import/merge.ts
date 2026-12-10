@@ -61,7 +61,7 @@ export function mergeSectionPlans(
         }
         continue
       }
-      for (const field of ['root', 'match'] as const)
+      for (const field of ['root', 'match', 'providers'] as const)
         if (known[field] !== plan[field]) {
           const [one, other] = differ(labels, from.get(name)!, index)
           throw new Error(

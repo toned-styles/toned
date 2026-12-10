@@ -14,7 +14,10 @@
  * `$context: 'prose=faq'` for a valued context, usually in a variant block),
  * and a part in any sheet keys on it: `'@within card'`, `'@within
  * card:hover'`, `'@within prose=faq'`. The NEAREST provider of a context
- * answers, as React context does on native.
+ * answers, as React context does on native. A context declared with
+ * `providers: 'any'` is answered by every enclosing provider instead, as a
+ * CSS descendant selector (`.feats.in .card`) reads it: a nested provider
+ * adds its states and values and resets none.
  *
  * A context's `states` are its relation channel, the cross-component twin of
  * a state's `relations` (system/states.ts): each costs CSS, so a context
@@ -48,7 +51,19 @@ export type ContextDeclaration = {
    * No part provides it; any part reads it with `'@within <name>'`.
    */
   readonly root?: string
+  /**
+   * Which providers a reader answers to: the `'nearest'` (the default), or
+   * `'any'` enclosing one, as a descendant selector does. Only `'any'` lets a
+   * compiled part write a value or state as a selector (build/parts.ts).
+   */
+  readonly providers?: 'nearest' | 'any'
 }
+
+/** Whether every enclosing provider of the context answers. */
+export const answersAny = (
+  contexts: Contexts | undefined,
+  name: string,
+): boolean => contexts?.[name]?.providers === 'any'
 
 export type Contexts = Readonly<Record<string, ContextDeclaration>>
 
@@ -118,7 +133,11 @@ export function validateContexts(
         `Toned: context name '${name}' must be a lowercase kebab-case identifier`,
       )
     if (declaration.root !== undefined) {
-      if (declaration.values !== undefined || declaration.states !== undefined)
+      if (
+        declaration.values !== undefined ||
+        declaration.states !== undefined ||
+        declaration.providers !== undefined
+      )
         throw new Error(
           `Toned: document context '${name}' takes only 'root'; declare another document context for each other root condition`,
         )
@@ -128,6 +147,14 @@ export function validateContexts(
         )
       continue
     }
+    if (
+      declaration.providers !== undefined &&
+      declaration.providers !== 'nearest' &&
+      declaration.providers !== 'any'
+    )
+      throw new Error(
+        `Toned: context '${name}' providers must be 'nearest' or 'any'; got '${String(declaration.providers)}'`,
+      )
     const values = declaration.values ?? []
     for (const value of values)
       if (!NAME.test(value))
@@ -209,7 +236,7 @@ export function contextMarkers(
 }
 
 /** Selector a context state attaches to the provider with. */
-function stateSuffix(
+export function stateSuffix(
   state: string,
   states: Readonly<Record<string, StateDeclaration>> | undefined,
 ): string {
@@ -223,7 +250,9 @@ function stateSuffix(
  * the context, none of its states or values), then one rule per declared
  * state or value. The properties are unregistered, so they inherit to every
  * descendant; a nested provider's resting rule answers for its own subtree,
- * so the nearest provider wins. A hover state is gated like `:hover`.
+ * so the nearest provider wins. A context any provider answers has no
+ * resting values: a nested provider only adds. A hover state is gated like
+ * `:hover`.
  */
 export function contextCss(
   contexts: Contexts | undefined,
@@ -243,10 +272,14 @@ export function contextCss(
     const on = (condition: WithinCondition) => `${withinVariable(condition)}: ;`
     const off = (condition: WithinCondition) =>
       `${withinVariable(condition)}: initial;`
-    css += `${scope}:where(.${base}) {${on({ name })}${[
-      ...values.map((value) => off({ name, value })),
-      ...offered.map((state) => off({ name, state })),
-    ].join('')}}`
+    const resting =
+      declaration.providers === 'any'
+        ? []
+        : [
+            ...values.map((value) => off({ name, value })),
+            ...offered.map((state) => off({ name, state })),
+          ]
+    css += `${scope}:where(.${base}) {${on({ name })}${resting.join('')}}`
     for (const value of values)
       css += `${scope}:where(.${base}_${value}) {${on({ name, value })}}`
     for (const state of offered) {
