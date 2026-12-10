@@ -52,6 +52,7 @@ import {
   renameScriptClasses,
   rewriteScript,
   builtClassValues,
+  madeTags,
   scriptSelectedClasses,
   scriptListedClasses,
   scriptOwnClasses,
@@ -548,6 +549,14 @@ function builtParts(
   // markup to write one into; one it only preloads never reaches the page.
   for (const tag of dynamic.placed?.bareTags ?? []) fixed.add(tag)
   for (const tag of looseBuiltTags(dynamic, page.root)) fixed.add(tag)
+  // An element a script makes with only state classes takes its tag's part,
+  // given the class where it is made.
+  const made = new Set(
+    [
+      ...inlineScripts.filter((script) => !kept(script)),
+      ...external.filter((script) => script.text !== undefined),
+    ].flatMap((script) => [...madeTags(script.text!, dynamic.stateClasses)]),
+  )
   const parted = new Map<HtmlElement, string>()
   for (const element of anchoredBuilt(dynamic, page.root)) {
     // A state class is written as an attribute, so the part is keyed by the
@@ -556,10 +565,16 @@ function builtParts(
       (name) => !dynamic.stateClasses.has(name),
     )
     const key =
-      attr(element, 'class') === undefined
+      attr(element, 'class') === undefined || !names.length
         ? `<${element.tag}>`
         : names.join(' ')
-    if (!key || !rewritable.has(key) || fixed.has(key)) continue
+    if (
+      !(attr(element, 'class') !== undefined && !names.length
+        ? made.has(key)
+        : rewritable.has(key)) ||
+      fixed.has(key)
+    )
+      continue
     parted.set(element, key)
   }
   return parted

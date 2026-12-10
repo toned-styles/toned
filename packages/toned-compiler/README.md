@@ -252,8 +252,11 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   stays beside the part's class as it is. A name a script writes and styles
   itself, in a stylesheet it injects, is that script's own: a class prefix
   leaves it as it is there, though the markup carries the same name, and the
-  import reads none of that script's mentions of it as the page's class.
-  Every copy of a value
+  import reads none of that script's mentions of it as the page's class. An element a script makes and gives only
+  state classes (`ni = new Image(); ni.className = 'out'`) is the part of
+  its tag: the script makes it as
+  `Object.assign(new Image(), { className: tonedBuilt('<img>') })` and sets
+  its states as attributes. Every copy of a value
   is one part. A copy that matches more rules than the others reads them
   under a valued context, `@within built-fill=v1`, that the page element
   holding it provides with `$context: 'built-fill=v1'`; copies a rule's list

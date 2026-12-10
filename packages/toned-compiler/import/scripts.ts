@@ -1018,6 +1018,7 @@ export const rewriteScript = (
   }
 
   // A className write of literal, non-state classes sets what it always did.
+  let made: ReturnType<typeof madeElements> | undefined
   for (const match of code.matchAll(CLASS_NAME)) {
     const start = receiverStart(code, match.index)
     const from = match.index + match[0].length
@@ -1046,16 +1047,31 @@ export const rewriteScript = (
       const names = only[2]!.split(/\s+/).filter(Boolean)
       const quote = only[1]!
       const kept = names.filter((name) => !states.has(name)).join(' ')
+      const toggles = names
+        .filter((name) => states.has(name))
+        .map(
+          (name) =>
+            `${receiver}.toggleAttribute('data-${stateName(name)}', true)`,
+        )
+      // An element the script makes has no class to clear: its part's class
+      // is given where it is made.
+      if (
+        !kept &&
+        (made ??= madeElements(code, states)).some(
+          (element) => element.name === receiver,
+        )
+      ) {
+        edits.push({
+          start,
+          end: from + value.length,
+          text: toggles.join('; '),
+        })
+        continue
+      }
       edits.push({
         start: from,
         end: from + value.length,
-        text: ` ${quote}${kept}${quote}${names
-          .filter((name) => states.has(name))
-          .map(
-            (name) =>
-              `; ${receiver}.toggleAttribute('data-${stateName(name)}', true)`,
-          )
-          .join('')}`,
+        text: ` ${quote}${kept}${quote}${toggles.map((toggle) => `; ${toggle}`).join('')}`,
       })
       continue
     }
@@ -1346,6 +1362,8 @@ type ClassValue = {
   quote: string
   /** A `class="…"` attribute in markup, not a `className` value. */
   attribute?: boolean
+  /** An element the script makes (`start`–`end`), given the class around it. */
+  made?: boolean
   /**
    * A tag that has no class: `value` is `<tag>`, and the class is written
    * after the tag name (`start`). `unsure` when the tag is not whole in its
@@ -1452,6 +1470,82 @@ function classValues(code: string, offset = 0): ClassValue[] {
   return found.sort((a, b) => a.start - b.start)
 }
 
+/** The class writes a script makes on a name, and whether each is a constant. */
+function classWrites(code: string, name: string) {
+  const names = new Set<string>()
+  let readable = true
+  let whole = 0
+  const escaped = name.replace(/\$/g, '\\$')
+  for (const match of code.matchAll(
+    new RegExp(
+      `(?<![\\w$.])${escaped}\\s*\\.\\s*(?:(className\\s*\\+?=(?!=))|classList\\s*\\.\\s*(add|toggle|replace)\\s*\\(|(setAttribute\\s*\\(\\s*['"]class['"]\\s*,))`,
+      'g',
+    ),
+  )) {
+    const from = match.index + match[0].length
+    const text = code.slice(from, expressionEnd(code, from))
+    for (const string of text.matchAll(STRING))
+      for (const word of string[2]!.split(/\s+/))
+        if (/^-?[_a-zA-Z][\w-]*$/.test(word)) names.add(word)
+    const rest = text.replace(STRING, '')
+    if (match[1] || match[3]) {
+      whole++
+      if (!/^[\s)]*$/.test(rest) || text.includes('${')) readable = false
+    } else if (match[2] === 'toggle') {
+      if (!/^\s*(['"])[^'"]*\1/.test(text)) readable = false
+    } else if (!/^[\s,)]*$/.test(rest)) readable = false
+  }
+  return { names, readable, whole }
+}
+
+/**
+ * Each element a script makes (`document.createElement('img')`, `new
+ * Image()`) that it gives no class but state classes, which are set as
+ * attributes: it is the part of its tag, given the class where it is made.
+ * One bound to a name is followed by that name; one made as a call's
+ * argument has no name to give it a class by. `name` is its binding.
+ */
+function madeElements(code: string, states: ReadonlySet<string>) {
+  const found: { start: number; end: number; tag: string; name?: string }[] = []
+  for (const match of code.matchAll(
+    new RegExp(
+      `(?:document\\s*\\.\\s*)?${CREATE_ELEMENT.source}|${CONSTRUCTOR.source}`,
+      'g',
+    ),
+  )) {
+    const end = match[3]
+      ? closing(code, match.index + match[0].length - 1) + 1
+      : match.index + match[0].length
+    if (!end) continue
+    const before = code.slice(0, match.index)
+    const name = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before)?.[1]
+    if (!name && !/[(,]\s*$/.test(before)) continue
+    if (name) {
+      const writes = classWrites(code, name)
+      if (
+        !writes.readable ||
+        writes.whole > 1 ||
+        [...writes.names].some((word) => !states.has(word))
+      )
+        continue
+    }
+    found.push({
+      start: match.index,
+      end,
+      tag: match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!,
+      name,
+    })
+  }
+  return found
+}
+
+/** The `<tag>` keys of the elements a script makes that take their tag's part. */
+export const madeTags = (
+  code: string,
+  states: ReadonlySet<string>,
+): Set<string> =>
+  new Set(madeElements(code, states).map((made) => `<${made.tag}>`))
+
 /** The whole class values a script writes as constants (see {@link classValues}). */
 export const builtClassValues = (code: string): Set<string> =>
   new Set(
@@ -1496,7 +1590,24 @@ export function writeBuiltClasses(
 ): string {
   let out = ''
   let at = 0
-  for (const place of classValues(code)) {
+  const made: ClassValue[] = madeElements(code, new Set())
+    .filter((element) => parts.has(`<${element.tag}>`))
+    .map((element) => ({
+      start: element.start,
+      end: element.end,
+      value: `<${element.tag}>`,
+      quote: '',
+      made: true,
+    }))
+  for (const place of [...classValues(code), ...made].sort(
+    (a, b) => a.start - b.start,
+  )) {
+    if (place.made) {
+      const read = `tonedBuilt('${place.value}')`
+      out += `${code.slice(at, place.start)}Object.assign(${code.slice(place.start, place.end)}, { className: ${read} })`
+      at = place.end
+      continue
+    }
     const part = parts.get(place.value)
     if (part === undefined || place.tag === 'unsure') continue
     const { kept, hooks } =

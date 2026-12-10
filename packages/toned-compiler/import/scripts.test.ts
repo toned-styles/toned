@@ -210,12 +210,12 @@ test('a className write is listed only when it may set a state the import cannot
   ])
 })
 
-test('a constant className write sets its states as attributes beside the other classes', () => {
+test('a constant className write sets its states as attributes beside the other classes; on an element the script makes, with no other class, it sets only them', () => {
   const code =
     "n.className = 'tab on'\nconst ni = new Image(); ni.className = 'out'; vis.appendChild(ni)\n"
   const out = rewriteScript(code, new Set(['on', 'out']), 1)
   expect(out.code).toBe(
-    "n.className = 'tab'; n.toggleAttribute('data-on', true)\nconst ni = new Image(); ni.className = ''; ni.toggleAttribute('data-out', true); vis.appendChild(ni)\n",
+    "n.className = 'tab'; n.toggleAttribute('data-on', true)\nconst ni = new Image(); ni.toggleAttribute('data-out', true); vis.appendChild(ni)\n",
   )
   expect(out.unrewritten).toEqual([])
 })

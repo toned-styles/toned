@@ -1703,3 +1703,32 @@ document.addEventListener('pick', (e) => { e.target.innerHTML = \`<span>\${e.det
     .join('\n')
   expect(markup).not.toContain('hq-cfg')
 })
+
+test('an element a script makes with only state classes is the part of its tag: the script gives it the class where it makes it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.card .vis img { max-height: 100% }
+.c-dev .vis img { position: absolute }
+.c-dev .vis img.out { opacity: 0 }
+</style></head><body>
+<section class="hero"><article class="card c-dev"><div class="vis" id="v"><img src="a.png" alt=""></div></article></section>
+<script>
+const vis = document.querySelector('#v'), old = vis.querySelector('img'), ni = new Image()
+ni.src = 'b.png'; ni.alt = ''; ni.className = 'out'; vis.appendChild(ni)
+requestAnimationFrame(() => { ni.classList.remove('out'); old.classList.add('out') })
+</script>
+</body></html>`,
+    classPrefix: 'hq-',
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/card|vis|c-dev/)
+  const markup = Object.entries(files)
+    .filter(([path]) => path.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(markup).not.toMatch(/hq-(?:card|vis|c-dev)/)
+  expect(files['effects.js']).toContain(
+    "ni = Object.assign(new Image(), { className: tonedBuilt('<img>') })",
+  )
+  expect(files['effects.js']).not.toContain('ni.className')
+})
