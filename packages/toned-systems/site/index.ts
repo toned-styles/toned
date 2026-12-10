@@ -163,6 +163,7 @@ export type SiteBrand<
   Backgrounds extends Record<string, string> = {},
   Transitions extends Record<string, readonly TransitionLayer[]> = {},
   Rules extends Record<string, `${number}px ${BorderStyle}`> = {},
+  Sizes extends readonly string[] = [],
 > = {
   id: string
   colors: Colors
@@ -216,6 +217,13 @@ export type SiteBrand<
    * size and margin token, so a page's exact lengths stay exact.
    */
   steps?: Steps
+  /**
+   * Exact lengths the steps cannot say, written as CSS writes them
+   * (`'100svh'`, `'72%'`, `'calc(100svh - var(--nav))'`). They join every
+   * space, size and margin token as static values, so the page's geometry
+   * compiles to classes instead of inline styles.
+   */
+  sizes?: Sizes
   /**
    * Named background images: the page's gradients and pictures
    * (`glow: 'radial-gradient(…)'`). `bg` sets the `background` shorthand,
@@ -296,18 +304,24 @@ export function defineSiteSystem<
     Steps,
     Backgrounds,
     Transitions,
-    Rules
+    Rules,
+    Sizes
   >,
 ) {
   type Color = Colors[number]
   type Step = (typeof STEPS)[number]
-  type Space = Step | Steps[number] | keyof Fluid | 'auto' | '100%'
+  type Space =
+    | Step
+    | Steps[number]
+    | keyof Fluid
+    | 'auto'
+    | '100%'
+    | Sizes[number]
 
   const spaceValues = [
     ...new Set([...STEPS, ...(brand.steps ?? [])]),
     ...keysOf(brand.fluid),
-    'auto',
-    '100%',
+    ...new Set(['auto', '100%', ...(brand.sizes ?? [])]),
   ] as unknown as readonly Space[]
   const spaceOf = (value: Space): string =>
     typeof value === 'number'
@@ -319,6 +333,26 @@ export function defineSiteSystem<
       properties: fields,
       resolve: (value) =>
         Object.fromEntries(fields.map((field) => [field, spaceOf(value)])),
+    })
+
+  /** A box size: a space, or an intrinsic keyword; a max size also takes none. */
+  const INTRINSIC = ['max-content', 'min-content', 'fit-content'] as const
+  const size = (field: keyof CSSProperties) =>
+    defineToken({
+      values: [...spaceValues, ...INTRINSIC] as readonly (
+        | Space
+        | (typeof INTRINSIC)[number]
+      )[],
+      resolve: (value) => ({ [field]: spaceOf(value as Space) }),
+    })
+  const maxSize = (field: keyof CSSProperties) =>
+    defineToken({
+      values: [...spaceValues, ...INTRINSIC, 'none'] as readonly (
+        | Space
+        | (typeof INTRINSIC)[number]
+        | 'none'
+      )[],
+      resolve: (value) => ({ [field]: spaceOf(value as Space) }),
     })
 
   type Offset = Space | (typeof NEGATIVE_STEPS)[number]
@@ -469,12 +503,12 @@ export function defineSiteSystem<
     }),
 
     // Spacing: quarter-rem steps and the brand's fluid steps.
-    width: space('width'),
-    height: space('height'),
-    minWidth: space('minWidth'),
-    minHeight: space('minHeight'),
-    maxWidth: space('maxWidth'),
-    maxHeight: space('maxHeight'),
+    width: size('width'),
+    height: size('height'),
+    minWidth: size('minWidth'),
+    minHeight: size('minHeight'),
+    maxWidth: maxSize('maxWidth'),
+    maxHeight: maxSize('maxHeight'),
     gap: space('gap'),
     rowGap: space('rowGap'),
     columnGap: space('columnGap'),

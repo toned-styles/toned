@@ -29,6 +29,7 @@ const brand = defineSiteSystem({
     ],
   },
   rules: { px2: '2px solid', 'dashed-px1.5': '1.5px dashed' },
+  sizes: ['100svh', '72%', 'calc(100% - 34px)'],
   backgrounds: {
     glow: 'radial-gradient(closest-side, #fff, transparent)',
   },
@@ -352,6 +353,43 @@ describe('brand transitions', () => {
 })
 
 describe('the CSS vocabulary a page reaches for', () => {
+  test('a brand names its exact sizes; they join every space token as static values', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of ['height', 'width', 'paddingTop', 'gap', 'marginTop'])
+      expect(values[name]!.values).toEqual(
+        expect.arrayContaining(['100svh', '72%', 'calc(100% - 34px)']),
+      )
+    expect(
+      run({ height: '100svh', width: '72%', paddingTop: 'calc(100% - 34px)' }),
+    ).toEqual({
+      height: '100svh',
+      width: '72%',
+      paddingTop: 'calc(100% - 34px)',
+    })
+  })
+
+  test('size props take the intrinsic keywords; max sizes take none', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of ['width', 'height', 'minWidth', 'maxWidth'])
+      expect(values[name]!.values).toEqual(
+        expect.arrayContaining(['max-content', 'min-content', 'fit-content']),
+      )
+    expect(values.maxWidth!.values).toContain('none')
+    expect(values.maxHeight!.values).toContain('none')
+    expect(values.width!.values).not.toContain('none')
+    expect(values.paddingTop!.values).not.toContain('max-content')
+    expect(run({ width: 'max-content', maxWidth: 'none' })).toEqual({
+      width: 'max-content',
+      maxWidth: 'none',
+    })
+  })
+
   test('grid alignment takes start and end; display takes contents', () => {
     const values = brand.tokens as unknown as Record<
       string,

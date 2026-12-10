@@ -449,6 +449,7 @@ export function brandSource(
     ...(vocab.backgrounds ? { backgrounds: vocab.backgrounds } : {}),
     ...(vocab.transitions ? { transitions: vocab.transitions } : {}),
     ...(vocab.rules ? { rules: vocab.rules } : {}),
+    ...(vocab.sizes ? { sizes: vocab.sizes } : {}),
   }
   const body = literal(brand)
     .slice(0, -2)

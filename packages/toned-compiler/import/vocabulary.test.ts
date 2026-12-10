@@ -346,3 +346,49 @@ test('alignment, layers, inherit, corners, per-axis gaps and rules are tokens', 
     'borderTopWidth + borderTopColor=dashed-px1.5 ink/20',
   ])
 })
+
+test('lengths no step can say become brand sizes; size props take intrinsic keywords', () => {
+  const page = [
+    decl('height', '100svh'),
+    decl('width', '72%'),
+    decl('maxWidth', 'calc(100% - 76px)'),
+    decl('height', 'min(660px, calc(100dvh - 20px))'),
+    decl('paddingTop', 'calc(64px + 16px)'),
+    decl('maxWidth', '46ch'),
+    decl('marginInline', '-4%'),
+    decl('width', 'max-content'),
+    decl('maxHeight', 'none'),
+    decl('inset', '30px 0 18px'),
+    decl('paddingBlock', '12px 50%'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.sizes).toEqual([
+    '-4%',
+    '100svh',
+    '46ch',
+    '50%',
+    '72%',
+    'calc(100% - 76px)',
+    'calc(64px + 16px)',
+    'min(660px, calc(100dvh - 20px))',
+  ])
+  const roles = rolesByRule(page, v)
+  expect(
+    page.map((u) => {
+      const o = classify(u, v, roles)
+      return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+    }),
+  ).toEqual([
+    'height=100svh',
+    'width=72%',
+    'maxWidth=calc(100% - 76px)',
+    'height=min(660px, calc(100dvh - 20px))',
+    'paddingTop=calc(64px + 16px)',
+    'maxWidth=46ch',
+    'marginX=-4%',
+    'width=max-content',
+    'maxHeight=none',
+    'inset=30px 0 18px',
+    'paddingTop + paddingBottom=3 50%',
+  ])
+})

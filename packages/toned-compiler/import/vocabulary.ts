@@ -79,6 +79,11 @@ export interface Vocabulary {
   transitions?: Record<string, BrandTransitionLayer[]>
   /** Border rules beyond the 1px solid hairline: `defineSiteSystem`'s `rules`. */
   rules?: Record<string, string>
+  /**
+   * Exact lengths no step can say (`100svh`, `72%`, `calc(…)`), as written:
+   * `defineSiteSystem`'s `sizes`, static values of every space token.
+   */
+  sizes?: string[]
   /** How far a value may sit from its token; zero keeps every value exact. */
   tolerance?: Tolerance
 }
@@ -654,12 +659,19 @@ export function buildVocabulary(
     }
   }
 
-  // Steps: lengths no step of the shared scale is within tolerance of.
+  // Steps: lengths no step of the shared scale is within tolerance of;
+  // sizes: lengths no step can say, kept as written.
   const steps = new Set<number>()
+  const sizes = new Set<string>()
   for (const use of live)
     for (const part of spaceParts(use.property, use.value)) {
       const px = toPx(part)
-      if (px === undefined || measureClamp(part)) continue
+      if (measureClamp(part)) continue
+      if (px === undefined) {
+        if (part !== '100%' && isSize(part) && !use.runtime?.length)
+          sizes.add(part)
+        continue
+      }
       if (
         use.property === 'maxWidth' &&
         px > STEPS.at(-1)! * 4 + tolerance.length
@@ -674,6 +686,7 @@ export function buildVocabulary(
 
   return {
     ...(steps.size ? { steps: [...steps].sort((a, b) => a - b) } : {}),
+    ...(sizes.size ? { sizes: [...sizes].sort() } : {}),
     ...(tolerance === T ? {} : { tolerance }),
     ...(backgroundIndex ? { backgrounds } : {}),
     ...(Object.keys(transitions).length ? { transitions } : {}),
@@ -751,7 +764,7 @@ const nearestSpace = (vocab: Vocabulary, raw: string): Hit | undefined => {
     return best
   }
   const px = toPx(value)
-  if (px === undefined) return undefined
+  if (px === undefined) return sizeHit(vocab, value)
   let best: Hit | undefined
   for (const step of [...STEPS, ...(vocab.steps ?? []).filter((n) => n >= 0)]) {
     const distance = Math.abs(step * 4 - px)
@@ -790,7 +803,7 @@ const nearestOffset = (vocab: Vocabulary, raw: string): Hit | undefined => {
   if (value === '100%') return undefined
   if (!value.startsWith('-')) return nearestSpace(vocab, value)
   const px = toPx(value.slice(1))
-  if (px === undefined) return undefined
+  if (px === undefined) return sizeHit(vocab, value)
   let best: Hit | undefined
   for (const step of [
     ...NEGATIVE_STEPS,
@@ -806,6 +819,28 @@ const nearestOffset = (vocab: Vocabulary, raw: string): Hit | undefined => {
 const withinOf = (T: Tolerance) => (hit: Hit) =>
   hit.distance <=
   (hit.unit === 'ΔE' ? T.color : hit.unit === 'ms' ? T.duration : T.length)
+
+/** A length only the page's geometry can say: relative units and expressions. */
+const isSize = (part: string) =>
+  /^-?\d*\.?\d+(%|[sdl]?v(h|w|min|max|i|b)|ch|em|ex|lh)$/.test(part) ||
+  /^-?(calc|min|max|clamp)\(/.test(part)
+
+/** Intrinsic sizes every size prop takes; a max size also takes none. */
+const INTRINSIC = new Set(['max-content', 'min-content', 'fit-content'])
+const SIZE_PROPS = new Set([
+  'width',
+  'height',
+  'minWidth',
+  'minHeight',
+  'maxWidth',
+  'maxHeight',
+])
+
+/** A brand size, matched exactly as written. */
+const sizeHit = (vocab: Vocabulary, part: string): Hit | undefined =>
+  vocab.sizes?.includes(part)
+    ? { token: part, distance: 0, unit: 'px' }
+    : undefined
 
 /** The lengths a space, margin or offset declaration sets, side by side. */
 const spaceParts = (property: string, value: string): string[] =>
@@ -912,6 +947,11 @@ export function classify(
   }
 
   if (SPACE[property]) {
+    if (
+      SIZE_PROPS.has(property) &&
+      (INTRINSIC.has(value) || (value === 'none' && property.startsWith('max')))
+    )
+      return token(SPACE[property]!, { token: value })
     if (property === 'maxWidth') {
       const hit = nearestOf(vocab.widths, toPx, value)
       if (hit && within(hit)) return token('contentWidth', hit)
@@ -966,10 +1006,7 @@ export function classify(
   }
 
   if (OFFSETS.has(property) || property === 'inset') {
-    if (property === 'inset' && /^(0|auto)$/.test(value))
-      return token('inset', { token: value })
-    if (property === 'inset')
-      return { kind: 'raw', reason: `inset ${value} is not 0 or auto` }
+    if (property === 'inset') return token('inset', { token: value })
     const hit = nearestSpace(vocab, value)
     if (hit && within(hit) && hit.token !== '100%') return token(property, hit)
     return toPx(value) !== undefined
