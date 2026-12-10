@@ -543,6 +543,9 @@ function builtParts(
   for (const script of [...inlineScripts, ...external])
     if (script.text)
       for (const tag of unsureBuiltTags(script.text)) fixed.add(tag)
+  // An element a script makes and puts in the page without a class has no
+  // markup to write one into; one it only preloads never reaches the page.
+  for (const tag of dynamic.placed?.bareTags ?? []) fixed.add(tag)
   for (const tag of looseBuiltTags(dynamic, page.root)) fixed.add(tag)
   const parted = new Map<HtmlElement, string>()
   for (const element of anchoredBuilt(dynamic, page.root)) {

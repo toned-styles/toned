@@ -218,7 +218,7 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
     dynamicAttributes: new Set(),
     documentAttributes: new Set(),
     built: new Set(),
-    placed: { fragments: [], anyClasses: new Set() },
+    placed: { fragments: [], anyClasses: new Set(), bareTags: new Set() },
     animatesBuilt: false,
   }
   for (const code of scripts) {
@@ -794,7 +794,9 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     )
   }
   const nested = new Set([...built.values()].flatMap((entry) => entry.children))
-  for (const name of built.keys()) {
+  for (const [name, entry] of built) {
+    if (!classesOf(name).size)
+      for (const tag of entry.tags) places.bareTags.add(`<${tag}>`)
     const where = placements.get(name) ?? (nested.has(name) ? [] : [undefined])
     const anywhere = where.includes(undefined)
     for (const html of htmlOf(name)) {
@@ -841,6 +843,7 @@ function readPlaces(code: string, places: BuiltPlaces): void {
       continue
     const tag = match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!
     const classNames = name ? classesOf(name) : new Set<string>()
+    if (!classNames.size) places.bareTags.add(`<${tag}>`)
     places.fragments.push({
       html: `<${tag}${classNames.size ? ` class="${[...classNames].join(' ')}"` : ''}></${tag}>`,
     })
@@ -1363,35 +1366,11 @@ export const builtClassValues = (code: string): Set<string> =>
 
 /** The `<tag>` keys of tags a script writes that the import cannot give a class. */
 export const unsureBuiltTags = (code: string): Set<string> =>
-  new Set([
-    ...classValues(code)
+  new Set(
+    classValues(code)
       .filter((place) => place.tag === 'unsure')
       .map((place) => place.value),
-    // An element made by `createElement` or a constructor has no tag in markup
-    // to write, unless the script then gives it a constant class.
-    ...[...code.matchAll(CREATE_ELEMENT)]
-      .filter((match) => !classedMade(code, match.index))
-      .map((match) => `<${match[2]!.toLowerCase()}>`),
-    ...[...code.matchAll(CONSTRUCTOR)]
-      .filter((match) => !classedMade(code, match.index))
-      .map((match) => `<${CONSTRUCTED[match[1]!]!}>`),
-  ])
-
-/**
- * Whether the element made at `at` is bound to a name the script sets a
- * constant class on (`el.className = 'layer'`, or the `class` attribute):
- * it carries that class, so it is no classless tag.
- */
-const classedMade = (code: string, at: number) => {
-  const name = /([A-Za-z_$][\w$]*)\s*=\s*(?:document\s*\.\s*)?$/.exec(
-    code.slice(Math.max(0, at - 80), at),
-  )?.[1]
-  if (!name) return false
-  const own = name.replace(/\$/g, '\\$')
-  return new RegExp(
-    `(?<![\\w$.])${own}\\s*\\.\\s*(?:className\\s*=\\s*|setAttribute\\s*\\(\\s*(['"])class\\1\\s*,\\s*)(['"])[^'"\${}]*\\S[^'"\${}]*\\2`,
-  ).test(code)
-}
+  )
 
 /** The class names a script selects, wherever else it names them. */
 export const scriptSelectedClasses = (code: string): Set<string> =>

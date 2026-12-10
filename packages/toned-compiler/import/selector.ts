@@ -315,6 +315,12 @@ export type BuiltPlaces = {
   fragments: Placed[]
   /** Classes a script writes on elements it does not build here: any built element may carry them. */
   anyClasses: Set<string>
+  /**
+   * Tags of elements a script makes with `createElement` or a constructor,
+   * puts in the page and gives no class: no markup holds them, so the import
+   * cannot write a class into them.
+   */
+  bareTags: Set<string>
 }
 
 /** What the page's scripts change at runtime, read from the scripts. */

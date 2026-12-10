@@ -1352,6 +1352,31 @@ document.querySelector('#vis').appendChild(ni)
   }
 })
 
+test('an image a script only preloads never reaches the page: the tag the markup builds stays a part', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.thumbs img { width: 100%; object-fit: cover }
+</style></head><body>
+<section class="hero"><div class="thumbs" id="thumbs"></div></section>
+<script>
+const frames = []
+document.querySelector('#thumbs').innerHTML = '<button type="button"><img src="a.webp" alt=""></button>'
+const pre = new Image(); pre.src = 'b.webp'
+pre.decode().then(() => {})
+const im = document.createElement('img'); im.decoding = 'async'
+im.onload = () => { frames[0] = im }
+im.src = 'c.webp'
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/\.thumbs|toned-built/)
+  expect(files['effects.js']).toMatch(
+    /<img class="' \+ tonedBuilt\('<img>'\) \+ '"/,
+  )
+})
+
 test('a tag whose attributes an expression writes is still a part, unless an expression may write its class', () => {
   const page = (attrs: string) =>
     importPage({

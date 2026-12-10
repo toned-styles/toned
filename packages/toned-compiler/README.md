@@ -251,10 +251,10 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   it. A tag without a class in markup a script builds is a part too, keyed
   `<li>`: the effects write `class="' + tonedBuilt('<li>') + '"` into every
   such tag. The tag stays in the built layer when the script also makes one
-  with `createElement` or a constructor and leaves it without a class
-  (one the script then gives a constant class, `el.className = 'layer'`,
-  carries that class and is no classless tag), writes it where the import
-  cannot follow, or an expression in its attributes may write a class. An element
+  with `createElement` or a constructor, puts it in the page and gives it
+  no class (one the script gives a constant class, `el.className = 'layer'`,
+  carries that class; one it only preloads never reaches the page), writes
+  it where the import cannot follow, or an expression in its attributes may write a class. An element
   no rule styles is no part, and keeps its class as written.
 - `page.tsx`: the page's sections in body order, inside the page's own
   `<main>`, after `<Built />` when scripts build parts.
