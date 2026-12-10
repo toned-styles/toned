@@ -15,7 +15,11 @@ import {
   type Page,
 } from './html.ts'
 import { parseSelectorList, stateName, type Dynamic } from './selector.ts'
-import { structuralSelector, type SketchSection } from './structure.ts'
+import {
+  structuralSelector,
+  type Rules,
+  type SketchSection,
+} from './structure.ts'
 import type { TokenRules } from './tokens.ts'
 import type { Vocabulary } from './vocabulary.ts'
 
@@ -335,7 +339,7 @@ export function sketchSource(
     ...(['states', 'media', 'contexts'] as const)
       .filter((key) => Object.keys(section[key]).length)
       .map((key) => `  ${key},`),
-    `  styles: ${literal(section.styles, '  ')},`,
+    `  styles: ${literal(contextLists(section.styles), '  ')},`,
     '  Page: ({ s }) => (',
     sectionJsx(section, options),
     '  ),',
@@ -357,6 +361,21 @@ export const componentName = (section: string) =>
 export const stylesName = (section: string) => {
   const name = componentName(section)
   return `${name[0]!.toLowerCase()}${name.slice(1)}Styles`
+}
+
+/** A rules tree with each part's provided contexts as the list `$context`
+ * takes: the tree keeps several space-separated. */
+function contextLists(rules: Rules): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(rules).map(([key, value]) => [
+      key,
+      typeof value === 'object'
+        ? contextLists(value)
+        : key === '$context' && value.includes(' ')
+          ? value.split(' ')
+          : value,
+    ]),
+  )
 }
 
 /** One section's `*.styles.ts`: its parts as a brand stylesheet of tokens. */

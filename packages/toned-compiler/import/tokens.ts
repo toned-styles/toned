@@ -20,7 +20,9 @@ import { STEP_PROPS, type Outcome } from './vocabulary.ts'
 
 const STEP = /^-?\d+(\.\d+)?$/
 
-export type TokenRules = { [key: string]: string | number | TokenRules }
+export type TokenRules = {
+  [key: string]: string | number | string[] | TokenRules
+}
 
 const BRIDGE_BY_SELECTOR = new Map(
   Object.entries(SITE_BRIDGES).map(([name, bridge]) => [
@@ -88,8 +90,9 @@ export function tokenRules(
       )
       continue
     }
-    if (key === '$context') {
-      out[key] = value
+    if (key === '$context' && typeof value === 'string') {
+      const names = value.split(' ')
+      out[key] = names.length > 1 ? names : value
       continue
     }
     const id = sources.get(rules)?.get(key)

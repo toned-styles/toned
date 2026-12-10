@@ -679,9 +679,12 @@ export function buildSections(
           name,
           contributionsOf.get(element)!,
         )
-        for (const context of providers.get(element) ?? []) {
+        // A part may provide several contexts (`.opt:hover` and a checked
+        // input it holds): the rules tree keeps them space-separated.
+        const provided = providers.get(element)
+        if (provided) {
           const own = sketch.styles[name]!
-          sketch.styles[name] = { $context: context, ...own }
+          sketch.styles[name] = { $context: provided.join(' '), ...own }
           const from = sources.get(own)
           if (from) sources.set(sketch.styles[name]!, from)
         }

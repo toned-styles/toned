@@ -824,6 +824,23 @@ h1 { font-size: 50px; line-height: .94; letter-spacing: -.048em }
   expect(note).toBe("fontSize: '48px',")
 })
 
+test('a part providing two contexts carries both: hover and a held checked input', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.opt .box { background: #FBFAF8 }
+.opt:hover .box { background: #F0EEEA }
+.opt input:checked + .box { background: #fff }
+</style></head><body>
+<section class="buy"><label class="opt"><input type="radio" name="d"><span class="box">A</span></label></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['buy.styles.ts']).toMatch(/\$context: \['opt', 'holds-input'\]/)
+  expect(files['buy.sketch.tsx']).toMatch(/\$context: \['opt', 'holds-input'\]/)
+})
+
 test('a font shorthand over a button reset keeps its weight: the role carries no font: inherit', () => {
   const { files } = importPage({
     page: 'index.html',
