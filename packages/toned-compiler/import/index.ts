@@ -70,7 +70,7 @@ import {
   planBuilt,
   planRules,
   SCRIPT_BUILT,
-  UNUSED,
+  leftOut,
   builtCanMatch,
   setsDisplay,
   structuralReason,
@@ -860,7 +860,7 @@ export function emitPage(
   const files: Record<string, string> = {}
   // The sheet's declarations: a rule nothing can match stays in the report only.
   const written = new Map(
-    [...structural].filter(([, reason]) => reason !== UNUSED),
+    [...structural].filter(([, reason]) => !leftOut(reason)),
   )
   const keptClasses = new Set<string>()
   for (const rule of rules)

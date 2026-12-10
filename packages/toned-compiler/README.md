@@ -225,7 +225,10 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   returns goes where its call is inserted, and one put in an element's
   `parentElement` goes beside that element. A fragment whose container is in
   no page goes nowhere. A rule that matches no markup and that no built element
-  can reach where it lands is dropped as unused. An element the script builds
+  can reach where it lands is dropped as unused. A bare rule for a class no
+  markup carries, which the page uses elsewhere only as the state of a part
+  (`.sw` beside `.card.sw`), reaches that part by its name alone: the report
+  lists it as a name clash and the sheet leaves it out. An element the script builds
   and only passes on, to a call or a `return` the import does not follow, may
   go anywhere; one only kept, drawn or given to a constructor, like a
   preloaded image or a canvas made into a texture, never reaches the page.

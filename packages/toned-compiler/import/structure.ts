@@ -142,6 +142,65 @@ export const UNUSED =
 export const SCRIPT_BUILT =
   'matches no element in the markup; a script builds it'
 
+/**
+ * A bare rule for a class no markup carries, which the page uses elsewhere
+ * only as a state of some part (`.card.sw`). The script adds the class to that
+ * part, so the bare rule reaches it by its name alone: a clash with a rule
+ * written for something else (`.sw`, a switch nothing draws). The sheet leaves
+ * it out and the report lists it, as it does an unused rule.
+ */
+const STATE_CLASH = (state: string, owners: Iterable<string>) =>
+  `no markup carries .${state}; a script adds it only as the state of ${[
+    ...owners,
+  ]
+    .map((owner) => `.${owner}`)
+    .join(', ')}, which this rule does not name: a name clash, left out`
+
+/** Whether the sheet leaves a rule with this reason out. */
+export const leftOut = (reason: string | undefined) =>
+  reason === UNUSED || (reason ?? '').endsWith(' a name clash, left out')
+
+/** Whether markup a script builds carries a class. */
+const buildsClass = (dynamic: Dynamic, name: string) =>
+  !dynamic.placed ||
+  dynamic.placed.fragments.some((place) =>
+    fragmentElements(place.html).some((element) =>
+      classes(element).includes(name),
+    ),
+  )
+
+/**
+ * The state classes no markup carries that some selector puts beside a class
+ * of the page's own, with those classes: `.card.sw` gives `sw` → `{card}`.
+ */
+function stateOwners(
+  rules: readonly SourceRule[],
+  dynamic: Dynamic,
+): Map<string, Set<string>> {
+  const owners = new Map<string, Set<string>>()
+  const scripted = (name: string) =>
+    dynamic.stateClasses.has(name) && !dynamic.markupStates?.has(name)
+  for (const rule of rules) {
+    if (rule.kind !== 'style') continue
+    for (const written of parseSelectorList(rule.selector))
+      for (const selector of expandIs(written))
+        for (const compound of selector.compounds) {
+          const names = compound.simples
+            .filter((simple) => simple.kind === 'class')
+            .map((simple) => simple.name)
+          const own = names.filter((name) => !scripted(name))
+          if (!own.length) continue
+          for (const name of names)
+            if (scripted(name)) {
+              const set = owners.get(name) ?? new Set<string>()
+              for (const owner of own) set.add(owner)
+              owners.set(name, set)
+            }
+        }
+  }
+  return owners
+}
+
 const GLOBAL_REASON: Record<string, string> = {
   keyframes: '@keyframes that no imported animation runs',
   'font-face': '@font-face is global CSS; a brand declares fonts',
@@ -699,6 +758,7 @@ export function planRules(
 ): PlannedRule[] {
   let animated: Map<HtmlElement, Set<string>> | undefined
   const covered = documentStopCovers(rules)
+  const owners = stateOwners(rules, dynamic)
   return rules.map((rule) => {
     const planned: PlannedRule = {
       rule,
@@ -728,7 +788,14 @@ export function planRules(
       for (const selector of expandIs(written)) {
         const plan = planSelector(selector, dynamic, { animatedOnly })
         if (plan.structural) {
-          planned.reason = plan.structural
+          const state = /^no markup carries \.([\w-]+);/.exec(
+            plan.structural,
+          )?.[1]
+          const clash =
+            state && !buildsClass(dynamic, state)
+              ? owners.get(state)
+              : undefined
+          planned.reason = clash ? STATE_CLASH(state!, clash) : plan.structural
           planned.applied = []
           return planned
         }

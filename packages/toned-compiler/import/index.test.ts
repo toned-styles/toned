@@ -1844,3 +1844,33 @@ requestAnimationFrame(() => { ni.classList.remove('out'); old.classList.add('out
   )
   expect(files['effects.js']).not.toContain('ni.className')
 })
+
+test('a bare rule for a class that no markup carries and the page uses only as the state of a part is a name clash: left out and reported', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.sw { width: 36px; height: 22px; background: #4C8A62 }
+.sw::after { content: ""; position: absolute }
+.card { display: flex; width: 352px }
+.card.sw .txt { opacity: 0 }
+</style></head><body>
+<section class="hero"><a class="card" href="#" data-card><span class="txt">Band</span></a></section>
+<script>
+const card = document.querySelector('[data-card]')
+card.classList.add('sw')
+setTimeout(() => card.classList.remove('sw'), 260)
+</script>
+</body></html>`,
+  })
+  const css = files['structural.css'] ?? ''
+  expect(css).not.toMatch(/sw/)
+  expect(files['report.json']).toMatch(
+    /no markup carries \.sw; a script adds it only as the state of \.card, which this rule does not name: a name clash, left out/,
+  )
+  const parts = Object.entries(files)
+    .filter(([path]) => path.endsWith('.ts') || path.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(parts).toMatch(/opacity: '0'/)
+  expect(parts).not.toContain('36')
+})
