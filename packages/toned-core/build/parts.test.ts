@@ -71,11 +71,21 @@ describe('a subset build compiles each part style its sheets render', () => {
 
   it('keeps inline a style the build never rendered', () => {
     const other = ui.stylesheet({
-      Label: { opacity: 1, ':focus': { opacity: 0.5 } },
+      Label: { opacity: 0.5, ':focus': { opacity: 1 } },
     })
     const label = compiled.resolve(other).Label
     expect(label.className ?? '').not.toContain('pt--p_')
     expect(label).toEqual(inline.resolve(other).Label)
+  })
+
+  it('refuses a style the build never rendered that needs an atom only parts carry', () => {
+    const other = ui.stylesheet({
+      Label: { opacity: 1, ':focus': { opacity: 0.5 } },
+    })
+    expect(subset.css).not.toContain('.pt--opacity_1{')
+    expect(() => compiled.resolve(other)).toThrow(
+      /pt--opacity_1.*only compiled parts carry/,
+    )
   })
 })
 

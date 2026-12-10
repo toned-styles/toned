@@ -514,8 +514,12 @@ function* variantAxes(
 }
 
 /** Every variant combination a plan reads, or only its defaults when the
- *  combinations outnumber the cap (the rest stay inline). */
-function combinations(plan: CompiledPlan): Record<string, string>[] {
+ *  combinations outnumber the cap (the rest stay inline), and whether the
+ *  cap cut them. */
+function combinations(plan: CompiledPlan): {
+  combos: Record<string, string>[]
+  capped: boolean
+} {
   const axes = new Map<string, Set<string>>()
   for (const operation of [...plan.operations, ...plan.extensions])
     for (const [axis, values] of variantAxes(operation.predicate)) {
@@ -525,13 +529,14 @@ function combinations(plan: CompiledPlan): Record<string, string>[] {
     }
   let out: Record<string, string>[] = [{}]
   for (const [axis, values] of axes) {
-    if (out.length * (values.size + 1) > MAX_COMBINATIONS) return [{}]
+    if (out.length * (values.size + 1) > MAX_COMBINATIONS)
+      return { combos: [{}], capped: true }
     out = out.flatMap((combo) => [
       combo,
       ...[...values].map((value) => ({ ...combo, [axis]: value })),
     ])
   }
-  return out
+  return { combos: out, capped: false }
 }
 
 /**
@@ -547,7 +552,19 @@ export function compileParts(
   tokens: Tokens,
   scope?: string,
   atoms: ReadonlyMap<string, Atom> = new Map(),
-): { hashes: readonly string[]; css: string } {
+): {
+  hashes: readonly string[]
+  css: string
+  /** The classes compiled parts carry. */
+  carried: ReadonlySet<string>
+  /** The classes a rendering leaves on its element. */
+  loose: ReadonlySet<string>
+  /** The plans whose variant combinations the cap cut. */
+  capped: readonly CompiledPlan[]
+} {
+  const carriedClasses = new Set<string>()
+  const loose = new Set<string>()
+  const capped: CompiledPlan[] = []
   const rules = new Map<string, { key: string; css: string }>()
   const prefix = partPrefix(system)
   // A scoped system's toggles hold only under its scope: its chains stay.
@@ -559,14 +576,19 @@ export function compileParts(
       )
   for (const { sheet, plan } of sheets) {
     const defaults = (sheet as Record<symbol, object>)[SYMBOL_DEFAULTS]
-    for (const combo of combinations(plan)) {
+    const { combos, capped: cut } = combinations(plan)
+    if (cut) capped.push(plan)
+    for (const combo of combos) {
       const resolved = resolveCssPlan(plan, system, tokens, {
         ...defaults,
         ...combo,
       })
       for (const { className = '', style } of Object.values(resolved)) {
         let hash = partHash(style)
-        if (!hash) continue
+        if (!hash) {
+          for (const name of className.split(/\s+/)) if (name) loose.add(name)
+          continue
+        }
         let key = plainKey(style)!
         // A scoped system's atoms hold only under its scope: they stay.
         const carried = scope
@@ -575,7 +597,10 @@ export function compileParts(
               .split(/\s+/)
               .filter((name) => name && !isMarkerClass(name, system.id))
         let body = ''
-        if (carried.length && carried.every((name) => atoms.has(name))) {
+        if (!carried.every((name) => atoms.has(name)))
+          for (const name of carried) loose.add(name)
+        else if (carried.length) {
+          for (const name of carried) carriedClasses.add(name)
           hash = partHash(style, className)!
           key = `${className}\0${key}`
           body = carry(
@@ -603,5 +628,8 @@ export function compileParts(
   return {
     hashes,
     css: hashes.map((hash) => rules.get(hash)!.css).join('\n'),
+    carried: carriedClasses,
+    loose,
+    capped,
   }
 }

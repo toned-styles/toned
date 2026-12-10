@@ -158,6 +158,9 @@ export function createRenderer<S extends TokenStyleDeclaration>(
               ...(sourceManifest.subset.parts
                 ? { parts: [...sourceManifest.subset.parts] }
                 : {}),
+              ...(sourceManifest.subset.carried
+                ? { carried: [...sourceManifest.subset.carried] }
+                : {}),
             },
           }
         : {}),
@@ -212,7 +215,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
     if (lowered.animation && played) played[part] = lowered.animation
     return { ...props, style: lowered.style }
   }
-  const assertSubset = (plan: CompiledPlan) => {
+  const assertSubset = (plan: CompiledPlan, compiledSheet = false) => {
     if (backend.id === 'css-vars' && manifest?.subset)
       assertPlanInSubset(
         manifest.systemId,
@@ -220,6 +223,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
         system.system,
         plan,
         !!system.id,
+        compiledSheet,
       )
   }
   // A part style the subset build compiled renders as its class
@@ -229,9 +233,29 @@ export function createRenderer<S extends TokenStyleDeclaration>(
       ? new Set(manifest.subset.parts)
       : undefined
   const prefix = partPrefix(system)
+  // An atom only compiled parts carry has no rule of its own: a rendering
+  // the build never compiled that needs one would lose its style.
+  const carried =
+    backend.id === 'css-vars' && manifest?.subset?.carried?.length
+      ? new Set(manifest.subset.carried)
+      : undefined
+  const namespace = system.id ? `${system.id}--` : ''
+  const loose = (props: ResolvedProps): ResolvedProps => {
+    if (carried)
+      for (const name of (props.className ?? '').split(/\s+/)) {
+        const key = name.startsWith(namespace)
+          ? name.slice(namespace.length)
+          : name
+        if (carried.has(key))
+          throw new Error(
+            `Toned renderer: a part renders ${name}, which only compiled parts carry, with a style the subset build never compiled (other tokens, variants or facts); render it in a sheet buildStyles({ subset }) compiles, or regenerate CSS`,
+          )
+      }
+    return props
+  }
   const compiled = (props: ResolvedProps): ResolvedProps => {
     const hash = compiledParts && partHash(props.style)
-    if (!hash) return props
+    if (!hash) return loose(props)
     // A part that carries its atoms leaves only the markers on the element.
     const carrying = partHash(props.style, props.className ?? '')
     if (carrying && compiledParts!.has(carrying))
@@ -242,7 +266,8 @@ export function createRenderer<S extends TokenStyleDeclaration>(
         ].join(' '),
         style: EMPTY_STYLE,
       }
-    if (!compiledParts!.has(hash)) return props
+    if (!compiledParts!.has(hash)) return loose(props)
+    loose(props)
     return {
       className: `${props.className ?? ''} ${prefix}${hash}`.trim(),
       style: EMPTY_STYLE,
@@ -267,7 +292,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
       )
     const compiled = compilePlan(system, sheet, backend.platform)
     backend.validatePlan?.(compiled)
-    assertSubset(compiled)
+    assertSubset(compiled, true)
     validated.add(sheet)
   }
   const inputs = (sheet: object, input: RuntimeInput) => ({

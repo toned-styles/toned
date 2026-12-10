@@ -137,16 +137,43 @@ export function buildStyles<S extends TokenStyleDeclaration>(
       options.scope,
       foldableAtoms(generated.css),
     )
+  // An atom only compiled parts use needs no rule of its own. A plan whose
+  // combinations the cap cut may render any of its atoms on the element.
+  const carried = new Set<string>()
+  if (uses && parts) {
+    const namespace = system.id ? `${system.id}--` : ''
+    const key = (name: string) =>
+      name.startsWith(namespace) ? name.slice(namespace.length) : name
+    const loose = new Set([
+      ...[...parts.loose].map(key),
+      ...collectSubset(system.system, parts.capped, !!system.id).atoms,
+    ])
+    for (const name of parts.carried)
+      if (!loose.has(key(name)) && uses.atoms.includes(key(name)))
+        carried.add(key(name))
+  }
   const subset =
     uses &&
     parts &&
-    Object.freeze({ ...uses, parts: Object.freeze(parts.hashes) })
-  const artifact = subset
-    ? Object.freeze({
-        css: generated.css,
-        manifest: Object.freeze({ ...generated.manifest, subset }),
-      })
-    : generated
+    Object.freeze({
+      ...uses,
+      atoms: Object.freeze(uses.atoms.filter((atom) => !carried.has(atom))),
+      parts: Object.freeze(parts.hashes),
+      ...(carried.size ? { carried: Object.freeze([...carried].sort()) } : {}),
+    })
+  const artifact = !subset
+    ? generated
+    : carried.size
+      ? generateArtifact(system.system, {
+          scope: options.scope,
+          layer: options.layer,
+          systemId: system.id,
+          subset,
+        })
+      : Object.freeze({
+          css: generated.css,
+          manifest: Object.freeze({ ...generated.manifest, subset }),
+        })
   if (options.themes !== false) assertThemeSides(artifact.css, system)
   const extra = [
     ...[...extensions]

@@ -45,9 +45,6 @@ describe('a subset build', () => {
 
   it('writes only the token values and pseudo element fields its sheets use', () => {
     for (const used of [
-      '.sub--gap_4{',
-      '.sub--gap_12{',
-      '.sub--opacity_1{',
       '.sub--opacity_0\\.5{',
       '.sub--toned-after-content::after{',
     ])
@@ -56,6 +53,10 @@ describe('a subset build', () => {
       '.sub--gap_0{',
       '.sub--gap_8{',
       '.sub--opacity_0{',
+      // Only compiled parts use these: each carries the declarations.
+      '.sub--gap_4{',
+      '.sub--gap_12{',
+      '.sub--opacity_1{',
       '.sub--position_relative{',
       '.sub--toned-after-opacity::after{',
       '.sub--toned-before-content::before{',
@@ -64,7 +65,8 @@ describe('a subset build', () => {
       expect(subset.css).not.toContain(unused)
     }
     expect(subset.manifest.subset).toEqual({
-      atoms: ['gap_12', 'gap_4', 'opacity_0.5', 'opacity_1'],
+      atoms: ['opacity_0.5'],
+      carried: ['gap_12', 'gap_4', 'opacity_1'],
       pseudoElements: ['after:content'],
       states: ['hover'],
       alphas: [],
@@ -88,7 +90,15 @@ describe('a subset build', () => {
     // checks they carry the same declarations.
     const atomsOnly = {
       ...subset.manifest,
-      subset: { ...subset.manifest.subset!, parts: [] },
+      subset: {
+        ...subset.manifest.subset!,
+        atoms: [
+          ...subset.manifest.subset!.atoms,
+          ...subset.manifest.subset!.carried!,
+        ],
+        parts: [],
+        carried: [],
+      },
     }
     for (const variants of [{}, { size: 'large' as const }])
       expect(renderer(atomsOnly).resolve(card, { variants })).toEqual(
@@ -118,10 +128,31 @@ describe('a subset build', () => {
       manifest: subset.manifest,
       tokens: {},
     })
-    expect(renderer.t({ gap: 4 } as never).className).toContain('sub--gap_4')
+    expect(renderer.t({ opacity: 0.5 } as never).className).toContain(
+      'sub--opacity_0.5',
+    )
+    // Only compiled parts carry gap 4: the CSS has no rule for it alone.
+    expect(() => renderer.t({ gap: 4 } as never).className).toThrow(
+      /gap_4.*left out/,
+    )
     // An inline object resolves when it is read.
     expect(() => renderer.t({ opacity: 0 } as never).className).toThrow(
       /opacity_0.*left out/,
+    )
+  })
+})
+
+describe('a subset build whose atoms only compiled parts carry', () => {
+  const subset = buildStyles(ui, { subset: { sheets: [card] } })
+
+  it('refuses a rendering it never compiled that needs one of them', () => {
+    const uncompiled = {
+      ...subset.manifest,
+      subset: { ...subset.manifest.subset!, parts: [] },
+    }
+    const renderer = createWebRenderer(ui, { manifest: uncompiled, tokens: {} })
+    expect(() => renderer.resolve(card)).toThrow(
+      /sub--(gap_4|opacity_1).*only compiled parts carry/,
     )
   })
 })

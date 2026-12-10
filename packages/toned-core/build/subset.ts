@@ -23,6 +23,10 @@ export interface BuildSubset {
   /** The hashes of the part styles the build wrote as classes
    *  (build/parts.ts); a renderer emits the class instead of the style. */
   readonly parts?: readonly string[]
+  /** The atoms only compiled parts use. Each part carries their
+   *  declarations, so the CSS writes no rule for them alone; a renderer
+   *  refuses anything else that needs one. */
+  readonly carried?: readonly string[]
 }
 
 /** One use the plan makes of generated CSS, with the part that makes it. */
@@ -146,6 +150,7 @@ export interface SubsetSets {
   readonly states: ReadonlySet<string>
   readonly alphas: ReadonlySet<string>
   readonly media: ReadonlySet<string>
+  readonly carried: ReadonlySet<string>
 }
 
 const known = new WeakMap<BuildSubset, SubsetSets>()
@@ -160,6 +165,7 @@ export function subsetSets(subset: BuildSubset): SubsetSets {
       states: new Set(subset.states),
       alphas: new Set(subset.alphas),
       media: new Set(subset.media),
+      carried: new Set(subset.carried),
     }
     known.set(subset, sets)
   }
@@ -168,7 +174,9 @@ export function subsetSets(subset: BuildSubset): SubsetSets {
 
 /**
  * Refuse a plan that draws CSS a subset build left out: rendered, its class
- * would match no rule and the part would silently lose the style.
+ * would match no rule and the part would silently lose the style. A sheet
+ * the build compiled may use an atom only its compiled parts carry; an
+ * inline token object may not.
  */
 export function assertPlanInSubset(
   systemId: string,
@@ -176,6 +184,7 @@ export function assertPlanInSubset(
   declaration: TokenStyleDeclaration,
   plan: CompiledPlan,
   canonicalFields: boolean,
+  compiledSheet = false,
 ): void {
   const sets = subsetSets(subset)
   const of = {
@@ -187,6 +196,8 @@ export function assertPlanInSubset(
   }
   for (const use of planUses(declaration, plan, canonicalFields)) {
     if (of[use.kind].has(use.key)) continue
+    if (compiledSheet && use.kind === 'atom' && sets.carried.has(use.key))
+      continue
     throw new Error(
       `Toned manifest ${systemId}: ${use.part} sets ${use.label}, which the subset build left out; add its sheet to buildStyles({ subset })`,
     )
