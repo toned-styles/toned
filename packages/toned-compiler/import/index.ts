@@ -61,6 +61,8 @@ import { tokenRules } from './tokens.ts'
 import {
   camel,
   measureClamp,
+  colorVariables,
+  isColorValue,
   measureColor,
   resolveVars,
   toPx,
@@ -221,6 +223,10 @@ export function importPage(input: ImportOptions): ImportResult {
   const rootVars = new Map<string, string>()
   const runtimeVars = new Set<string>()
   const rootDeclaration = new Set<number>()
+  /** Every value each variable is assigned, anywhere on the page. */
+  const assigned = new Map<string, string[]>()
+  const assign = (name: string, value: string) =>
+    assigned.set(name, [...(assigned.get(name) ?? []), value])
   for (const rule of rules) {
     const isRoot =
       rule.kind === 'style' &&
@@ -228,6 +234,7 @@ export function importPage(input: ImportOptions): ImportResult {
       rule.selector.split(',').every((part) => ROOT_SELECTOR.test(part))
     for (const declaration of rule.declarations) {
       if (!declaration.property.startsWith('--')) continue
+      assign(declaration.property, declaration.value)
       if (isRoot) {
         rootVars.set(declaration.property, declaration.value)
         rootDeclaration.add(declaration.id)
@@ -236,8 +243,10 @@ export function importPage(input: ImportOptions): ImportResult {
   }
   for (const declarations of inline.values())
     for (const declaration of declarations)
-      if (declaration.property.startsWith('--'))
+      if (declaration.property.startsWith('--')) {
         runtimeVars.add(declaration.property)
+        assign(declaration.property, declaration.value)
+      }
   const scriptText = [
     ...inlineScripts.map((script) => script.text),
     ...external.map((script) => script.text ?? ''),
@@ -250,6 +259,15 @@ export function importPage(input: ImportOptions): ImportResult {
     scriptVars.add(match[2]!)
   }
   for (const name of runtimeVars) rootVars.delete(name)
+  // A variable the page only assigns colours (a script may write anything).
+  const colorVars = colorVariables(
+    new Map(
+      [...assigned].filter(
+        ([name]) => runtimeVars.has(name) && !scriptVars.has(name),
+      ),
+    ),
+    rootVars,
+  )
 
   // 4. Plan every rule against the sections' markup.
   const scope = page.sections.flatMap(
@@ -297,7 +315,7 @@ export function importPage(input: ImportOptions): ImportResult {
       id: declaration.id,
       property: ringIds.has(declaration.id)
         ? '--focus-ring'
-        : camel(declaration.property),
+        : paintProperty(camel(declaration.property), value, colorVars),
       value: value.value,
       rule: declaration.ruleId,
       ...(value.runtime.length ? { runtime: value.runtime } : {}),
@@ -641,6 +659,22 @@ export function importPage(input: ImportOptions): ImportResult {
   files['report.json'] = `${JSON.stringify(report, null, 2)}\n`
   files['report.md'] = reportMarkdown(report)
   return { files, report }
+}
+
+/**
+ * A `background` that reads only colour variables sets a colour, as a
+ * literal colour does: it is classified as `backgroundColor`.
+ */
+function paintProperty(
+  property: string,
+  value: { value: string; runtime: string[] },
+  colors: ReadonlySet<string>,
+) {
+  return property === 'background' &&
+    value.runtime.length &&
+    isColorValue(value.value, colors)
+    ? 'backgroundColor'
+    : property
 }
 
 /** The property a root variable's value is classified as, by its value. */

@@ -202,3 +202,58 @@ export const camel = (property: string) =>
           (_, p: string) => `${p[0]!.toUpperCase()}${p.slice(1)}-`,
         )
         .replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+
+const WHOLE_VAR = /^var\(\s*(--[\w-]+)\s*(?:,([\s\S]*))?\)$/
+const COLOR_FUNCTIONS = /^(color-mix|light-dark)\(/
+
+/**
+ * Whether a value is a colour: a measurable colour or keyword, a variable
+ * in `colors` with a colour fallback, or a colour function whose variables
+ * are all colours.
+ */
+export function isColorValue(
+  raw: string,
+  colors: ReadonlySet<string>,
+): boolean {
+  const value = raw.trim()
+  if (measureColor(value) || /^(transparent|currentColor)$/i.test(value))
+    return true
+  const whole = WHOLE_VAR.exec(value)
+  if (whole)
+    return (
+      colors.has(whole[1]!) &&
+      (whole[2] === undefined || isColorValue(whole[2], colors))
+    )
+  if (COLOR_FUNCTIONS.test(value))
+    return [...value.matchAll(/var\(\s*(--[\w-]+)/g)].every((match) =>
+      colors.has(match[1]!),
+    )
+  return false
+}
+
+/**
+ * The variables the page only ever assigns colours, by every value each is
+ * assigned; a root colour counts toward the others but is not returned.
+ */
+export function colorVariables(
+  assigned: ReadonlyMap<string, readonly string[]>,
+  root: ReadonlyMap<string, string>,
+): ReadonlySet<string> {
+  const rootColors = [...root]
+    .filter(([, value]) => measureColor(value.trim()))
+    .map(([name]) => name)
+  const colors = new Set([...rootColors, ...assigned.keys()])
+  // Drop a variable with a value that is not a colour until none changes.
+  for (let changed = true; changed;) {
+    changed = false
+    for (const [name, values] of assigned)
+      if (
+        colors.has(name) &&
+        !values.every((value) => isColorValue(value, colors))
+      ) {
+        colors.delete(name)
+        changed = true
+      }
+  }
+  return new Set([...colors].filter((name) => assigned.has(name)))
+}

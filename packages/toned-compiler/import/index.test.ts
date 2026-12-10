@@ -276,6 +276,30 @@ test('a value a script drives is a brand value of its site token', () => {
   expect(files['brand.ts']).toContain("'--p': 'number',")
 })
 
+test('a background read from a variable the page only assigns colours is a background colour', () => {
+  const { files, report } = importPage({
+    page: 'tinted.html',
+    html: `<!doctype html><html><head><style>
+:root { --blush: #e8c9bc }
+.card { background: var(--bg, #fff) }
+.card:hover { background-color: #eee }
+.t-blush { --bg: var(--blush) }
+.t-ink { --bg: #1f1c1a }
+.art { background: var(--tex) }
+.t-grain { --tex: url(grain.png) }
+</style></head><body><section class="hero"><div class="card t-blush">a</div><div class="card t-ink">b</div><div class="art t-grain">c</div></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  const outcome = (selector: string) =>
+    report.declarations.find(
+      (d) => d.selector === selector && d.property === 'background',
+    )!.outcome
+  expect(outcome('.card')).toMatchObject({ kind: 'token', prop: 'bgColor' })
+  // An image variable stays a whole background.
+  expect(outcome('.art')).toMatchObject({ kind: 'token', prop: 'bg' })
+  expect(files['brand.ts']).toContain("bgColor: ['var(--bg, #fff)']")
+})
+
 test('a class the markup carries and a script also toggles elsewhere is a part under that state', () => {
   const { files, report } = importPage({
     page: 'run.html',
