@@ -176,3 +176,38 @@ the remaining race with unrelated external file writers.
 These tools do not replace the build's explicit sheet inventory. Use
 `buildStyles` from `@toned/core/build` and its manifest to deliver CSS, and
 `renderer.explain` to connect contract failures to resolved declaration origins.
+
+## Importing a page
+
+`toned import <page.html> --system <module|none> --out <dir>` turns a static
+HTML+CSS page into sketches for the sketch studio. Add `--root <dir>` to resolve
+absolute asset paths such as `/css/site.css`, `--replace` to overwrite an
+existing output directory and `--sketch-module <path>` to choose where sketches
+import `defineSketch` from (default `../define.ts`). Run the CLI with Bun.
+
+The importer reads the page's `<style>` blocks, local stylesheets, inline
+`style` attributes and scripts. It writes these files:
+
+- `<section>.sketch.tsx`: one per top-level section. Elements that match the
+  same rules share a part, and each part's styles are folded in cascade order.
+  Media queries become site keys (`@sm` to `@xl`, `@can-hover`) or a raw
+  `@media` key. Ancestor state becomes `@within` a context, and classes that
+  scripts toggle become `data-*` states.
+- `structural.css`: rules with no toned form, each with the reason and its
+  source line.
+- `effects.ts`: inline scripts, with `classList` toggles rewritten to `data-*`
+  attributes.
+- `vocabulary.ts` and `brand.ts` (only with `--system none`): colours, type
+  roles, radii, shadows, materials, widths, fluid sizes, easings and durations,
+  clustered from the page's values.
+- `report.json` and `report.md`: the outcome of every declaration.
+
+Every declaration gets exactly one outcome. It is a token, raw (with a reason)
+or structural (with a reason). If the number of outcomes differs from the
+number of declarations, the import throws. `--system <module>` matches values
+against that module's exported `vocabulary` instead of clustering a new one.
+
+The importer does not run the page. It approximates the cascade within each
+part. Where the nesting changes which rule wins, the report adds a note.
+Module scripts and external scripts are listed in the report rather than
+rewritten. `<template>` content is not imported.
