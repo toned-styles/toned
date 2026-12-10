@@ -7,9 +7,9 @@
  * property: `'number'` when every value the page gives is a unitless number,
  * otherwise the exact list of values. A value that reads a variable is listed
  * as written: the browser reads the variable where the class applies, as it
- * did where the page set it. A property a
- * script also sets is a parameter only as a number: the script's values are
- * unknown, so no list could hold them.
+ * did where the page set it. A property a script also sets lists only the
+ * stylesheet's values: the script writes through `style` or `setProperty`,
+ * outside the brand, and its inline value wins over the class.
  *
  * @module import/parameters
  */
@@ -64,7 +64,6 @@ function registration(rule: SourceRule): [name: string, Registered] {
 
 export function brandParameters(
   uses: readonly Use[],
-  scripted: ReadonlySet<string> = new Set(),
   /** The page's `@property` rules. */
   registrations: readonly SourceRule[] = [],
 ): BrandParameters {
@@ -80,7 +79,6 @@ export function brandParameters(
   for (const [name, list] of byName) {
     const values = list.map((use) => use.value.trim())
     const numeric = values.every((value) => NUMBER.test(value))
-    if (!numeric && scripted.has(name)) continue
     parameters[name] = numeric ? 'number' : [...new Set(values)]
     for (const [i, use] of list.entries())
       outcomes.set(use.id, { kind: 'token', prop: name, token: values[i]! })

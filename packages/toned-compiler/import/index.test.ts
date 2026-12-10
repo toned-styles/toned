@@ -1038,3 +1038,19 @@ document.querySelector('#scope').innerHTML = \`<span class="ann" style="left:\${
   expect(css).toMatch(/height: var\(--lead, 18px\)/)
   expect(css).not.toMatch(/height: 18px/)
 })
+
+test('a variable a part declares and a script also writes is a parameter of the declared values', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.who { --d: .55s; transition: opacity var(--d) }
+</style></head><body>
+<section class="hero"><p class="who" id="who">x</p></section>
+<script>
+document.querySelector('#who').style.setProperty('--d', '1.2s')
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['brand.ts']).toContain("'--d': ['.55s'],")
+})

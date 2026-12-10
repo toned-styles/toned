@@ -481,8 +481,7 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
 
 /** A page's sections, motion, parameters, document layer and plans. */
 export function planBrand(analysis: PageAnalysis, vocab: Vocabulary) {
-  const { plannedOf, valueOf, rootDeclaration, rules, uses, scriptVars } =
-    analysis
+  const { plannedOf, valueOf, rootDeclaration, rules, uses } = analysis
   const roles = rolesByRule(uses, vocab)
   const {
     sections,
@@ -511,7 +510,6 @@ export function planBrand(analysis: PageAnalysis, vocab: Vocabulary) {
   })
   const parameters = brandParameters(
     uses.filter((use) => !rootDeclaration.has(use.id)),
-    scriptVars,
     rules.filter(
       (rule) => rule.kind === 'at-block' && /^@property\s/i.test(rule.selector),
     ),

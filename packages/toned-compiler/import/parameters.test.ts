@@ -60,12 +60,14 @@ test('a value that reads a runtime variable is listed as written: the browser re
   })
 })
 
-test('a property a script also sets is a parameter only when it is a number', () => {
-  const { parameters } = brandParameters(
-    [use(1, '--i', '0'), use(2, '--i', '2'), use(3, '--s', '4px')],
-    new Set(['--i', '--s']),
-  )
-  expect(parameters).toEqual({ '--i': 'number' })
+test('a parameter lists the values the stylesheet gives; a script writes outside the brand', () => {
+  const { parameters, outcomes } = brandParameters([
+    use(1, '--i', '0'),
+    use(2, '--i', '2'),
+    use(3, '--s', '4px'),
+  ])
+  expect(parameters).toEqual({ '--i': 'number', '--s': ['4px'] })
+  expect(outcomes.get(3)).toEqual({ kind: 'token', prop: '--s', token: '4px' })
 })
 
 test('an @property rule registers its parameter, so the browser interpolates it', () => {
@@ -90,7 +92,6 @@ test('an @property rule registers its parameter, so the browser interpolates it'
   )
   const { parameters, outcomes } = brandParameters(
     [use(1, '--paper', '#F3F3F1'), use(2, '--paper', '#F9F4EA')],
-    new Set(),
     [paper, lift],
   )
   expect(parameters).toEqual({
@@ -111,7 +112,7 @@ test('an @property rule the brand cannot hold stops the import', () => {
     "@property --x { syntax: '<image>'; inherits: true; initial-value: none }",
     { origin: 'style:0', line: 1 },
   )
-  expect(() => brandParameters([], new Set(), rules)).toThrow(
+  expect(() => brandParameters([], rules)).toThrow(
     /@property --x: syntax '<image>' is not one a site registers/,
   )
 })
