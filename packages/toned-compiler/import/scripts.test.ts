@@ -36,8 +36,8 @@ test('class toggles that match a state become data attributes; the rest is liste
     "document.documentElement.toggleAttribute('data-js', true)",
     "beats.forEach((el, i) => { el.toggleAttribute('data-on', i === b) })",
     "hero.toggleAttribute('data-in', true)",
-    "(slides[n].toggleAttribute('data-on', true), slides[n].toggleAttribute('data-go', true))",
-    "(slides[cur].toggleAttribute('data-on', false), slides[cur].toggleAttribute('data-was', true))",
+    ";(slides[n].toggleAttribute('data-on', true), slides[n].toggleAttribute('data-go', true))",
+    ";(slides[cur].toggleAttribute('data-on', false), slides[cur].toggleAttribute('data-was', true))",
     "nav.toggleAttribute('data-scrolled', false)",
     "if (card.hasAttribute('data-sw')) card.classList.add(cls)",
     "d.setAttribute('aria-current', String(i === n)); card.dataset.k = c; img.hidden = true",
@@ -47,6 +47,27 @@ test('class toggles that match a state become data attributes; the rest is liste
   expect(out.unrewritten.map((u) => [u.line, u.reason])).toEqual([
     [16, 'class name is not a literal: card.classList.add(cls)'],
   ])
+})
+
+test('a rewritten call that starts a line stays its own statement', () => {
+  const states = new Set(['on', 'go', 'was'])
+  const script = `const a = el
+a.classList.add('on', 'go')
+a.classList.replace('on', 'was')
+if (a) { a.classList.add('on', 'go') }`
+  const out = rewriteScript(script, states, 1)
+  const attributes = new Set<string>()
+  const el = {
+    toggleAttribute: (name: string, force: boolean) => {
+      if (force) attributes.add(name)
+      else attributes.delete(name)
+    },
+  }
+  new Function('el', out.code)(el)
+  expect([...attributes].sort()).toEqual(['data-go', 'data-on', 'data-was'])
+  expect(out.code.split('\n').at(-1)).toBe(
+    "if (a) { (a.toggleAttribute('data-on', true), a.toggleAttribute('data-go', true)) }",
+  )
 })
 
 test('a multi-class call on a receiver with a call in it is listed, not rewritten', () => {

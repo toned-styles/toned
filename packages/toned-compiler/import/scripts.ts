@@ -240,6 +240,16 @@ const lineOf = (code: string, index: number) =>
   code.slice(0, index).split('\n').length - 1
 
 /**
+ * Whether code that opens with a parenthesis at `start` would join the line
+ * before it as a call: it opens a line, and that line does not end a statement.
+ */
+const continuesPrevious = (code: string, start: number) => {
+  const before = code.slice(0, start)
+  if (!/\n[ \t]*$/.test(before)) return false
+  return !/(^|[;{}])\s*$/.test(before)
+}
+
+/**
  * Rewrite `classList` calls on state classes into data attributes. `firstLine`
  * is the source line of the script's first line, for the report.
  */
@@ -321,6 +331,8 @@ export const rewriteScript = (
         continue
       }
       text = parts.length > 1 ? `(${parts.join(', ')})` : parts[0]!
+      if (text.startsWith('(') && continuesPrevious(code, call.start))
+        text = `;${text}`
     }
     edits.push({ start: call.start, end: call.end, text })
   }
