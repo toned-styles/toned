@@ -38,7 +38,9 @@ import {
 } from '../utils/conditions.ts'
 import { CSS_WIDE_KEYWORDS, serializeCssValue } from '../utils/css-value.ts'
 import {
+  bridgeMarker,
   bridgeVarName,
+  isPseudoBridge,
   camelToKebab,
   prefixedFirst,
   transformsApart,
@@ -287,7 +289,7 @@ export function generate<const S extends TokenStyleDeclaration>(
   // subtree. Generated from the declaration alone, like the state toggles.
   styles += contextCss(contexts as Contexts | undefined, declaredStates, scope)
 
-  // Bridges: one static parameter-reading rule per target, plus the `._`
+  // Bridges: a parameter-reading rule per target, plus the `._`
   // boundary reset so a parameter never inherits across component boundaries.
   // The reset carries no specificity (`:where(._)`): a parameter's name is
   // shared by every system on the page, so another system's reset can come
@@ -304,17 +306,27 @@ export function generate<const S extends TokenStyleDeclaration>(
   // cascade-WINS over component css even when its parameter is unset — an
   // unset var's fallback still participates in the cascade, which would blow every
   // un-tokened icon up to its intrinsic size. Their token values are closed
-  // sets, so the class path is total. Pseudo-element bridges keep the
-  // parameter mechanism (they attach to the element itself, tie with
-  // component css at equal specificity, and lose to it on import order).
+  // sets, so the class path is total. Pseudo-element bridges also read a
+  // parameter, on a marker class only the setter carries (below); their rules
+  // tie with component css at equal specificity and lose to it on import order.
   const descendantBridgeVars = new Map<
+    string,
+    { selector: string; cssProp: string }
+  >()
+  // Pseudo-element bridges read on their setters only: a token value's own
+  // class draws the pseudo element with the value inlined, and a part that
+  // writes the parameter itself carries the bridge's marker class. A reader
+  // on every `._` element would match pseudo elements that change by being
+  // matched: a matched `::-webkit-scrollbar` turns the root's overlay
+  // scrollbar into a blank custom track.
+  const pseudoBridgeVars = new Map<
     string,
     { selector: string; cssProp: string }
   >()
   if (bridges) {
     let resets = ''
     for (const [name, bridge] of Object.entries(bridges)) {
-      if (!bridge.selector.startsWith(':')) {
+      if (!isPseudoBridge(bridge)) {
         for (const prop of bridge.properties) {
           descendantBridgeVars.set(bridgeVarName(name, prop), {
             selector: bridge.selector,
@@ -323,16 +335,16 @@ export function generate<const S extends TokenStyleDeclaration>(
         }
         continue
       }
-      let rule = ''
       for (const prop of bridge.properties) {
         const varName = bridgeVarName(name, prop)
+        const cssProp = camelToKebab(prop)
+        pseudoBridgeVars.set(varName, { selector: bridge.selector, cssProp })
         resets += `${varName}: initial;`
-        // Unset, the declaration steps aside (`revert-layer`): the element
-        // keeps what lower layers and the browser give its pseudo-element
-        // (an app reset's placeholder colour), as if no bridge existed.
-        rule += `${camelToKebab(prop)}: var(${varName}, revert-layer);`
+        // Unset (a condition's chain that falls through), the declaration
+        // steps aside (`revert-layer`): the element keeps what lower layers
+        // and the browser give its pseudo-element.
+        styles += `${scope}.${bridgeMarker(name, prop)}${bridge.selector} {${cssProp}: var(${varName}, revert-layer);}`
       }
-      styles += `${scope}._${bridge.selector} {${rule}}`
     }
     if (resets) styles += `${scope}:where(._) {${resets}}`
   }
@@ -578,6 +590,7 @@ export function generate<const S extends TokenStyleDeclaration>(
 
       let cssRule = ''
       const descendantRules = new Map<string, string>()
+      const bridgedPseudoRules = new Map<string, string>()
 
       const apart = transformsApart(Object.keys(result))
       for (const cssProp in prefixedFirst(result)) {
@@ -592,6 +605,14 @@ export function generate<const S extends TokenStyleDeclaration>(
           )
           continue
         }
+        // A pseudo-element bridge's value draws on this class alone; the
+        // parameter stays for a condition's chain that reads it.
+        const pseudoBridge = pseudoBridgeVars.get(cssProp)
+        if (pseudoBridge)
+          bridgedPseudoRules.set(
+            pseudoBridge.selector,
+            `${bridgedPseudoRules.get(pseudoBridge.selector) ?? ''}${pseudoBridge.cssProp}:${serializeCssValue(pseudoBridge.cssProp, cssValue)};`,
+          )
         // An alpha-capable colour routes through relative colour syntax with
         // its non-inheriting parameter, so `.bgColor$50` (or an inline
         // parameter) can wash it without a token x alpha rule explosion.
@@ -624,6 +645,9 @@ export function generate<const S extends TokenStyleDeclaration>(
       if (cssRule) styles += `${scope}.${selector}{${cssRule}}`
       for (const [descSelector, body] of descendantRules) {
         styles += `${scope}.${selector} ${descSelector} {${body}}`
+      }
+      for (const [pseudo, body] of bridgedPseudoRules) {
+        styles += `${scope}.${selector}${pseudo} {${body}}`
       }
 
       // PSEUDO-ELEMENT rules attached to this value's atomic class — the one

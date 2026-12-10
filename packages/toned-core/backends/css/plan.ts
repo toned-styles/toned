@@ -38,6 +38,7 @@ import {
 } from '../../utils/alpha.ts'
 import { atomSlug, lengthToPx } from '../../utils/conditions.ts'
 import { isCssWideKeyword, serializeCssValue } from '../../utils/css-value.ts'
+import { bridgeMarker, bridgeVarName, isPseudoBridge } from '../../utils/css.ts'
 import { PSEUDO_CASCADE_ORDER } from '../../utils/pseudo.ts'
 import { valueClassName } from '../../utils/value-class.ts'
 import { warnOnce } from '../../utils/warn.ts'
@@ -806,6 +807,35 @@ export function resolveCssPlan(
       style: { ...part.style, ...style },
     }
   }
+  // A part that writes a pseudo-element bridge's parameter carries the
+  // bridge's marker, the only class its reader selects (dom/generate.ts).
+  const bridges = (
+    system.system as {
+      bridges?: Readonly<
+        Record<string, { selector: string; properties: readonly string[] }>
+      >
+    }
+  ).bridges
+  if (bridges)
+    for (const [name, part] of Object.entries(output)) {
+      if (!part.style) continue
+      const markers: string[] = []
+      for (const [bridge, config] of Object.entries(bridges)) {
+        if (!isPseudoBridge(config)) continue
+        for (const prop of config.properties)
+          if (bridgeVarName(bridge, prop) in part.style)
+            markers.push(`${namespace}${bridgeMarker(bridge, prop)}`)
+      }
+      if (markers.length)
+        output[name] = {
+          ...part,
+          className: [
+            ...new Set([...(part.className ?? '').split(' '), ...markers]),
+          ]
+            .filter(Boolean)
+            .join(' '),
+        }
+    }
   return output
 }
 

@@ -196,6 +196,13 @@ rewrites it to `$bridge` otherwise. A token can still resolve to a bridge
 parameter (`resolve: (v) => ({ [bridgeVarName('placeholder', 'color')]: … })`)
 to give it a semantic scale.
 
+A pseudo-element bridge styles only the elements that set it: the part carries
+the marker class `toned-b-<bridge>-<property>`, which is all its rule selects,
+and a token value draws the pseudo element on its own class. No rule matches
+every toned element, because matching some pseudo elements changes them: a
+matched `::-webkit-scrollbar` turns an overlay scrollbar into a custom track,
+which would put a blank 16px strip beside every page.
+
 New descriptor systems use fixed logical pixels for both viewport and container
 thresholds. Numeric logical lengths are accepted; font-relative, theme-relative,
 negative and nonfinite thresholds are rejected. Legacy `defineSystem(tokens,

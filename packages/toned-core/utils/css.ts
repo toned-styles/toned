@@ -88,6 +88,20 @@ export function bridgeVarName(bridge: string, cssProp: string): string {
 }
 
 /**
+ * The marker class a part carries when it writes a pseudo-element bridge's
+ * parameter (`toned-b-scrollbar-display`): that bridge's reader selects the
+ * marker, never every toned element, since matching a pseudo element can
+ * change it (a matched `::-webkit-scrollbar` becomes a custom scrollbar).
+ */
+export const bridgeMarker = (bridge: string, cssProp: string): string =>
+  bridgeVarName(bridge, cssProp).slice(2)
+
+/** Whether a bridge styles a pseudo element of its element (`::placeholder`)
+ *  rather than a descendant. */
+export const isPseudoBridge = (bridge: { readonly selector: string }) =>
+  bridge.selector.startsWith(':')
+
+/**
  * Apply the implicit `px` unit that a bare number carries in a style object.
  *
  * Style maps are shared between web and React Native, so a length is written as
