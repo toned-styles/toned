@@ -204,6 +204,15 @@ describe('a subset build with animations', async () => {
     expect(css).toContain('@keyframes mov-toned_spin')
     expect(css).not.toContain('mov-toned_rise')
   })
+
+  it('keeps an animation only a compiled part plays, in a condition', () => {
+    const hovered = moving.stylesheet({
+      Root: { ':hover': { animation: 'rise' } },
+    })
+    const built = buildStyles(moving, { subset: { sheets: [hovered] } })
+    expect(built.manifest.subset?.carried).toContain('animation_rise')
+    expect(built.css).toContain('@keyframes mov-toned_rise')
+  })
 })
 
 describe('a subset build with states', () => {

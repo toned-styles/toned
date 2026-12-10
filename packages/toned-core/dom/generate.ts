@@ -157,6 +157,9 @@ export function generate<const S extends TokenStyleDeclaration>(
       readonly states: ReadonlySet<string>
       readonly alphas: ReadonlySet<string>
       readonly media: ReadonlySet<string>
+      /** Atoms only compiled parts write: no rule of their own, but an
+       *  animation one plays keeps its keyframes. */
+      readonly carried?: ReadonlySet<string>
     }
   },
 ) {
@@ -324,7 +327,11 @@ export function generate<const S extends TokenStyleDeclaration>(
   if (animations)
     styles += animationCss(
       opts?.subset
-        ? playedAnimations(animations, system, opts.subset.atoms)
+        ? playedAnimations(
+            animations,
+            system,
+            new Set([...opts.subset.atoms, ...(opts.subset.carried ?? [])]),
+          )
         : animations,
     )
 
