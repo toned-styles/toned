@@ -76,7 +76,8 @@ test('pseudo-classes, state classes and dynamic attributes on the subject become
   })
   expect(plan('.x:not(.on)')).toMatchObject({
     match: '.x',
-    conditions: [':not([data-on])'],
+    conditions: [':not-data-on'],
+    states: { 'not-data-on': ':not([data-on])' },
   })
 })
 
@@ -210,7 +211,8 @@ test('a :not() of static markup is the markup to decide', () => {
   // A :not() of a state stays a condition.
   expect(plan('.x:not(.on)')).toMatchObject({
     match: '.x',
-    conditions: [':not([data-on])'],
+    conditions: [':not-data-on'],
+    states: { 'not-data-on': ':not([data-on])' },
   })
 })
 
@@ -302,6 +304,10 @@ test('a pseudo-class the core does not build in is a state the brand declares, n
   expect(plan('.field:disabled')).toMatchObject({
     conditions: [':disabled'],
     states: { disabled: ':disabled' },
+  })
+  expect(plan('.x:not(:first-child)')).toMatchObject({
+    conditions: [':not-first-child'],
+    states: { 'not-first-child': ':not(:first-child)' },
   })
   // The built-in pseudo-classes stay as they are, with nothing declared.
   expect(plan('.btn:focus-visible')).toMatchObject({

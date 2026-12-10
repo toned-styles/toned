@@ -358,17 +358,8 @@ const BUILT_IN_ATTRIBUTE_STATES: Record<string, string> = {
   '[open]': 'open',
 }
 
-/** Pseudo-classes the core offers without a declaration. */
+/** Pseudo-classes the core and every context offer without a declaration. */
 const BUILT_IN_STATES = new Set([
-  'hover',
-  'focus',
-  'focus-visible',
-  'focus-within',
-  'active',
-])
-
-/** Pseudo-classes a context offers without a declaration. */
-const BUILT_IN_CONTEXT_STATES = new Set([
   'hover',
   'focus',
   'focus-visible',
@@ -592,25 +583,8 @@ export function planSelector(
     const state = dynamicSimples[0]
     // The state an ancestor context declares, by alias.
     const ancestorAlias = (state: Simple): string | { reason: string } => {
-      if (
-        state.kind === 'pseudo-class' &&
-        BUILT_IN_CONTEXT_STATES.has(state.name) &&
-        state.arg === undefined
-      )
-        return state.name
       const condition = subjectCondition(state, dynamic, plan)
-      if (typeof condition === 'object') return condition
-      if (
-        state.kind === 'pseudo-class' &&
-        !(condition.slice(1) in plan.states)
-      ) {
-        // A `:not(.in)` is a state the ancestor declares, named after the
-        // selector it matches. Other pseudo-classes declare their own.
-        const alias = stateName(condition)
-        plan.states[alias] = condition
-        return alias
-      }
-      return condition.slice(1)
+      return typeof condition === 'object' ? condition : condition.slice(1)
     }
     if (
       state &&
@@ -660,10 +634,10 @@ export function planSelector(
           statics.length
         ) {
           // `html:not(.js)`: the root provides it while it matches.
-          const condition = subjectCondition(state, dynamic, plan)
-          if (typeof condition === 'object') return fail(condition.reason)
-          const name = stateName(condition)
-          plan.contexts[name] = { root: condition }
+          const root = stateSelector(state, dynamic)
+          if (typeof root === 'object') return fail(root.reason)
+          const name = stateName(root)
+          plan.contexts[name] = { root }
           plan.within.push(`@within ${name}`)
         } else
           return fail(
@@ -731,17 +705,35 @@ function subjectCondition(
     plan.states[name] = simple.text
     return `:${name}`
   }
+  if (BUILT_IN_STATES.has(simple.name) && simple.arg === undefined)
+    return simple.text
+  // Any other pseudo-class (`:first-child`, `:nth-child(2)`, `:not(.on)`,
+  // `:has(input:checked)`) is a state the brand declares, named after the
+  // selector it matches.
+  const selector = stateSelector(simple, dynamic)
+  if (typeof selector === 'object') return selector
+  const name = stateName(selector)
+  plan.states[name] = selector
+  return `:${name}`
+}
+
+/**
+ * The selector a pseudo-class matches in the port: each state class becomes
+ * the attribute toned sets.
+ */
+function stateSelector(
+  simple: Simple,
+  dynamic: Dynamic,
+): string | { reason: string } {
   if (simple.name === 'not' && simple.arg !== undefined) {
     const inner = parseSelectorList(simple.arg)
     if (inner.length !== 1 || inner[0]!.compounds.length !== 1)
       return { reason: `complex :not(${simple.arg.trim()}) has no toned form` }
-    const parts = inner[0]!.compounds[0]!.simples.map((s) => {
-      if (s.kind === 'class' && dynamic.stateClasses.has(s.name)) {
-        const name = stateName(s.name)
-        return attributeSelector(name)
-      }
-      return s.text
-    })
+    const parts = inner[0]!.compounds[0]!.simples.map((s) =>
+      s.kind === 'class' && dynamic.stateClasses.has(s.name)
+        ? attributeSelector(stateName(s.name))
+        : s.text,
+    )
     return `:not(${parts.join('')})`
   }
   if (simple.name === 'has' && simple.arg !== undefined) {
@@ -760,17 +752,9 @@ function subjectCondition(
       return {
         reason: `${simple.text} names ${kept}, which the port does not keep; :has() reads tags, attributes and states`,
       }
-    const name = stateName(`has-${held}`)
-    plan.states[name] = `:has(${held})`
-    return `:${name}`
+    return `:has(${held})`
   }
   if (['is', 'where', 'matches', 'any'].includes(simple.name))
     return { reason: `${simple.text} has no toned form` }
-  if (BUILT_IN_STATES.has(simple.name) && simple.arg === undefined)
-    return simple.text
-  // Any other pseudo-class (`:first-child`, `:nth-child(2)`, `:disabled`) is
-  // a state the brand declares, named after the selector it matches.
-  const name = stateName(simple.text)
-  plan.states[name] = simple.text
-  return `:${name}`
+  return simple.text
 }
