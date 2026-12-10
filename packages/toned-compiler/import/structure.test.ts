@@ -179,20 +179,27 @@ test('a section folds into parts with media, context, state and pseudo keys', ()
   ])
 })
 
-test('later or more specific rules win within a part, and dead conditions are noted', () => {
+test('later or more specific rules win within a part, and a write the source never applies is dropped', () => {
   const { result } = setup(`
 .btn { color: red; padding: 1px }
 .btn:hover { color: blue }
 .hero .btn { color: green }
 .btn { padding: 2px }
+.btn:hover { transition-delay: .1s }
+.btn { transition: color .2s }
+.btn::after { color: gold }
 `)
   expect(result.sections[0]!.styles.Btn).toEqual({
     color: 'green',
-    ':hover': { color: 'blue' },
     padding: '2px',
+    // A longhand stays when its shorthand comes earlier or lighter.
+    ':hover': { transitionDelay: '.1s' },
+    transition: 'color .2s',
+    // The host's color does not reach its pseudo-element.
+    '::after': { color: 'gold' },
   })
   expect(result.notes).toEqual([
-    'Btn: `.btn:hover` color is overridden in the source by `.hero .btn`; nested in the sketch, it wins',
+    'Btn: `.btn:hover` color is dead in the source, where `.hero .btn` always wins; dropped',
   ])
 })
 
@@ -250,9 +257,9 @@ test('an !important declaration takes part in the cascade above every normal one
     planned.find((rule) => rule.rule.selector === '.btn')?.reason,
   ).toBeUndefined()
   const { styles } = result.sections[0]!
+  // The !important red is the color on hover too: the hover write is dead.
   expect(styles.Btn).toEqual({
     color: 'red',
-    ':hover': { color: 'blue' },
     opacity: '1',
     ':nth-child-2': { opacity: '.5' },
   })
@@ -262,7 +269,7 @@ test('an !important declaration takes part in the cascade above every normal one
     ':nth-child-2': { opacity: '.5' },
   })
   expect(result.notes.join('\n')).toMatch(
-    /Btn: `.btn:hover` color is overridden in the source by `.btn`/,
+    /Btn: `.btn:hover` color is dead in the source, where `.btn` always wins/,
   )
 })
 
@@ -356,4 +363,42 @@ test('a rule naming its subjects in :is() styles each branch, ranked as written'
     )?.[1]
   expect(paused('Spin')).toEqual({ animationPlayState: 'paused' })
   expect(paused('I')).toEqual({ animationPlayState: 'paused' })
+})
+
+// Toned lets the later of two blocks that both apply win, so key order must
+// follow the cascade, not only the first write of each branch.
+const ordered = (rules: unknown): unknown =>
+  rules && typeof rules === 'object'
+    ? Object.entries(rules).map(([key, value]) => [key, ordered(value)])
+    : rules
+
+test('a branch holding a write that beats a later sibling moves after it', () => {
+  const { result } = setup(`
+.btn.open { padding: 2px }
+@media (max-width: 980px) { .btn { margin: 0 } .hero .btn { padding: 3px } }
+`)
+  expect(ordered(result.sections[0]!.styles.Btn)).toEqual(
+    ordered({
+      ':open': { padding: '2px' },
+      '@max-980': { margin: '0', padding: '3px' },
+    }),
+  )
+  expect(result.notes.join('\n')).toMatch(
+    /`@max-980` moved after `:open` so its padding wins/,
+  )
+})
+
+test('a compound that beats a sibling state, while that state beats its branch, nests under the state', () => {
+  const { result } = setup(`
+.btn { padding: 1px }
+.btn.open { padding: 2px }
+@media (max-width: 980px) { .btn, .btn.open { padding: 3px } }
+`)
+  expect(ordered(result.sections[0]!.styles.Btn)).toEqual(
+    ordered({
+      padding: '1px',
+      '@max-980': { padding: '3px' },
+      ':open': { padding: '2px', '@max-980': { padding: '3px' } },
+    }),
+  )
 })
