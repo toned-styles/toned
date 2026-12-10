@@ -136,6 +136,36 @@ const VOID = new Set([
   'wbr',
 ])
 
+/** Phrasing elements whose edges sit inside a line, where a space renders. */
+const INLINE = new Set([
+  'a',
+  'abbr',
+  'b',
+  'bdi',
+  'bdo',
+  'cite',
+  'code',
+  'data',
+  'del',
+  'dfn',
+  'em',
+  'i',
+  'ins',
+  'kbd',
+  'mark',
+  'q',
+  's',
+  'samp',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'time',
+  'u',
+  'var',
+])
+
 /** Containers where whitespace between children never renders. */
 const BLOCKS = new Set([
   'section',
@@ -279,10 +309,11 @@ export function sectionJsx(
         return
       }
       let value = child.value.replace(/\s+/g, ' ')
-      const first = index === 0
-      const last = index === nodes.length - 1
-      if (first) value = value.trimStart()
-      if (last) value = value.trimEnd()
+      // Edge whitespace inside a block never renders; inside an inline
+      // element it can (`$11.99<small> a month</small>`), so it stays.
+      const edges = !INLINE.has(node.tag)
+      if (edges && index === 0) value = value.trimStart()
+      if (edges && index === nodes.length - 1) value = value.trimEnd()
       if (!value) return
       if (value === ' ') {
         if (!BLOCKS.has(node.tag)) lines.push(`${indent}{' '}`)

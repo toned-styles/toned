@@ -895,3 +895,23 @@ test('a state on an ancestor tag is a context that ancestor provides', () => {
   expect(within).toBeTruthy()
   expect(styles).toMatch(new RegExp(`\\$context: '${within}'`))
 })
+
+test('an inline element keeps the space at its edge: "$11.99<small> a month</small>" reads "$11.99 a month"', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.big { font-size: 64px } .note { padding: 4px }</style></head><body>
+<section class="note"><p class="big">$11.99<small> a month</small></p><p><b>Bold </b>text <span> spaced </span>end</p>
+<div>
+  <span>first</span>
+</div></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  const sketch = Object.entries(files).find(
+    ([name]) =>
+      name.endsWith('.sketch.tsx') && files[name]!.includes('a month'),
+  )![1]
+  expect(sketch).toMatch(/<small[^>]*>\{" a month"\}<\/small>/)
+  expect(sketch).toMatch(/<b[^>]*>\{"Bold "\}<\/b>/)
+  expect(sketch).toMatch(/<span[^>]*>\{" spaced "\}<\/span>/)
+  expect(sketch).toMatch(/<span[^>]*>first<\/span>/)
+})
