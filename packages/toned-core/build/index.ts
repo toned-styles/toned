@@ -137,7 +137,8 @@ export function buildStyles<S extends TokenStyleDeclaration>(
       options.scope,
       foldableAtoms(generated.css),
     )
-  // An atom only compiled parts use needs no rule of its own. A plan whose
+  // An atom no element renders alone needs no rule of its own: compiled
+  // parts carry it, or write it in a condition's native rule. A plan whose
   // combinations the cap cut may render any of its atoms on the element.
   const carried = new Set<string>()
   if (uses && parts) {
@@ -148,9 +149,7 @@ export function buildStyles<S extends TokenStyleDeclaration>(
       ...[...parts.loose].map(key),
       ...collectSubset(system.system, parts.capped, !!system.id).atoms,
     ])
-    for (const name of parts.carried)
-      if (!loose.has(key(name)) && uses.atoms.includes(key(name)))
-        carried.add(key(name))
+    for (const atom of uses.atoms) if (!loose.has(atom)) carried.add(atom)
   }
   const subset =
     uses &&

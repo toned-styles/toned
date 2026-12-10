@@ -23,6 +23,7 @@ const ui = defineSystem({
 const card = ui
   .stylesheet({
     Root: { gap: 4 },
+    Note: { opacity: 0.5 },
     Label: { opacity: 1, ':hover': { opacity: 0.5 } },
     Badge: { opacity: 0, ':focus': { opacity: 1 } },
   })
@@ -78,9 +79,9 @@ describe('a subset build compiles each part style its sheets render', () => {
     expect(names).toContain(label.find((c) => c.startsWith('pt--_p')))
   })
 
-  it('keeps inline a style the build never rendered', () => {
+  it('keeps inline a style the build never rendered, from atoms an element renders alone', () => {
     const other = ui.stylesheet({
-      Label: { opacity: 0.5, ':focus': { opacity: 1 } },
+      Label: { gap: 4, ':focus': { opacity: 0.5 } },
     })
     const label = compiled.resolve(other).Label
     expect(label.className ?? '').not.toContain('pt--_p')

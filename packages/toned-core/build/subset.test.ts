@@ -44,10 +44,7 @@ describe('a subset build', () => {
   const subset = buildStyles(ui, { subset: { sheets: [card] } })
 
   it('writes only the token values and pseudo element fields its sheets use', () => {
-    for (const used of [
-      '.sub--opacity_0\\.5{',
-      '.sub--toned-after-content::after{',
-    ])
+    for (const used of ['.sub--toned-after-content::after{'])
       expect(subset.css).toContain(used)
     for (const unused of [
       '.sub--gap_0{',
@@ -57,6 +54,9 @@ describe('a subset build', () => {
       '.sub--gap_4{',
       '.sub--gap_12{',
       '.sub--opacity_1{',
+      // Label's hover writes it in its part's native rule: no element
+      // renders the class.
+      '.sub--opacity_0\\.5{',
       '.sub--position_relative{',
       '.sub--toned-after-opacity::after{',
       '.sub--toned-before-content::before{',
@@ -65,8 +65,8 @@ describe('a subset build', () => {
       expect(subset.css).not.toContain(unused)
     }
     expect(subset.manifest.subset).toEqual({
-      atoms: ['opacity_0.5'],
-      carried: ['gap_12', 'gap_4', 'opacity_1'],
+      atoms: [],
+      carried: ['gap_12', 'gap_4', 'opacity_0.5', 'opacity_1'],
       pseudoElements: ['after:content'],
       states: ['hover'],
       alphas: [],
@@ -128,8 +128,9 @@ describe('a subset build', () => {
       manifest: subset.manifest,
       tokens: {},
     })
-    expect(renderer.t({ opacity: 0.5 } as never).className).toContain(
-      'sub--opacity_0.5',
+    // Label's hover is its part's native rule, so 0.5 has no rule alone.
+    expect(() => renderer.t({ opacity: 0.5 } as never).className).toThrow(
+      /opacity_0\.5.*left out/,
     )
     // Only compiled parts carry gap 4: the CSS has no rule for it alone.
     expect(() => renderer.t({ gap: 4 } as never).className).toThrow(

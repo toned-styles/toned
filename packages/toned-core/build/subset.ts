@@ -24,9 +24,10 @@ export interface BuildSubset {
    *  (build/parts.ts), each at the number its class carries; a renderer
    *  emits the class instead of the style. */
   readonly parts?: readonly string[]
-  /** The atoms only compiled parts use. Each part carries their
-   *  declarations, so the CSS writes no rule for them alone; a renderer
-   *  refuses anything else that needs one. */
+  /** The atoms no element renders alone: a compiled part carries their
+   *  declarations, or writes them in a condition's native rule, so the CSS
+   *  writes no rule for them; a renderer refuses anything else that needs
+   *  one. */
   readonly carried?: readonly string[]
 }
 
