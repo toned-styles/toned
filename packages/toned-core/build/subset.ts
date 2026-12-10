@@ -21,7 +21,8 @@ export interface BuildSubset {
   readonly alphas: readonly string[]
   readonly media: readonly string[]
   /** The hashes of the part styles the build wrote as classes
-   *  (build/parts.ts); a renderer emits the class instead of the style. */
+   *  (build/parts.ts), each at the number its class carries; a renderer
+   *  emits the class instead of the style. */
   readonly parts?: readonly string[]
   /** The atoms only compiled parts use. Each part carries their
    *  declarations, so the CSS writes no rule for them alone; a renderer
