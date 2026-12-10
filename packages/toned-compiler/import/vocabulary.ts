@@ -214,9 +214,16 @@ const DRIVEN = (property: string): string | undefined =>
     ? 'bg'
     : (PAINT[property] ??
       (
-        { opacity: 'opacity', borderRadius: 'radius' } as Record<string, string>
+        {
+          opacity: 'opacity',
+          borderRadius: 'radius',
+          animationDelay: 'delay',
+          animationDuration: 'duration',
+        } as Record<string, string>
       )[property] ??
       (KEYWORDS[property] && !MULTI_FIELD.has(property) ? property : undefined))
+/** Times the page writes as CSS: each is a literal value of its motion token. */
+const TIMES = new Set(['animationDelay', 'animationDuration'])
 /** Keyword tokens that set more than one field: a literal would set them all. */
 const MULTI_FIELD = new Set(['flexDirection', 'listStyle'])
 /** CSS colours every paint takes; SVG paints also take `none`. */
@@ -705,7 +712,9 @@ export function buildVocabulary(
         ? !KEYWORDS[use.property]!.includes(value) &&
           !CSS_WIDE.test(value) &&
           !(use.property === 'zIndex' && /^-?\d+$/.test(value))
-        : use.property === 'borderRadius' && value.includes('/')
+        : use.property === 'borderRadius'
+          ? value.includes('/')
+          : TIMES.has(use.property)
     if (lacking && !(values[name] ??= []).includes(value))
       values[name].push(value)
   }

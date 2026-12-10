@@ -120,7 +120,10 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   expect(hero).toContain("'@reduced-motion': {")
   expect(hero).toContain("'reduced-motion': '(prefers-reduced-motion: reduce)'")
   expect(files['brand.ts']).toContain(
-    "  properties: {\n    animationDelay: ['calc(var(--d) * 100ms)'],\n    float: ['left'],\n    translate: ['0 calc(var(--p) * -4px)'],\n  },",
+    "  properties: {\n    float: ['left'],\n    translate: ['0 calc(var(--p) * -4px)'],\n  },",
+  )
+  expect(files['brand.ts']).toContain(
+    "  values: {\n    delay: ['calc(var(--d) * 100ms)'],\n  },",
   )
   expect(files['brand.ts']).toContain("\n  variables: ['--p'],")
   expect(files['brand.ts']).toContain(

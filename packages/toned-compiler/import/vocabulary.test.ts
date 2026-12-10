@@ -558,3 +558,22 @@ test('a range that reads a runtime variable is still the range token: it takes a
     token: 'calc(var(--i) * 1.1svh) 8svh',
   })
 })
+
+test('an animation delay or duration the page writes is a literal value of the delay or duration token', () => {
+  const page = [
+    decl('animationDelay', '.12s'),
+    decl('animationDelay', 'var(--d)'),
+    decl('animationDuration', '2.4s'),
+  ]
+  const v = buildVocabulary(page, root)
+  expect(v.values).toMatchObject({
+    delay: ['.12s', 'var(--d)'],
+    duration: ['2.4s'],
+  })
+  expect(page.map((u) => nameIn(v)(u.property, u.value))).toEqual([
+    'delay=.12s',
+    'delay=var(--d)',
+    'duration=2.4s',
+  ])
+  expect(declaredProperties(page, v, rolesByRule(page, v))).toEqual({})
+})

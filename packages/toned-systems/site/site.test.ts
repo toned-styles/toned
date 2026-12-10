@@ -728,3 +728,27 @@ describe('scroll-driven motion', () => {
     expect(css).toContain('animation-timeline:scroll(root);')
   })
 })
+
+describe('motion literals', () => {
+  test('a delay the page writes as CSS is a static value of the delay token', () => {
+    const timed = defineSiteSystem({
+      ...bare,
+      id: 'delay-site',
+      parameters: { '--d': ['.55s', '.7s'] },
+      values: { delay: ['.12s', 'var(--d)'] },
+      animations: defineAnimations({
+        pop: {
+          keyframes: { from: { opacity: 0 } },
+          duration: 400,
+          reducedMotion: 'none',
+        },
+      }),
+    })
+    timed.stylesheet({ Root: { animation: 'pop', delay: 'var(--d)' } })
+    timed.stylesheet({ Root: { animation: 'pop', delay: '.12s' } })
+    const { css } = buildStyles(timed)
+    // A parameter is the page's own variable: toned does not namespace it.
+    expect(css).toContain('animation-delay:var(--d)')
+    expect(css).toContain('animation-delay:.12s')
+  })
+})
