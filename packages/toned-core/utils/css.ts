@@ -9,6 +9,28 @@ const camelToKebabRe = /([a-z0-9]|(?=[A-Z]))([A-Z])/g
 const MAX_KEBAB_NAMES = 1024
 const kebabNames = new Map<string, string>()
 
+const PREFIXED_FIELD = /^(?:Webkit|Moz|ms)([A-Z])/
+
+/**
+ * A style with each vendor-prefixed field (`WebkitBackdropFilter`) moved just
+ * before its unprefixed form, when the style sets both. Authors write the
+ * prefix first, and a minifier that merges the pair keeps only the prefixed
+ * declaration when it comes second.
+ */
+export function prefixedFirst<S extends object>(style: S): S {
+  const record = style as Record<string, unknown>
+  const fields = Object.keys(record)
+  const plain = (field: string) =>
+    field.replace(PREFIXED_FIELD, (_, first: string) => first.toLowerCase())
+  const paired = (field: string) =>
+    PREFIXED_FIELD.test(field) && plain(field) in record
+  if (!fields.some(paired)) return style
+  const order = fields.filter((field) => !paired(field))
+  for (const field of fields.filter(paired))
+    order.splice(order.indexOf(plain(field)), 0, field)
+  return Object.fromEntries(order.map((field) => [field, record[field]])) as S
+}
+
 /**
  * Convert camelCase to kebab-case.
  *

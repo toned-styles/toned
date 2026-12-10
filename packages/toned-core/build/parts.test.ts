@@ -362,3 +362,34 @@ describe('a part whose style sets a vendor-prefixed property', () => {
     expect(subset.css).not.toContain('--webkit-mask-image')
   })
 })
+
+describe('a part whose style sets a property and its prefixed alias', () => {
+  const glass = defineSystem({
+    id: 'pg',
+    tokens: {
+      blur: defineToken({
+        values: ['soft', 'none'],
+        resolve: (blur: string) => {
+          const filter = blur === 'soft' ? 'blur(12px)' : 'none'
+          return { backdropFilter: filter, WebkitBackdropFilter: filter }
+        },
+      }),
+    },
+    conditions: { media: { md: 768 } },
+  })
+  const sheet = glass.stylesheet({
+    Root: { blur: 'soft', '@md': { blur: 'none' } },
+  } as never)
+
+  it('writes the prefixed form first, as a minifier that merges the pair expects', () => {
+    const css = buildStyles(glass, { subset: { sheets: [sheet] } }).css
+    expect(css).toContain('-webkit-backdrop-filter:none;backdrop-filter:none')
+    expect(css).not.toContain('backdrop-filter:none;-webkit-backdrop-filter')
+  })
+
+  it('writes the prefixed form first in the atoms too', () => {
+    const css = buildStyles(glass).css
+    expect(css).toContain('-webkit-backdrop-filter:none;backdrop-filter:none')
+    expect(css).not.toContain('backdrop-filter:none;-webkit-backdrop-filter')
+  })
+})

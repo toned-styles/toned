@@ -33,7 +33,7 @@ import {
 } from '../system/states.ts'
 import type { TokenSystem, Tokens } from '../types/index.ts'
 import type { AnyDeclaration } from '../types/system.ts'
-import { camelToKebab, withCssUnit } from '../utils/css.ts'
+import { camelToKebab, prefixedFirst, withCssUnit } from '../utils/css.ts'
 import { conditionRule, isMediaCondition } from '../utils/media-query.ts'
 import { plainKey } from '../utils/plain-key.ts'
 import { SYMBOL_DEFAULTS } from '../utils/symbols.ts'
@@ -78,7 +78,7 @@ const cssName = (field: string) =>
 /** The declarations React writes for a style object, in its order. */
 function declarations(style: Style): string | undefined {
   let css = ''
-  for (const [field, raw] of Object.entries(style)) {
+  for (const [field, raw] of Object.entries(prefixedFirst(style))) {
     if (raw == null || typeof raw === 'boolean' || raw === '') continue
     if (typeof raw !== 'string' && typeof raw !== 'number') return undefined
     const value = String(withCssUnit(field, raw)).trim()

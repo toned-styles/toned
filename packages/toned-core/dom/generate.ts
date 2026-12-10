@@ -36,7 +36,7 @@ import {
   parseConditionKey,
 } from '../utils/conditions.ts'
 import { CSS_WIDE_KEYWORDS, serializeCssValue } from '../utils/css-value.ts'
-import { bridgeVarName, camelToKebab } from '../utils/css.ts'
+import { bridgeVarName, camelToKebab, prefixedFirst } from '../utils/css.ts'
 /**
  * CSS generation utilities.
  *
@@ -559,7 +559,7 @@ export function generate<const S extends TokenStyleDeclaration>(
       let cssRule = ''
       const descendantRules = new Map<string, string>()
 
-      for (const cssProp in result) {
+      for (const cssProp in prefixedFirst(result)) {
         let cssValue = result[cssProp]
         // Descendant-bridge parameters compile into a class-scoped descendant
         // rule with the value inlined — see the bridge block above.
@@ -624,7 +624,7 @@ export function generate<const S extends TokenStyleDeclaration>(
           for (const pseudoSel in perPseudo) {
             let body = ''
             const props = perPseudo[pseudoSel]!
-            for (const cssProp in props) {
+            for (const cssProp in prefixedFirst(props)) {
               body += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, props[cssProp])};`
             }
             if (body) styles += `${scope}.${selector}${pseudoSel}{${body}}`
@@ -679,7 +679,7 @@ export function generate<const S extends TokenStyleDeclaration>(
           if (!result) return
           const fields = collapseSides(result)
           let cssRule = ''
-          for (const cssProp in fields) {
+          for (const cssProp in prefixedFirst(fields)) {
             cssRule += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, fields[cssProp])};`
           }
           if (!cssRule) return
