@@ -607,12 +607,16 @@ export function buildVocabulary(
       : [],
   )
   const radii: Record<string, string> = {}
+  const exactLength = tolerance.length === 0
+  const kept = radiusUses.filter((raw) => !isFull(raw, exactLength))
   for (const c of cluster(
-    tally(radiusUses.filter((raw) => !isFull(raw))),
+    tally(kept.filter((raw) => !isPercent(raw))),
     toPx,
     (a, b) => Math.abs(a - b) <= tolerance.length,
   ))
     if (c.measured > 0) radii[`r${measuredName(c.measured)}`] = c.seed
+  // A percent radius follows the element's size, so no length stands for it.
+  for (const raw of kept.filter(isPercent)) radii[`r${raw.trim()}`] = raw.trim()
 
   // Shadows.
   const shadowUses = live.flatMap((use) =>
@@ -828,10 +832,17 @@ export function buildVocabulary(
   }
 }
 
-const isFull = (raw: string) => {
+/**
+ * Whether a radius is the site's `full` (9999px). At zero length tolerance
+ * only that value is; otherwise a circle's 50% and any pill radius from
+ * 999px up round to it.
+ */
+const isFull = (raw: string, exact = false) => {
   const px = toPx(raw)
+  if (exact) return px === 9999
   return raw.trim() === '50%' || (px !== undefined && px >= 999)
 }
+const isPercent = (raw: string) => /^[\d.]+%$/.test(raw.trim())
 
 const sameLayer = (a: ShadowLayer, b: ShadowLayer, T: Tolerance) =>
   a.inset === b.inset &&
@@ -1189,18 +1200,26 @@ export function classify(
   }
 
   if (property === 'borderRadius') {
-    if (isFull(value)) return token('radius', { token: 'full' })
+    const exactLength = vocab.tolerance?.length === 0
+    const percent = (raw: string): Hit | undefined =>
+      isPercent(raw) && vocab.radii[`r${raw.trim()}`]
+        ? { token: `r${raw.trim()}`, distance: 0, unit: 'px' }
+        : undefined
+    if (isFull(value, exactLength)) return token('radius', { token: 'full' })
+    const whole = percent(value)
+    if (whole) return token('radius', whole)
     if (toPx(value) === 0) return token('radius', { token: 'none' })
     if (value.includes('/'))
       return { kind: 'raw', reason: 'an elliptical radius has no token' }
     if (words(value).length > 1) {
       const [a, b = a, c = a, d = b] = words(value) as [string, ...string[]]
       const corners = [a, b, c, d].map((corner) =>
-        isFull(corner)
+        isFull(corner, exactLength)
           ? { token: 'full', distance: 0, unit: 'px' as const }
-          : toPx(corner) === 0
-            ? { token: 'none', distance: 0, unit: 'px' as const }
-            : nearestOf(vocab.radii, toPx, corner),
+          : (percent(corner) ??
+            (toPx(corner) === 0
+              ? { token: 'none', distance: 0, unit: 'px' as const }
+              : nearestOf(vocab.radii, toPx, corner))),
       )
       if (corners.some((hit) => !hit))
         return { kind: 'raw', reason: `radius ${value} is not measurable` }

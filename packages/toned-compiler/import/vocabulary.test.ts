@@ -260,6 +260,27 @@ test('exact: values a rounding would merge keep their own names', () => {
   expect(v.radii).toEqual({ r2: '2px', 'r2.5': '2.5px' })
 })
 
+test('exact: 50% and 999px keep their own radii; only the full value is full', () => {
+  const page = [
+    decl('borderRadius', '50%'),
+    decl('borderRadius', '999px'),
+    decl('borderRadius', '9999px'),
+    decl('borderRadius', '12px 50% 0 0'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.radii).toEqual({ r12: '12px', r999: '999px', 'r50%': '50%' })
+  const name = nameIn(v)
+  expect(name('borderRadius', '50%')).toBe('radius=r50%')
+  expect(name('borderRadius', '999px')).toBe('radius=r999')
+  expect(name('borderRadius', '9999px')).toBe('radius=full')
+  expect(name('borderRadius', '12px 50% 0 0')).toBe(
+    'radiusTopLeft + radiusTopRight + radiusBottomRight + radiusBottomLeft=r12 r50% none none',
+  )
+  expect(nameIn(buildVocabulary(page, root))('borderRadius', '50%')).toBe(
+    'radius=full',
+  )
+})
+
 test('paint keywords are tokens; gradients and images are named brand backgrounds', () => {
   const glow = 'radial-gradient(closest-side, #fff, transparent) no-repeat'
   const page = [
