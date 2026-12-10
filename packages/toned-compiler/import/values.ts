@@ -49,7 +49,12 @@ function convert(value: string): Rgba | undefined {
   }
 }
 
-export const toPx = (raw: string) => parseLength(raw.trim())
+/** A length in px: px and rem, which the root sets. An `em` scales with the
+ * element's own font, which a page-wide reading cannot know, so it is none. */
+export const toPx = (raw: string) => {
+  const value = raw.trim()
+  return /^-?\d*\.?\d+em$/.test(value) ? undefined : parseLength(value)
+}
 export const toMs = (raw: string) => parseDuration(raw.trim())
 
 /** Words of a value at depth 0: `1px solid rgb(0 0 0 / .1)` is three. */

@@ -452,6 +452,30 @@ test('lengths no step can say become brand sizes; size props take intrinsic keyw
   ])
 })
 
+test("an em length stays em: it scales with the element's font, not the root", () => {
+  // `32em` under an 18px font is 576px; read at the root's 16px it became 512.
+  const page = [
+    decl('maxWidth', '32em'),
+    decl('paddingBottom', '.22em'),
+    decl('marginBottom', '1.5em'),
+    decl('paddingTop', '1rem'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.sizes).toEqual(['.22em', '1.5em', '32em'])
+  const roles = rolesByRule(page, v)
+  expect(
+    page.map((u) => {
+      const o = classify(u, v, roles)
+      return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+    }),
+  ).toEqual([
+    'maxWidth=32em',
+    'paddingBottom=.22em',
+    'marginBottom=1.5em',
+    'paddingTop=4',
+  ])
+})
+
 test('a value a script drives extends its site token; a staggered transition is a brand transition', () => {
   const driven = (property: string, value: string, runtime: string[]) => ({
     ...decl(property, value),
