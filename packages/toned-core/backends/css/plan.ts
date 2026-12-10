@@ -13,6 +13,7 @@ import {
   PSEUDO_ELEMENTS,
   pseudoElementFields,
   pseudoElementSpec,
+  pseudoKeywordMarker,
   pseudoMarker,
   pseudoParameter,
   pseudoPart,
@@ -898,6 +899,12 @@ function lowerPseudoElement(
       throw new Error(
         `Toned CSS: '::${pseudo}' of ${host} sets ${field}, which no token value generates; a pseudo element draws only the fields generate() writes a rule for`,
       )
+    // A keyword in a custom property is that property's own keyword, so it
+    // takes a marker whose rule writes it whole (dom/generate.ts).
+    if (isCssWideKeyword(value)) {
+      classes.add(pseudoKeywordMarker(pseudo, field, String(value)))
+      continue
+    }
     classes.add(pseudoMarker(pseudo, field))
     style[pseudoParameter(pseudo, field)] =
       typeof value === 'string' ? value : serializeCssValue(field, value)

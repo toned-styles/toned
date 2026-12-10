@@ -171,6 +171,74 @@ describe('pseudo-element blocks', () => {
     )
   })
 
+  it('a CSS-wide keyword reaches the pseudo element as itself, not through a parameter', () => {
+    // A keyword in a custom property is the custom property's own keyword:
+    // `--x: inherit` inherits the parent's `--x`, and `var(--x)` then computes
+    // to unset. The keyword gets its own marker, whose rule writes it whole.
+    const kw = defineSystem({
+      id: 'pek',
+      tokens: {
+        content: defineToken({
+          values: ['""'],
+          resolve: (content: string) => ({ content }),
+        }),
+        radius: defineToken({
+          values: [0, 'inherit'] as const,
+          resolve: (radius: unknown) => ({ borderRadius: radius }),
+        }),
+      },
+    })
+    const kwSheet = kw.stylesheet({
+      Root: { radius: 0, '::after': { content: '""', radius: 'inherit' } },
+    } as never)
+    const root = resolveCssPlan(compilePlan(kw, kwSheet, 'web'), kw, {})[
+      'Root'
+    ]!
+    const classes = root.className!.split(' ')
+    expect(classes).toContain('pek--toned-after-border-radius--inherit')
+    expect(classes).not.toContain('pek--toned-after-border-radius')
+    expect(root.style['--pek-toned-after-border-radius']).toBeUndefined()
+    const rule =
+      '.pek--toned-after-border-radius--inherit::after{border-radius:inherit}'
+    expect(generate(kw.system, { id: 'pek' })).toContain(rule)
+    const { css, manifest } = buildStyles(kw, { subset: { sheets: [kwSheet] } })
+    expect(css).toContain(rule)
+    expect(css).not.toContain('--toned-before-border-radius--inherit')
+    // A compiled part keeps the keyword marker on the element.
+    const rendered = createWebRenderer(kw, { manifest }).resolve(kwSheet)
+    expect(rendered['Root']!.className!.split(' ')).toContain(
+      'pek--toned-after-border-radius--inherit',
+    )
+  })
+
+  it('a keyword under a condition on a pseudo element is refused', () => {
+    const kw = defineSystem({
+      id: 'pek2',
+      tokens: {
+        radius: defineToken({
+          values: [0, 'inherit'] as const,
+          resolve: (radius: unknown) => ({ borderRadius: radius }),
+        }),
+      },
+    })
+    expect(() =>
+      resolveCssPlan(
+        compilePlan(
+          kw,
+          kw.stylesheet({
+            Root: {
+              '::after': { radius: 0 },
+              ':hover': { '::after': { radius: 'inherit' } },
+            },
+          } as never),
+          'web',
+        ),
+        kw,
+        {},
+      ),
+    ).toThrow(/sets borderRadius: 'inherit' under a condition/)
+  })
+
   it('a pseudo element inside a pseudo element is refused', () => {
     expect(() =>
       resolveCssPlan(

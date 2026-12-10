@@ -196,6 +196,14 @@ export const pseudoFieldName = (field: string): string =>
 export const pseudoMarker = (pseudo: PseudoElement, field: string): string =>
   `toned-${pseudo}-${pseudoFieldName(field)}`
 
+/** The marker for a field set to a CSS-wide keyword: its rule writes the
+ * keyword itself, since one read through a custom property computes as unset. */
+export const pseudoKeywordMarker = (
+  pseudo: PseudoElement,
+  field: string,
+  keyword: string,
+): string => `${pseudoMarker(pseudo, field)}--${keyword.trim().toLowerCase()}`
+
 export const pseudoParameter = (pseudo: PseudoElement, field: string): string =>
   `--${pseudoMarker(pseudo, field)}`
 

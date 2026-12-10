@@ -1,5 +1,6 @@
 import {
   pseudoElementFields,
+  pseudoKeywordMarker,
   pseudoMarker,
   systemPseudoElements,
 } from '../core/pseudo-elements.ts'
@@ -34,7 +35,7 @@ import {
   atomSlug,
   parseConditionKey,
 } from '../utils/conditions.ts'
-import { serializeCssValue } from '../utils/css-value.ts'
+import { CSS_WIDE_KEYWORDS, serializeCssValue } from '../utils/css-value.ts'
 import { bridgeVarName, camelToKebab } from '../utils/css.ts'
 /**
  * CSS generation utilities.
@@ -691,10 +692,21 @@ export function generate<const S extends TokenStyleDeclaration>(
   // `--toned-<pseudo>-<field>` and the marker class; this rule draws it.
   for (const { name, selector } of systemPseudoElements(declaration))
     for (const field of pseudoElementFields(declaration, !!opts?.id)) {
-      if (opts?.subset && !opts.subset.pseudoElements.has(`${name}:${field}`))
-        continue
-      const marker = pseudoMarker(name, field)
-      styles += `${scope}.${marker}${selector}{${camelToKebab(field)}:var(--${marker})}`
+      const property = camelToKebab(field)
+      if (!opts?.subset || opts.subset.pseudoElements.has(`${name}:${field}`)) {
+        const marker = pseudoMarker(name, field)
+        styles += `${scope}.${marker}${selector}{${property}:var(--${marker})}`
+      }
+      // A CSS-wide keyword is written whole (backends/css/plan.ts).
+      for (const keyword of CSS_WIDE_KEYWORDS) {
+        if (
+          opts?.subset &&
+          !opts.subset.pseudoElements.has(`${name}:${field}:${keyword}`)
+        )
+          continue
+        const marker = pseudoKeywordMarker(name, field, keyword)
+        styles += `${scope}.${marker}${selector}{${property}:${keyword}}`
+      }
     }
 
   // `inherits: false` is load-bearing: an unregistered custom property

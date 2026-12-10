@@ -2,6 +2,7 @@ import type { CompiledPlan, Predicate } from '../core/plan.ts'
 import { pseudoValueFields, splitPseudoPart } from '../core/pseudo-elements.ts'
 import type { TokenStyleDeclaration } from '../types/index.ts'
 import { DEFAULT_ALPHA_STEPS, splitAlphaValue } from '../utils/alpha.ts'
+import { isCssWideKeyword } from '../utils/css-value.ts'
 import { valueClassName } from '../utils/value-class.ts'
 
 /**
@@ -83,6 +84,10 @@ function* planUses(
     if (!config?.values) continue
     const pseudo = splitPseudoPart(operation.origin.part)
     if (pseudo) {
+      // A keyword has its own rule, keyed by it (dom/generate.ts).
+      const keyword = isCssWideKeyword(operation.value)
+        ? `:${String(operation.value).trim().toLowerCase()}`
+        : ''
       for (const field of pseudoValueFields(
         declaration,
         operation.token,
@@ -91,7 +96,7 @@ function* planUses(
       ))
         yield {
           kind: 'pseudo',
-          key: `${pseudo.pseudo}:${field}`,
+          key: `${pseudo.pseudo}:${field}${keyword}`,
           part: pseudo.host,
           label: `'::${pseudo.pseudo}' ${field}`,
         }
