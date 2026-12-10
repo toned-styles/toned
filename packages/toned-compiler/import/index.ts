@@ -1,3 +1,4 @@
+import { brandAnimations } from './animations.ts'
 /**
  * `toned import`: an HTML page and its CSS, as toned sketches.
  *
@@ -234,6 +235,11 @@ export function importPage(options: ImportOptions): ImportResult {
   } = buildSections(page, planned, inline, valueOf)
   notes.push(...foldNotes)
 
+  const motion = brandAnimations({
+    rules,
+    uses: uses.filter((use) => !rootDeclaration.has(use.id)),
+    valueOf,
+  })
   const outcomes = new Map<number, Outcome>()
   for (const [id, reason] of structural)
     outcomes.set(id, { kind: 'structural', reason })
@@ -260,7 +266,10 @@ export function importPage(options: ImportOptions): ImportResult {
       )
       continue
     }
-    outcomes.set(use.id, classify(use, vocab, roles))
+    outcomes.set(
+      use.id,
+      motion.outcomes.get(use.id) ?? classify(use, vocab, roles),
+    )
   }
   if (outcomes.size !== declarations.length)
     throw new Error(
@@ -344,6 +353,7 @@ export function importPage(options: ImportOptions): ImportResult {
       states,
       media,
       [...new Set(uses.flatMap((use) => use.runtime ?? []))].sort(),
+      motion.animations,
     )
   }
 

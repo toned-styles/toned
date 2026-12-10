@@ -407,6 +407,7 @@ export function brandSource(
   states: Record<string, string>,
   media: Record<string, string> = {},
   runtime: string[] = [],
+  animations: Record<string, unknown> = {},
 ): string {
   const durations = { ...vocab.durations }
   if (durations.base === undefined) durations.base = 320
@@ -447,7 +448,7 @@ export function brandSource(
   const body = literal(brand)
     .slice(0, -2)
     .concat(
-      `\n  animations: defineAnimations({}),${
+      `\n  animations: defineAnimations(${literal(animations, '  ')}),${
         Object.keys(media).length ? `\n  media: ${literal(media, '  ')},` : ''
       }${
         Object.keys(states).length

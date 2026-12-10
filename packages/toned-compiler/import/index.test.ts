@@ -18,6 +18,7 @@ body { margin: 0; font: 16px/1.5 system-ui }
 @keyframes rise { from { opacity: 0 } to { opacity: 1 } }
 .ghost { color: red }
 .lift { translate: 0 calc(var(--p) * -4px) }
+.note { animation: rise .6s var(--ease) both }
 `
 
 const html = `<!doctype html><html><head>
@@ -120,6 +121,12 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     "  properties: {\n    float: ['left'],\n    translate: ['0 calc(var(--p) * -4px)'],\n  },",
   )
   expect(files['brand.ts']).toContain("\n  variables: ['--p'],")
+  expect(files['brand.ts']).toContain(
+    "  animations: defineAnimations({\n    rise: {\n      keyframes: {\n        from: {\n          opacity: '0',\n        },\n        to: {\n          opacity: '1',\n        },\n      },\n      duration: 600,\n      easing: 'cubic-bezier(.2,.7,.1,1)',\n      fillMode: 'both',\n      reducedMotion: 'keep',\n    },\n  }),",
+  )
+  expect(
+    report.declarations.find((d) => d.property === 'animation')?.outcome,
+  ).toEqual({ kind: 'token', prop: 'animation', token: 'rise' })
   expect(
     report.declarations.find((d) => d.property === 'float')?.outcome,
   ).toEqual({ kind: 'token', prop: 'float', token: 'left' })
