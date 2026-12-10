@@ -129,3 +129,16 @@ test('against a given vocabulary, values outside tolerance are drift', () => {
     reason: 'length 52px is outside tolerance; nearest 12 at 4px',
   })
 })
+
+test('a 3- or 4-value padding is named side by side', () => {
+  const roles = new Map<number, string | undefined>()
+  const name = (value: string) => {
+    const o = classify(decl('padding', value), vocab, roles)
+    return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+  }
+  expect(name('0 0 64px')).toBe('paddingTop + paddingBottom + paddingX=0 16 0')
+  expect(name('10px 14px 10px 10px')).toBe(
+    'paddingY + paddingRight + paddingLeft=2.5 3 2.5',
+  )
+  expect(name('10px 13px 50% 10px')).toMatch(/^raw: 50% is not a step/)
+})

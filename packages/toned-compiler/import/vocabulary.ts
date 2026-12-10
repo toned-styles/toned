@@ -13,6 +13,7 @@
  */
 import { DEFAULT_TOLERANCE, deltaE, type Rgba } from '@toned/core/nearest'
 import { STEPS } from '@toned/systems/site'
+import { expandPadding } from '@toned/systems/site/sketch'
 
 import { splitList } from './css.ts'
 import {
@@ -672,10 +673,22 @@ export function classify(
       if (hit && within(hit)) return token('contentWidth', hit)
     }
     const parts = words(value)
-    if (
-      parts.length > 2 ||
-      (parts.length === 2 && !property.startsWith('padding'))
-    )
+    if (property === 'padding' && parts.length > 1) {
+      const sides = Object.entries(expandPadding(value))
+      const hits = sides.map(([, side]) => nearestSpace(vocab, side))
+      const lost = sides.find((_, index) => !hits[index])
+      if (lost)
+        return {
+          kind: 'raw',
+          reason: `${lost[1]} is not a step, a fluid clamp, auto or 100%`,
+        }
+      const off = hits.find((hit) => !within(hit!))
+      if (off) return drift('length', off)
+      return token(sides.map(([side]) => SPACE[side]!).join(' + '), {
+        token: hits.map((hit) => hit!.token).join(' '),
+      })
+    }
+    if (parts.length > 1)
       return {
         kind: 'raw',
         reason: `${parts.length}-value ${property} has no token`,
@@ -691,10 +704,6 @@ export function classify(
         'length',
         hits.find((hit) => !within(hit!)),
       )
-    if (parts.length === 2)
-      return token('paddingY + paddingX', {
-        token: `${hits[0]!.token} ${hits[1]!.token}`,
-      })
     return token(SPACE[property]!, hits[0]!)
   }
 
