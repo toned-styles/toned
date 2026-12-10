@@ -82,6 +82,9 @@ export interface PureRenderer<S extends TokenStyleDeclaration> {
   readonly tokens: SystemTheme<S>
   readonly manifest: BuildManifest | undefined
   validate(sheet: object): void
+  /** A resolved part as this renderer's build wrote it: the class of a
+   *  part style the subset build compiled (build/parts.ts), or unchanged. */
+  compilePart(props: ResolvedProps): ResolvedProps
   readonly t: TokenSystem<S>['t']
   resolve<T extends object>(
     sheet: T,
@@ -290,6 +293,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
     tokens,
     manifest,
     validate,
+    compilePart: compiled,
     t: createTokenComposer(
       () => system,
       () => ({

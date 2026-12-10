@@ -1,4 +1,5 @@
 import { resolveCssPlan } from '../backends/css/plan.ts'
+import type { ResolvedProps } from '../backends/index.ts'
 import {
   compileRules,
   foldOperations,
@@ -1284,6 +1285,10 @@ export class Base {
     return output
   }
 
+  private compiledPart(props: ResolvedProps): ResolvedProps {
+    return this.config.compilePart ? this.config.compilePart(props) : props
+  }
+
   private resolveTokens(
     value: ElementStyle,
     part?: string,
@@ -1315,18 +1320,20 @@ export class Base {
               { part },
             )[part] ?? [],
           )
-        : (resolveCssPlan(
-            compileRules(this.ref, this.rules, 'web'),
-            this.ref,
-            this.tokens,
-            facts,
-            {
-              part,
-              useClassName: this.config.useClassName,
-              mediaMode: this.config.mediaMode,
-              pseudoMode: this.config.pseudoMode,
-            },
-          )[part] ?? { style: {} })
+        : this.compiledPart(
+            resolveCssPlan(
+              compileRules(this.ref, this.rules, 'web'),
+              this.ref,
+              this.tokens,
+              facts,
+              {
+                part,
+                useClassName: this.config.useClassName,
+                mediaMode: this.config.mediaMode,
+                pseudoMode: this.config.pseudoMode,
+              },
+            )[part] ?? { style: {} },
+          )
       : portable
         ? resolveTokenStyle(
             this.ref,
