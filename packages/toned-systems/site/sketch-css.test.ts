@@ -5,6 +5,28 @@ import { sketchCss } from './sketch.ts'
 const lines = (css: string) => css.split('\n')
 
 describe('sketchCss', () => {
+  it('writes a supports condition as a feature query, nesting the media inside it', () => {
+    const s = sketchCss(
+      'hero',
+      {
+        Root: {
+          '@scrolled': { '@motion': { display: 'block' } },
+          '@!scrolled': { display: 'none' },
+        },
+      },
+      {
+        media: {
+          scrolled: 'supports (animation-timeline: scroll())',
+          motion: '(prefers-reduced-motion: no-preference)',
+        },
+      },
+    )
+    expect(lines(s.$css)).toEqual([
+      '@supports (animation-timeline: scroll()) { @media (prefers-reduced-motion: no-preference) { .sk-hero-Root { display: block; } } }',
+      '@supports not (animation-timeline: scroll()) { .sk-hero-Root { display: none; } }',
+    ])
+  })
+
   it('gives each part a class and its declarations', () => {
     const s = sketchCss('hero', { Root: { paddingTop: '8px', '--p': 0 } })
     expect(s.Root.className).toBe('sk-hero-Root')

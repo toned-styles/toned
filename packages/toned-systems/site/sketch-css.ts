@@ -3,7 +3,8 @@
  *
  * Sketch styles are raw CSS properties nested under the keys a site system
  * reads: a state alias (`':in'`), a pseudo-element (`'::after'`), a media key
- * (`'@md'`, `'@!can-hover'`, `'@media (…)'`) and a context (`'@within hero:in'`,
+ * (`'@md'`, `'@!can-hover'`, `'@media (…)'`, or a brand key naming a
+ * `supports (…)` feature query) and a context (`'@within hero:in'`,
  * with `$context: 'hero'` on the part that provides it). `sketchCss` resolves
  * each key the way the site system will, so a sketch looks in the browser as
  * its toned port will.
@@ -62,15 +63,19 @@ function stateSelector(name: string, conditions: SketchConditions): string {
   return known === undefined ? `:${name}` : compound(known)
 }
 
-function mediaQuery(key: string, conditions: SketchConditions): string {
-  if (key.startsWith('@media')) return key.replace(/^@media\s*/, '')
+/** The at-rule a media key opens: `@media …`, or `@supports …` for a feature query. */
+function conditionRule(key: string, conditions: SketchConditions): string {
+  if (key.startsWith('@media')) return key
   const negated = key.startsWith('@!')
   const name = key.slice(negated ? 2 : 1)
   const query =
     conditions.media?.[name] ??
     (SITE_MEDIA as Record<string, string>)[name] ??
     name
-  return negated ? `not all and ${query}` : query
+  const feature = /^supports\s+(.*)$/.exec(query)?.[1]
+  if (feature)
+    return negated ? `@supports not ${feature}` : `@supports ${feature}`
+  return negated ? `@media not all and ${query}` : `@media ${query}`
 }
 
 function withinSelector(key: string, conditions: SketchConditions): string {
@@ -116,9 +121,9 @@ function rulesCss(
         ),
       )
     else {
-      const query = mediaQuery(key, conditions)
+      const rule = conditionRule(key, conditions)
       for (const block of rulesCss(selector, inner, conditions))
-        nested.push(`@media ${query} { ${block} }`)
+        nested.push(`${rule} { ${block} }`)
     }
   }
   const own =

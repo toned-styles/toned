@@ -52,7 +52,10 @@ export type MediaPlan =
 /**
  * A brand media key for a query the site keys do not cover, read from the
  * query itself: `(max-width: 640px)` is `max-640`, a min and max width range
- * `641-980`, reduced motion `reduced-motion`, a height `max-height-780`.
+ * `641-980`, reduced motion `reduced-motion` and its absence `motion`, a
+ * height `max-height-780`. A feature query is named for its feature:
+ * `@supports (display: grid)` is `supports-display-grid`, which core toggles
+ * under `@supports`.
  */
 export function mediaName(query: string): string {
   const parts = query.split(/\s+and\s+/i).map((part) => {
@@ -62,6 +65,8 @@ export function mediaName(query: string): string {
     const px = /^(\d+(?:\.\d+)?)px$/.exec(value)?.[1]
     if (name === 'prefers-reduced-motion' && value === 'reduce')
       return 'reduced-motion'
+    if (name === 'prefers-reduced-motion' && value === 'no-preference')
+      return 'motion'
     if (name === 'max-width' && px) return `max-${px}`
     if (name === 'min-width' && px) return `min-${px}`
     if (px) return `${name}-${px}`
@@ -76,6 +81,14 @@ export function mediaKeys(atRules: string[]): MediaPlan {
   const keys: string[] = []
   const added: Record<string, string> = {}
   for (const prelude of atRules) {
+    const feature = /^@supports\s+(.*)$/i.exec(prelude)?.[1]?.trim()
+    if (feature) {
+      const name =
+        `supports-${feature.replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '')}`.toLowerCase()
+      keys.push(`@${name}`)
+      added[name] = `supports ${feature}`
+      continue
+    }
     const match = /^@media\s+(.*)$/i.exec(prelude)
     if (!match) return { reason: `${prelude.split(/\s/)[0]} has no toned form` }
     const query = match[1]!.trim()

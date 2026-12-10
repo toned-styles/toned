@@ -170,7 +170,7 @@ export type SiteBrand<
     animations: unknown
     tokens: unknown
   },
-  Media extends Record<string, `(${string})`>,
+  Media extends Record<string, `(${string})` | `supports (${string})`>,
   States extends Record<string, string>,
   Contexts extends Record<string, ContextDeclaration> = {},
   Variables extends readonly `--${string}`[] = [],
@@ -199,7 +199,11 @@ export type SiteBrand<
   durations: Durations & { base: number }
   /** The result of `defineAnimations`. */
   animations: Animations
-  /** Added to, or replacing, the default sm/md/lg/xl/can-hover queries. */
+  /**
+   * Added to, or replacing, the default sm/md/lg/xl/can-hover queries. A
+   * value may be a feature query, `'supports (animation-timeline: scroll())'`,
+   * which toggles under `@supports`.
+   */
   media?: Media
   /** Added to, or replacing, the default aria and structural states. */
   states?: States
@@ -300,7 +304,8 @@ export function defineSiteSystem<
   const Durations extends Record<string, number>,
   // oxlint-disable-next-line typescript/no-explicit-any -- defineAnimations' result
   const Animations extends { animation: any; animations: any; tokens: any },
-  const Media extends Record<string, `(${string})`> = {},
+  const Media extends Record<string, `(${string})` | `supports (${string})`> =
+    {},
   const States extends Record<string, string> = {},
   const Contexts extends Record<string, ContextDeclaration> = {},
   const Variables extends readonly `--${string}`[] = [],

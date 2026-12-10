@@ -1,4 +1,5 @@
 import { defineAnimations } from '@toned/core'
+import { buildStyles } from '@toned/core/build'
 import { describe, expect, test } from 'vitest'
 
 import { defineSiteSystem, fluid, glass } from './index.ts'
@@ -693,5 +694,37 @@ describe('typing', () => {
       Root: { paddingY: 'enormous' },
     })
     expect(true).toBe(true)
+  })
+})
+
+describe('scroll-driven motion', () => {
+  test('a brand names a feature query and plays an animation on the scroll timeline', () => {
+    const scrolled = defineSiteSystem({
+      ...bare,
+      id: 'scroll-site',
+      media: {
+        scrolled: 'supports (animation-timeline: scroll())',
+        motion: '(prefers-reduced-motion: no-preference)',
+      },
+      animations: defineAnimations({
+        shrink: {
+          keyframes: { to: { transform: 'scale(.93)' } },
+          easing: 'linear',
+          fillMode: 'both',
+          timeline: 'scroll(root)',
+          reducedMotion: 'none',
+        },
+      }),
+    })
+    const sheet = scrolled.stylesheet({
+      Root: {
+        '@scrolled': { '@motion': { animation: 'shrink', range: '0 70svh' } },
+        '@!scrolled': { opacity: 1 },
+      },
+    })
+    expect(sheet).toBeDefined()
+    const { css } = buildStyles(scrolled)
+    expect(css).toContain('@supports (animation-timeline: scroll()) {')
+    expect(css).toContain('animation-timeline:scroll(root);')
   })
 })

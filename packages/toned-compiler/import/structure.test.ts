@@ -97,8 +97,27 @@ test('media keys name the site queries and name the rest for the brand', () => {
       'max-640-max-height-780': '(max-width: 640px) and (max-height: 780px)',
     },
   })
+  // A feature query is a named condition too (core toggles it under
+  // @supports), and nests with the media queries inside it.
   expect(mediaKeys(['@supports (display: grid)'])).toEqual({
-    reason: '@supports has no toned form',
+    keys: ['@supports-display-grid'],
+    added: { 'supports-display-grid': 'supports (display: grid)' },
+  })
+  expect(
+    mediaKeys([
+      '@supports (animation-timeline: scroll())',
+      '@media (prefers-reduced-motion: no-preference)',
+    ]),
+  ).toEqual({
+    keys: ['@supports-animation-timeline-scroll', '@motion'],
+    added: {
+      'supports-animation-timeline-scroll':
+        'supports (animation-timeline: scroll())',
+      motion: '(prefers-reduced-motion: no-preference)',
+    },
+  })
+  expect(mediaKeys(['@layer base'])).toEqual({
+    reason: '@layer has no toned form',
   })
 })
 
@@ -115,10 +134,11 @@ test('rules with no toned form or no element are structural, with a reason', () 
   expect(
     planned.find((rule) => rule.rule.selector === '.hero')?.reason,
   ).toBeUndefined()
-  expect(
-    planned.find((rule) => rule.rule.atRules[0]?.startsWith('@supports'))
-      ?.reason,
-  ).toBe('@supports has no toned form')
+  const supported = planned.find((rule) =>
+    rule.rule.atRules[0]?.startsWith('@supports'),
+  )
+  expect(supported?.reason).toBeUndefined()
+  expect(supported?.media).toEqual(['@supports-display-grid'])
 })
 
 test('a section folds into parts with media, context, state and pseudo keys', () => {
@@ -126,7 +146,7 @@ test('a section folds into parts with media, context, state and pseudo keys', ()
   const [hero] = result.sections
   expect(hero!.name).toBe('hero')
   expect(hero!.styles).toEqual({
-    Root: { padding: '16px' },
+    Root: { padding: '16px', '@supports-display-grid': { display: 'grid' } },
     Title: { color: '#111', '@within js': { opacity: '0' } },
     Btn: {
       color: 'red',
