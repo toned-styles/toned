@@ -17,6 +17,8 @@ test('arguments: page, system, out and the optional flags', () => {
       '--root',
       'r',
       '--exact',
+      '--class-prefix',
+      'hq-',
     ]),
   ).toEqual({
     page: 'p.html',
@@ -25,6 +27,7 @@ test('arguments: page, system, out and the optional flags', () => {
     replace: true,
     root: 'r',
     exact: true,
+    classPrefix: 'hq-',
   })
   expect(() => parseImportArgs(['p.html'])).toThrow(/expected toned import/)
   expect(() => parseImportArgs(['p.html', '--out', 'o', '--x'])).toThrow(

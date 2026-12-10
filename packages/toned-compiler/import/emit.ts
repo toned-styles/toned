@@ -175,6 +175,8 @@ const attributeValue = (value: string) =>
 export interface MarkupOptions {
   /** Class names that structural CSS or a script still reads. */
   keptClasses: ReadonlySet<string>
+  /** A kept class's name in the port: the import's class prefix applied. */
+  className?: (name: string) => string
   stateClasses: ReadonlySet<string>
   /** Collects what the markup drops: inline handlers, external scripts. */
   dropped: { line: number; reason: string }[]
@@ -184,8 +186,14 @@ export interface MarkupOptions {
 export function sectionJsx(
   section: SketchSection,
   options: MarkupOptions,
+  /** The element to render, the section's root unless a component's own. */
+  root: HtmlElement = section.root,
+  /** Elements rendered by their own component: the name to render instead. */
+  extracted: ReadonlyMap<HtmlElement, string> = new Map(),
 ): string {
   const element = (node: HtmlElement, indent: string): string => {
+    const component = node === root ? undefined : extracted.get(node)
+    if (component) return `${indent}<${component} />`
     if (node.tag === 'script') {
       if (attr(node, 'src'))
         options.dropped.push({
@@ -198,7 +206,9 @@ export function sectionJsx(
     const part = section.partOf.get(node)
     const props: string[] = []
     if (part) props.push(`{...s.${part}}`)
-    const kept = classes(node).filter((name) => options.keptClasses.has(name))
+    const kept = classes(node)
+      .filter((name) => options.keptClasses.has(name))
+      .map((name) => options.className?.(name) ?? name)
     if (kept.length)
       props.push(
         part
@@ -277,7 +287,7 @@ export function sectionJsx(
     return lines
   }
 
-  return element(section.root, '    ')
+  return element(root, '    ')
 }
 
 /** Text as a JSX child: plain when it can be, a string expression otherwise. */
@@ -367,19 +377,91 @@ export function componentSource(
   options: MarkupOptions,
 ): string {
   const styles = stylesName(section.name)
+  const main = componentName(section.name)
+  const extracted = componentsOf(section, options, main)
+  const roots = [section.root, ...extracted.keys()]
+  const component = (root: HtmlElement) => [
+    `${root === section.root ? 'export ' : ''}function ${extracted.get(root) ?? main}() {`,
+    `  const s = useStyles(${styles})`,
+    '  return (',
+    sectionJsx(section, options, root, extracted),
+    '  )',
+    '}',
+  ]
   return [
     "import { useStyles } from '@toned/react'",
     '',
     `import { ${styles} } from ${quote(`./${section.name}.styles.ts`)}`,
     '',
-    `export function ${componentName(section.name)}() {`,
-    `  const s = useStyles(${styles})`,
-    '  return (',
-    sectionJsx(section, options),
-    '  )',
-    '}',
+    roots.map((root) => component(root).join('\n')).join('\n\n'),
     '',
   ].join('\n')
+}
+
+/** JSX lines one component renders, before formatting widens them. */
+export const COMPONENT_LINES = 100
+
+/**
+ * The parts of a long section that become components of their own, in
+ * document order: while a component renders more than `COMPONENT_LINES`, its
+ * largest subtree that fits the budget moves into a component, named for its
+ * part, so each stays readable and the page keeps its exact markup.
+ */
+function componentsOf(
+  section: SketchSection,
+  options: MarkupOptions,
+  main: string,
+): Map<HtmlElement, string> {
+  const extracted = new Map<HtmlElement, string>()
+  const names = new Set([main])
+  const size = (root: HtmlElement) =>
+    sectionJsx(section, options, root, extracted).split('\n').length
+  const below = (root: HtmlElement): HtmlElement[] =>
+    root.children.flatMap((child) =>
+      child.type !== 'element' || child.tag === 'script' || extracted.has(child)
+        ? []
+        : [child, ...below(child)],
+    )
+  const name = (node: HtmlElement) => {
+    const part = section.partOf.get(node)
+    const base = part
+      ? part.startsWith(main)
+        ? part
+        : `${main}${part}`
+      : `${main}${componentName(node.tag)}`
+    let unique = base
+    for (let n = 2; names.has(unique); n++) unique = `${base}${n}`
+    names.add(unique)
+    return unique
+  }
+  const fit = (root: HtmlElement) => {
+    while (size(root) > COMPONENT_LINES) {
+      let best: { node: HtmlElement; lines: number } | undefined
+      for (const node of below(root)) {
+        const lines = size(node)
+        if (
+          lines <= COMPONENT_LINES &&
+          lines > 1 &&
+          (!best || lines > best.lines)
+        )
+          best = { node, lines }
+      }
+      if (!best) return
+      extracted.set(best.node, name(best.node))
+    }
+  }
+  fit(section.root)
+  // Document order: a component's own components follow it.
+  const order = [...walkElements(section.root)].filter((node) =>
+    extracted.has(node),
+  )
+  return new Map(order.map((node) => [node, extracted.get(node)!]))
+}
+
+function* walkElements(node: HtmlElement): Generator<HtmlElement> {
+  yield node
+  for (const child of node.children)
+    if (child.type === 'element') yield* walkElements(child)
 }
 
 /** An element's attributes as React props, `class` and `style` aside. */
@@ -496,6 +578,7 @@ export function structuralCss(
   rules: SourceRule[],
   reasons: ReadonlyMap<number, string>,
   dynamic: Dynamic,
+  className: (name: string) => string = (name) => name,
 ): string {
   const lines: string[] = []
   const open: string[] = []
@@ -506,7 +589,7 @@ export function structuralCss(
     const selector =
       rule.kind === 'style'
         ? parseSelectorList(rule.selector)
-            .map((complex) => structuralSelector(complex, dynamic))
+            .map((complex) => structuralSelector(complex, dynamic, className))
             .join(', ')
         : rule.selector
     const why = [...new Set(declarations.map((d) => reasons.get(d.id)!))]

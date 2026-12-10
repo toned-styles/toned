@@ -7,6 +7,8 @@
  * byte. A call that cannot be rewritten safely is listed with its reason.
  */
 
+import { parseSelectorList, stateName } from './selector.ts'
+
 export type ScriptDynamic = {
   /** Every class name a script adds, removes, toggles, replaces or tests. */
   stateClasses: Set<string>
@@ -237,7 +239,28 @@ export const rewriteScript = (
   states: Set<string>,
   firstLine: number,
 ): RewriteResult => {
+  // A class the script's own stylesheet text reads stays a class here: that
+  // text is not read as selectors, so an attribute would leave it unstyled.
+  const own = new Set(unplacedClassMentions(code, states).map((m) => m.name))
+  // A state class in a selector string is its data attribute; the dot goes.
+  let selectors = 0
+  let pre = ''
+  let at = 0
   const unrewritten: Unrewritten[] = []
+  for (const place of classPlaces(code)) {
+    if (!states.has(place.name) || own.has(place.name)) continue
+    if (place.kind === 'markup')
+      unrewritten.push({
+        line: firstLine + lineOf(code, place.start),
+        reason: `state class .${place.name} in markup the script builds; the stylesheet reads [data-${stateName(place.name)}]`,
+      })
+    if (place.kind !== 'selector') continue
+    pre += `${code.slice(at, place.start - 1)}[data-${stateName(place.name)}]`
+    at = place.end
+    selectors++
+  }
+  code = pre + code.slice(at)
+
   const edits: { start: number; end: number; text: string }[] = []
   const list = (index: number, reason: string) =>
     unrewritten.push({ line: firstLine + lineOf(code, index), reason })
@@ -251,11 +274,19 @@ export const rewriteScript = (
     }
     const inStates = literals.filter((name) => states.has(name!))
     if (inStates.length === 0) continue
+    const styled = inStates.find((name) => own.has(name!))
+    if (styled) {
+      list(
+        call.start,
+        `stays a class: the script's own stylesheet reads .${styled}`,
+      )
+      continue
+    }
     if (inStates.length !== literals.length) {
       list(call.start, `mixes state and plain classes: ${call.text}`)
       continue
     }
-    const attr = (name: string) => `'data-${name}'`
+    const attr = (name: string) => `'data-${stateName(name)}'`
     const receiver = call.receiver
     const one = (name: string, force: string) =>
       `${receiver}.toggleAttribute(${attr(name)}, ${force})`
@@ -285,12 +316,22 @@ export const rewriteScript = (
     edits.push({ start: call.start, end: call.end, text })
   }
 
+  // A className write of literal, non-state classes sets what it always did.
   for (const match of code.matchAll(CLASS_NAME)) {
     const start = receiverStart(code, match.index)
-    list(
-      start,
-      `className write: ${code.slice(start, match.index + match[0].length)}`,
+    const from = match.index + match[0].length
+    const stop = code.slice(from).search(/[;\n]/)
+    const value = code.slice(from, stop < 0 ? code.length : from + stop)
+    const strings = [...value.matchAll(/(['"`])((?:\\.|(?!\1).)*)\1/g)]
+    const rest = value.replace(/(['"`])(?:\\.|(?!\1).)*\1/g, '')
+    const chosen = rest.includes('?') ? rest.slice(rest.indexOf('?') + 1) : rest
+    const computed =
+      /[^\s:()]/.test(chosen) || strings.some((m) => m[2]!.includes('${'))
+    const sets = strings.some((m) =>
+      m[2]!.split(/\s+/).some((name) => states.has(name)),
     )
+    if (computed || sets)
+      list(start, `className write: ${code.slice(start, from)}${value}`)
   }
 
   let out = code
@@ -298,5 +339,225 @@ export const rewriteScript = (
     out = out.slice(0, edit.start) + edit.text + out.slice(edit.end)
   }
   unrewritten.sort((a, b) => a.line - b.line)
-  return { code: out, rewritten: edits.length, unrewritten }
+  return { code: out, rewritten: edits.length + selectors, unrewritten }
 }
+
+/**
+ * Elements a selector string can name. A string like `orb.js` or `ring.glb`
+ * parses as a selector too; it names a file, because no element is `orb`.
+ */
+const ELEMENTS = new Set(
+  `a abbr address area article aside audio b blockquote body br button canvas
+caption circle cite code col dd defs details dfn dialog div dl dt ellipse em
+embed fieldset figcaption figure footer form g h1 h2 h3 h4 h5 h6 header hgroup
+hr html i iframe img input ins kbd label legend li line lineargradient link main
+mark menu meter nav noscript object ol optgroup option output p path pattern
+picture polygon polyline pre progress q radialgradient rect s samp section
+select slot small source span stop strong sub summary sup svg symbol table
+tbody td template text textarea tfoot th thead time tr track u ul use var
+video`.split(/\s+/),
+)
+
+type Literal = {
+  start: number
+  end: number
+  text: string
+  /** The text with a template's `${…}` blanked out. */
+  masked: string
+  context: string
+}
+
+/** Each string literal in the code, comments skipped, with the code before it. */
+function literals(code: string): Literal[] {
+  const found: Literal[] = []
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i]!
+    if (c === '/' && code[i + 1] === '/') {
+      const end = code.indexOf('\n', i)
+      i = end < 0 ? code.length : end
+    } else if (c === '/' && code[i + 1] === '*') {
+      const end = code.indexOf('*/', i + 2)
+      i = end < 0 ? code.length : end + 1
+    } else if (c === "'" || c === '"' || c === '`') {
+      const end = skipString(code, i)
+      const raw = code.slice(i + 1, end)
+      found.push({
+        start: i + 1,
+        end,
+        text: raw,
+        // A template's expressions are code: blanked, so offsets still hold.
+        masked: c === '`' ? maskExpressions(raw) : raw,
+        // The statement so far: from its start to the literal.
+        context: code.slice(
+          Math.max(
+            ...[';', '{', '}', '\n'].map((c) => code.lastIndexOf(c, i - 1)),
+          ) + 1,
+          i,
+        ),
+      })
+      i = end
+    }
+  }
+  return found
+}
+
+/** A statement that sets or tests classes: each string in it is a class list. */
+const CLASS_STATEMENT =
+  /\.className\s*\+?=|setAttribute\s*\(\s*['"]class['"]|\.classList\s*\.\s*(?:add|remove|toggle|contains|replace)\s*\(/
+const MARKUP_CLASS_VALUE = /\bclass\s*=\s*(\\?["'])(.*?)\1/g
+const SELECTOR_CLASS = /\.(-?[_a-zA-Z][\w-]*)/g
+
+/** A template tagged as shader source, `/* glsl *\/` or `glsl`: not CSS. */
+const SHADER = /(?:\/\*\s*(?:glsl|wgsl)\s*\*\/|\b(?:glsl|wgsl))\s*$/
+
+/** A literal that is a CSS selector naming at least one class. */
+function isSelector(text: string): boolean {
+  const plain = text.replace(/\$\{[^}]*\}/g, 'x')
+  if (!/\.[_a-zA-Z-]/.test(plain) || /[/\s]{2}|^\s|\s$/.test(plain))
+    return false
+  if (/\/(?![^[]*\])/.test(plain)) return false
+  try {
+    const list = parseSelectorList(plain)
+    return list.every((complex) =>
+      complex.compounds.every((compound) =>
+        compound.simples.every(
+          (simple) => simple.kind !== 'type' || ELEMENTS.has(simple.name),
+        ),
+      ),
+    )
+  } catch {
+    return false
+  }
+}
+
+/** `${…}` in a template's text as spaces, nested braces included. */
+function maskExpressions(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '$' && text[i + 1] === '{') {
+      const end = closing(text, i + 1)
+      const stop = end < 0 ? text.length - 1 : end
+      out += ' '.repeat(stop - i + 1)
+      i = stop
+    } else out += text[i]
+  }
+  return out
+}
+
+type Place = {
+  start: number
+  end: number
+  name: string
+  /** A class list statement, a `class=` value in markup, or a `.name` in a selector. */
+  kind: 'list' | 'markup' | 'selector'
+}
+
+/** Where in the code each class name is read or written. */
+function classPlaces(code: string): Place[] {
+  const places: Place[] = []
+  const tokens = (text: string, offset: number, kind: Place['kind']) => {
+    for (const match of text.matchAll(/[^\s]+/g))
+      if (!/[${}]/.test(match[0]))
+        places.push({
+          start: offset + match.index,
+          end: offset + match.index + match[0].length,
+          name: match[0],
+          kind,
+        })
+  }
+  for (const literal of literals(code)) {
+    if (CLASS_STATEMENT.test(literal.context)) {
+      tokens(literal.text, literal.start, 'list')
+      continue
+    }
+    if (/\bclass\s*=/.test(literal.text)) {
+      for (const match of literal.text.matchAll(MARKUP_CLASS_VALUE))
+        tokens(
+          match[2]!,
+          literal.start +
+            match.index +
+            match[0].indexOf(match[2]!, match[1]!.length),
+          'markup',
+        )
+      continue
+    }
+    if (!isSelector(literal.text)) continue
+    for (const match of literal.masked.matchAll(SELECTOR_CLASS)) {
+      // An attribute's quoted value is not a class.
+      const before = literal.masked.slice(0, match.index)
+      if (
+        (before.match(/\[/g)?.length ?? 0) > (before.match(/\]/g)?.length ?? 0)
+      )
+        continue
+      places.push({
+        start: literal.start + match.index + 1,
+        end: literal.start + match.index + match[0].length,
+        name: match[1]!,
+        kind: 'selector',
+      })
+    }
+  }
+  return places
+}
+
+/**
+ * The class names a script reads or writes: in a selector string, in class
+ * markup it builds, or as a `className` it sets. Prose and comments name none.
+ */
+export const scriptClassReferences = (code: string): Set<string> =>
+  new Set(classPlaces(code).map((place) => place.name))
+
+/**
+ * Each class reference renamed in place; `rename` returns undefined to keep a
+ * name. Everything else in the script is left byte for byte.
+ */
+export function renameScriptClasses(
+  code: string,
+  rename: (name: string) => string | undefined,
+): string {
+  let out = ''
+  let at = 0
+  for (const place of classPlaces(code)) {
+    const name = rename(place.name)
+    if (name === undefined) continue
+    out += code.slice(at, place.start) + name
+    at = place.end
+  }
+  return out + code.slice(at)
+}
+
+/**
+ * Where a script names one of `names` as `.name` in text the import does not
+ * read as a selector, such as a stylesheet it builds: a rename would miss it.
+ * Lines count from 0, like {@link rewriteScript}'s.
+ */
+export function unplacedClassMentions(
+  code: string,
+  names: ReadonlySet<string>,
+): { line: number; name: string }[] {
+  const found: { line: number; name: string }[] = []
+  for (const literal of literals(code)) {
+    if (
+      CLASS_STATEMENT.test(literal.context) ||
+      SHADER.test(literal.context) ||
+      /\bclass\s*=/.test(literal.text) ||
+      isSelector(literal.text)
+    )
+      continue
+    for (const match of literal.masked.matchAll(SELECTOR_CLASS))
+      if (names.has(match[1]!))
+        found.push({
+          line: lineOf(code, literal.start + match.index),
+          name: match[1]!,
+        })
+  }
+  return found
+}
+
+const RELATIVE_IMPORT =
+  /(?:\b(?:import|export)\s*(?:[\w$*{},\s]+?\s*from\s*)?|\bimport\s*\(\s*)(['"])(\.\.?\/[^'"]+)\1/g
+
+/** The relative module specifiers a script imports, statically or dynamically. */
+export const relativeImports = (code: string): string[] => [
+  ...new Set([...code.matchAll(RELATIVE_IMPORT)].map((match) => match[2]!)),
+]

@@ -515,3 +515,118 @@ export const head = {
     "document.querySelector('.nav').toggleAttribute('data-open')",
   )
 })
+
+test('a class prefix: kept classes carry it in markup, structural CSS, effects and the external scripts that read them', () => {
+  const { files, report } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head>
+<style>
+.nav { padding: 8px }
+.nav > .dot { padding: 2px }
+.nav .dot:nth-child(2n + 1) { padding: 4px }
+.orb { padding: 1px }
+</style>
+<script type="module" src="/orb.js"></script>
+</head><body>
+<nav class="nav"><i class="dot"></i><b class="hint">by and now</b></nav>
+<script>
+// a hint, by default
+document.querySelector('.nav').hidden = false
+</script>
+</body></html>`,
+    readAsset: (href) =>
+      href === '/orb.js'
+        ? "el.className = 'orb'\ndocument.querySelector('.dot')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n"
+        : undefined,
+    classPrefix: 'hq-',
+  })
+  expect(files['nav.tsx']).toContain('hq-nav')
+  expect(files['nav.tsx']).toContain('hq-dot')
+  // Prose in a script is not a reference: the hint is styled by tokens alone.
+  expect(files['nav.tsx']).not.toMatch(/\bhint\b/)
+  expect(files['effects.js']).toContain("querySelector('.hq-nav')")
+  expect(files['effects.js']).toContain('// a hint, by default')
+  // The orb is the script's own class, styled by the script and the page's CSS
+  // alike: it keeps its name everywhere. A class in the markup takes the prefix.
+  expect(files['public/orb.js']).toBe(
+    "el.className = 'orb'\ndocument.querySelector('.hq-dot')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n",
+  )
+  // A kept class in text the import cannot read as a selector is listed.
+  expect(report.scripts.unrewritten).toContainEqual({
+    origin: '/orb.js',
+    line: 5,
+    reason:
+      '.dot is named in text the import cannot read as a selector; it keeps its old name there',
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/\.(nav|dot)\b/)
+})
+
+test('a long section is a component of components, each within the line budget', () => {
+  const rows = (n: number) =>
+    Array.from({ length: n }, (_, i) => `<p class="row">r${i}</p>`).join('\n')
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.row { padding: 2px } .col { padding: 4px }</style></head><body>
+<section class="long"><div class="col">${rows(60)}</div><div class="col">${rows(60)}</div><aside class="col">${rows(60)}</aside></section>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const source = files['long.tsx']!
+  const functions = source.split(/\n(?=(?:export )?function )/).slice(1)
+  expect(functions.length).toBeGreaterThan(1)
+  expect(functions[0]).toMatch(/^export function Long\(\)/)
+  for (const body of functions)
+    expect(body.trimEnd().split('\n').length).toBeLessThanOrEqual(110)
+  for (const body of functions.slice(1)) {
+    const name = /^function (\w+)\(\)/.exec(body)![1]!
+    expect(source).toContain(`<${name} />`)
+  }
+  expect(source.match(/<p /g)!.length).toBe(180)
+})
+
+test('a read external script is rewritten like an inline one and served from public/', () => {
+  const { files, report } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head>
+<style>.tab { padding: 8px } .tab.on { padding: 4px }</style>
+<script type="module" src="/tabs.js"></script>
+<script src="/missing.js"></script>
+</head><body><nav><a class="tab">a</a><a class="tab on">b</a></nav></body></html>`,
+    readAsset: (href) =>
+      href === '/tabs.js'
+        ? "for (const t of document.querySelectorAll('.tab'))\n  t.onclick = () => {\n    document.querySelector('.tab.on').classList.remove('on')\n    t.classList.add('on')\n  }\n"
+        : undefined,
+  })
+  expect(files['public/tabs.js']).toBe(
+    "for (const t of document.querySelectorAll('.tab'))\n  t.onclick = () => {\n    document.querySelector('.tab[data-on]').toggleAttribute('data-on', false)\n    t.toggleAttribute('data-on', true)\n  }\n",
+  )
+  expect(report.scripts.unrewritten).toEqual([
+    { origin: '/missing.js', line: 0, reason: 'external script, not read' },
+  ])
+})
+
+test("a script's relative imports are read and rewritten as well", () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head>
+<style>.art { padding: 8px } .art.nogl { padding: 4px }</style>
+<script type="module" src="/fx/main.js"></script>
+</head><body><div class="art">a</div></body></html>`,
+    readAsset: (href) =>
+      ({
+        '/fx/main.js':
+          "import { mount } from './lib/mount.js'\nimport 'https://cdn.example/x.js'\nmount()\n",
+        '/fx/lib/mount.js':
+          "import './fallback.js'\nexport const mount = () => document.querySelector('.art').classList.add('nogl')\n",
+        '/fx/lib/fallback.js':
+          "document.querySelector('.art.nogl')?.remove()\n",
+      })[href],
+  })
+  expect(files['public/fx/main.js']).toBeUndefined()
+  expect(files['public/fx/lib/mount.js']).toBe(
+    "import './fallback.js'\nexport const mount = () => document.querySelector('.art').toggleAttribute('data-nogl', true)\n",
+  )
+  expect(files['public/fx/lib/fallback.js']).toBe(
+    "document.querySelector('.art[data-nogl]')?.remove()\n",
+  )
+})

@@ -38,7 +38,14 @@ import {
   type DeclarationRecord,
   type Report,
 } from './report.ts'
-import { readDynamic, rewriteScript } from './scripts.ts'
+import {
+  readDynamic,
+  relativeImports,
+  renameScriptClasses,
+  rewriteScript,
+  scriptClassReferences,
+  unplacedClassMentions,
+} from './scripts.ts'
 import { expandIs, parseSelectorList } from './selector.ts'
 import {
   buildSections,
@@ -82,6 +89,13 @@ export interface ImportOptions {
    * that must render exactly as the page did; without it, near values merge.
    */
   exact?: boolean
+  /**
+   * A prefix for every class the port keeps: one structural CSS or a script
+   * still reads. The markup, the structural CSS, the effects and each read
+   * external script carry the prefixed name, so a kept class is a marker the
+   * app's own class rules allow, such as `hq-`.
+   */
+  classPrefix?: string
 }
 
 export interface ImportResult {
@@ -162,6 +176,17 @@ export function importPage(options: ImportOptions): ImportResult {
       src: script.src!,
       text: options.readAsset(script.src!),
     }))
+  // A module's relative imports run with it: read, rewritten and served too.
+  for (let i = 0; i < external.length; i++) {
+    const { src, text } = external[i]!
+    if (text === undefined) continue
+    for (const specifier of relativeImports(text)) {
+      const url = new URL(specifier, new URL(src, 'file:///'))
+      const resolved = url.protocol === 'file:' ? url.pathname : url.href
+      if (external.some((script) => script.src === resolved)) continue
+      external.push({ src: resolved, text: options.readAsset(resolved) })
+    }
+  }
   const dynamic = readDynamic([
     ...inlineScripts.map((script) => script.text),
     ...external.flatMap((script) => (script.text ? [script.text] : [])),
@@ -381,21 +406,27 @@ export function importPage(options: ImportOptions): ImportResult {
     }
     return { line: script.line, code: result.code }
   })
+  // A read external script is rewritten the same way; the page serves the
+  // rewrite from public/. Its first line is line 1.
+  const externalCode = new Map<string, string>()
   for (const script of external) {
-    const calls = script.text
-      ? [...script.text.matchAll(/\.classList\s*\.\s*\w+\s*\(/g)].length
-      : undefined
-    unrewritten.push({
-      origin: script.src,
-      line: 0,
-      reason:
-        calls === undefined
-          ? 'external script, not read'
-          : `external script, not rewritten (${calls} classList calls)`,
-    })
+    if (script.text === undefined) {
+      unrewritten.push({
+        origin: script.src,
+        line: 0,
+        reason: 'external script, not read',
+      })
+      continue
+    }
+    const result = rewriteScript(script.text, dynamic.stateClasses, 1)
+    rewritten += result.rewritten
+    for (const item of result.unrewritten)
+      unrewritten.push({ origin: script.src, ...item })
+    externalCode.set(script.src, result.code)
   }
 
   // 7. Markup: classes that structural CSS or scripts still read stay.
+  const files: Record<string, string> = {}
   const keptClasses = new Set<string>()
   for (const rule of rules)
     if (
@@ -406,15 +437,50 @@ export function importPage(options: ImportOptions): ImportResult {
         for (const compound of complex.compounds)
           for (const simple of compound.simples)
             if (simple.kind === 'class') keptClasses.add(simple.name)
-  const allClasses = new Set(scope.flatMap((element) => classes(element)))
-  for (const name of allClasses)
-    if (
-      new RegExp(`[.'"\`\\s]${escapeRegExp(name)}(?![\\w-])`).test(scriptText)
-    )
-      keptClasses.add(name)
+  const references = scriptClassReferences(scriptText)
+  const markupClasses = new Set(scope.flatMap((element) => classes(element)))
+  for (const name of markupClasses)
+    if (references.has(name)) keptClasses.add(name)
   for (const name of dynamic.stateClasses) keptClasses.delete(name)
+  // A state is a data attribute; every other class a script or the CSS reads
+  // carries the prefix wherever it is named.
+  const prefix = options.classPrefix ?? ''
+  // Only a class the markup carries is renamed: a class a script builds and
+  // styles itself keeps its name, in its script and in the page's CSS alike.
+  const marker = (name: string) =>
+    prefix && keptClasses.has(name) && markupClasses.has(name)
+      ? `${prefix}${name}`
+      : undefined
+  const className = (name: string) => marker(name) ?? name
+  if (prefix) {
+    for (const effect of effects)
+      if (effect.code) effect.code = renameScriptClasses(effect.code, marker)
+    for (const [line, code] of inlineHead)
+      inlineHead.set(line, renameScriptClasses(code, marker))
+    const renamed = new Set(
+      [...keptClasses].filter((name) => markupClasses.has(name)),
+    )
+    const unplaced = (origin: string, code: string, firstLine: number) => {
+      for (const { line, name } of unplacedClassMentions(code, renamed))
+        unrewritten.push({
+          origin,
+          line: firstLine + line,
+          reason: `.${name} is named in text the import cannot read as a selector; it keeps its old name there`,
+        })
+    }
+    for (const script of inlineScripts)
+      unplaced(options.page, script.text, script.line)
+    for (const script of external)
+      if (script.text) unplaced(script.src, script.text, 1)
+    for (const [src, code] of externalCode)
+      externalCode.set(src, renameScriptClasses(code, marker))
+  }
+  for (const script of external) {
+    const code = externalCode.get(script.src)
+    if (code !== undefined && code !== script.text)
+      files[`public/${script.src.replace(/^\/+/, '')}`] = code
+  }
 
-  const files: Record<string, string> = {}
   const dropped: { line: number; reason: string }[] = []
   const sketchModule = options.sketchModule ?? '../define.ts'
   for (const section of sections) {
@@ -423,6 +489,7 @@ export function importPage(options: ImportOptions): ImportResult {
     files[`${section.name}.sketch.tsx`] = sketchSource(section, {
       sketchModule,
       keptClasses,
+      className,
       stateClasses: dynamic.stateClasses,
       dropped,
     })
@@ -453,6 +520,7 @@ export function importPage(options: ImportOptions): ImportResult {
       if (!section.only)
         files[`${section.name}.tsx`] = componentSource(section, {
           keptClasses,
+          className,
           stateClasses: dynamic.stateClasses,
           dropped: [],
         })
@@ -460,7 +528,7 @@ export function importPage(options: ImportOptions): ImportResult {
   }
   for (const item of dropped)
     unrewritten.push({ origin: options.page, ...item })
-  files['structural.css'] = structuralCss(rules, structural, dynamic)
+  files['structural.css'] = structuralCss(rules, structural, dynamic, className)
   files['effects.js'] = effectsSource(options.page, effects)
   files['head.ts'] = headSource(
     options.page,
@@ -558,6 +626,3 @@ function rootProperty(property: string, value: string) {
   if ((toPx(value) ?? 0) > 642) return 'maxWidth'
   return property
 }
-
-const escapeRegExp = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

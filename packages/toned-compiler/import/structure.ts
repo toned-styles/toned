@@ -692,12 +692,23 @@ export function buildSections(
 export function structuralSelector(
   selector: ComplexSelector,
   dynamic: Dynamic,
+  className: (name: string) => string = (name) => name,
 ): string {
+  // A class inside :is(), :not(), :has() or :where() is renamed as written.
+  const nested = (text: string) =>
+    text.replace(/\.(-?[_a-zA-Z][\w-]*)/g, (whole, name: string) =>
+      dynamic.stateClasses.has(name) ? whole : `.${className(name)}`,
+    )
   const text = selector.compounds.map((compound, index) => {
     const simples = compound.simples.map((simple) =>
-      simple.kind === 'class' && dynamic.stateClasses.has(simple.name)
-        ? `[data-${stateName(simple.name)}]`
-        : simple.text,
+      simple.kind === 'class'
+        ? dynamic.stateClasses.has(simple.name)
+          ? `[data-${stateName(simple.name)}]`
+          : `.${className(simple.name)}`
+        : simple.kind === 'pseudo-class' &&
+            ['is', 'not', 'has', 'where'].includes(simple.name)
+          ? nested(simple.text)
+          : simple.text,
     )
     const documentLevel = compound.simples.every(
       (simple) =>
