@@ -24,6 +24,7 @@ import {
   type EffectScript,
 } from './emit.ts'
 import { classes, readPage, walk, type HtmlElement } from './html.ts'
+import { brandParameters } from './parameters.ts'
 import {
   mappings,
   reportMarkdown,
@@ -178,10 +179,13 @@ export function importPage(options: ImportOptions): ImportResult {
     ...inlineScripts.map((script) => script.text),
     ...external.map((script) => script.text ?? ''),
   ].join('\n')
+  const scriptVars = new Set<string>()
   for (const match of scriptText.matchAll(
     /setProperty\(\s*(['"`])(--[\w-]+)\1/g,
-  ))
+  )) {
     runtimeVars.add(match[2]!)
+    scriptVars.add(match[2]!)
+  }
   for (const name of runtimeVars) rootVars.delete(name)
 
   // 4. Plan every rule against the sections' markup.
@@ -240,6 +244,10 @@ export function importPage(options: ImportOptions): ImportResult {
     uses: uses.filter((use) => !rootDeclaration.has(use.id)),
     valueOf,
   })
+  const parameters = brandParameters(
+    uses.filter((use) => !rootDeclaration.has(use.id)),
+    scriptVars,
+  )
   const outcomes = new Map<number, Outcome>()
   for (const [id, reason] of structural)
     outcomes.set(id, { kind: 'structural', reason })
@@ -268,7 +276,9 @@ export function importPage(options: ImportOptions): ImportResult {
     }
     outcomes.set(
       use.id,
-      motion.outcomes.get(use.id) ?? classify(use, vocab, roles),
+      motion.outcomes.get(use.id) ??
+        parameters.outcomes.get(use.id) ??
+        classify(use, vocab, roles),
     )
   }
   if (outcomes.size !== declarations.length)
@@ -352,8 +362,11 @@ export function importPage(options: ImportOptions): ImportResult {
       contexts,
       states,
       media,
-      [...new Set(uses.flatMap((use) => use.runtime ?? []))].sort(),
+      [...new Set(uses.flatMap((use) => use.runtime ?? []))]
+        .filter((name) => !(name in parameters.parameters))
+        .sort(),
       motion.animations,
+      parameters.parameters,
     )
   }
 

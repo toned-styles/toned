@@ -19,6 +19,8 @@ body { margin: 0; font: 16px/1.5 system-ui }
 .ghost { color: red }
 .lift { translate: 0 calc(var(--p) * -4px) }
 .note { animation: rise .6s var(--ease) both }
+.lift { --d: 2 }
+.note { animation-delay: calc(var(--d) * 100ms) }
 `
 
 const html = `<!doctype html><html><head>
@@ -118,9 +120,15 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   expect(hero).toContain("'@reduced-motion': {")
   expect(hero).toContain("'reduced-motion': '(prefers-reduced-motion: reduce)'")
   expect(files['brand.ts']).toContain(
-    "  properties: {\n    float: ['left'],\n    translate: ['0 calc(var(--p) * -4px)'],\n  },",
+    "  properties: {\n    animationDelay: ['calc(var(--d) * 100ms)'],\n    float: ['left'],\n    translate: ['0 calc(var(--p) * -4px)'],\n  },",
   )
   expect(files['brand.ts']).toContain("\n  variables: ['--p'],")
+  expect(files['brand.ts']).toContain(
+    "\n  parameters: {\n    '--d': 'number',\n  },",
+  )
+  expect(
+    report.declarations.find((d) => d.property === '--d')?.outcome,
+  ).toEqual({ kind: 'token', prop: '--d', token: '2' })
   expect(files['brand.ts']).toContain(
     "  animations: defineAnimations({\n    rise: {\n      keyframes: {\n        from: {\n          opacity: '0',\n        },\n        to: {\n          opacity: '1',\n        },\n      },\n      duration: 600,\n      easing: 'cubic-bezier(.2,.7,.1,1)',\n      fillMode: 'both',\n      reducedMotion: 'keep',\n    },\n  }),",
   )
