@@ -728,12 +728,18 @@ export function structuralCss(
       const why = pick(rule)
       const declarations = rule.declarations.filter((d) => why?.has(d.id))
       if (!why || !declarations.length) continue
-      const selector =
+      const list =
         rule.kind === 'style'
-          ? parseSelectorList(rule.selector)
-              .map((complex) => structuralSelector(complex, dynamic, className))
-              .join(', ')
-          : rule.selector
+          ? parseSelectorList(rule.selector).map((complex) =>
+              structuralSelector(complex, dynamic, className),
+            )
+          : [rule.selector]
+      // A list that reads :has() is written one rule per selector: for
+      // browsers without :has() the minifier wraps such a list in :is(),
+      // which Chrome cannot file by class and tries against every element.
+      const selectors = list.some((item) => item.includes(':has('))
+        ? list
+        : [list.join(', ')]
       // Consecutive rules share their at-rule blocks: keyframes stay whole.
       let common = 0
       while (common < open.length && open[common] === rule.atRules[common])
@@ -751,12 +757,14 @@ export function structuralCss(
       const apart = transformsApart(declarations.map((d) => d.property))
       lines.push(
         `${indent}/* ${[...new Set(declarations.map((d) => why.get(d.id)!))].join('; ')} (line ${rule.line}) */`,
-        `${indent}${selector} {`,
-        ...declarations.map(
-          (d: SourceDeclaration) =>
-            `${indent}  ${d.property}: ${apart(d.property, value(d))}${d.important ? ' !important' : ''};`,
-        ),
-        `${indent}}`,
+        ...selectors.flatMap((selector) => [
+          `${indent}${selector} {`,
+          ...declarations.map(
+            (d: SourceDeclaration) =>
+              `${indent}  ${d.property}: ${apart(d.property, value(d))}${d.important ? ' !important' : ''};`,
+          ),
+          `${indent}}`,
+        ]),
       )
     }
     while (open.length) {

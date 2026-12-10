@@ -216,6 +216,23 @@ test('structural selectors read state attributes and anchor to the import', () =
   expect(structuralSelector(b!, dynamic)).toBe('[data-js] .x:has(.y)')
 })
 
+test('a state class inside a pseudo-class reads its attribute, and the document stays unanchored', () => {
+  const dynamic = {
+    stateClasses: new Set(['open', 'js']),
+    documentClasses: new Set(['js']),
+    dynamicAttributes: new Set<string>(),
+  }
+  const [a, b] = parseSelectorList(
+    ':root:not(.js):has(#ring:checked) [data-for="band"], .menu:not(.open) .x',
+  )
+  expect(structuralSelector(a!, dynamic)).toBe(
+    ':root:not([data-js]):has(#ring:checked) [data-for="band"]',
+  )
+  expect(structuralSelector(b!, dynamic)).toBe(
+    '.menu:not([data-open]):where([data-toned-import], [data-toned-import] *) .x',
+  )
+})
+
 test('a rule that matches nothing says whether a script builds its subject or nothing uses it', () => {
   const sheet = `
 .toast .msg { color: red }

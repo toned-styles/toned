@@ -187,7 +187,6 @@ export const SITE_MEDIA = {
   'can-hover': '(hover: hover)',
 } as const
 
-/** The states every site has, by alias. */
 /** The vendor pseudo-elements a site part styles, each through `$bridge`. */
 export const SITE_BRIDGES = {
   placeholder: { selector: '::placeholder', properties: ['color'] },
@@ -198,6 +197,7 @@ export const SITE_BRIDGES = {
   },
 } as const
 
+/** The states every site has, by alias. */
 export const SITE_STATES = {
   disabled: ':disabled',
   'enabled-hover': ':enabled:hover',

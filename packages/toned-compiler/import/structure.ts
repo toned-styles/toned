@@ -828,10 +828,13 @@ export function structuralSelector(
   dynamic: Dynamic,
   className: (name: string) => string = (name) => name,
 ): string {
-  // A class inside :is(), :not(), :has() or :where() is renamed as written.
+  // A class inside :is(), :not(), :has() or :where(): a state reads its
+  // attribute as the top level does, and any other class is renamed.
   const nested = (text: string) =>
-    text.replace(/\.(-?[_a-zA-Z][\w-]*)/g, (whole, name: string) =>
-      dynamic.stateClasses.has(name) ? whole : `.${className(name)}`,
+    text.replace(/\.(-?[_a-zA-Z][\w-]*)/g, (_whole, name: string) =>
+      dynamic.stateClasses.has(name)
+        ? `[data-${stateName(name)}]`
+        : `.${className(name)}`,
     )
   const text = selector.compounds.map((compound, index) => {
     const simples = compound.simples.map((simple) =>
@@ -844,13 +847,15 @@ export function structuralSelector(
           ? nested(simple.text)
           : simple.text,
     )
-    const documentLevel = compound.simples.every(
-      (simple) =>
-        (simple.kind === 'type' && ['html', 'body'].includes(simple.name)) ||
-        (simple.kind === 'pseudo-class' && simple.name === 'root') ||
-        (simple.kind === 'class' && dynamic.documentClasses.has(simple.name)) ||
-        simple.kind === 'universal',
-    )
+    // A compound that names the document matches only it, whatever else it
+    // reads (`:root:not(.js):has(…)`); the imported sections sit below it.
+    const documentLevel =
+      compound.simples.some(
+        (simple) =>
+          (simple.kind === 'type' && ['html', 'body'].includes(simple.name)) ||
+          (simple.kind === 'pseudo-class' && simple.name === 'root') ||
+          (simple.kind === 'class' && dynamic.documentClasses.has(simple.name)),
+      ) || compound.simples.every((simple) => simple.kind === 'universal')
     const anchor =
       index === 0 && !documentLevel
         ? ':where([data-toned-import], [data-toned-import] *)'

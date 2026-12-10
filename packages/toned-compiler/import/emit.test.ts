@@ -132,6 +132,37 @@ test('structural CSS keeps the rule, anchored, inside its at-rules', () => {
 `)
 })
 
+test('structural CSS writes a list that reads :has() one rule per selector, so the minifier keeps each one a plain selector', () => {
+  const { rules } = parseStylesheet(
+    `:root:has(#a:checked) .x, :root:has(#b:checked) .y { display: none !important }`,
+    { origin: 'style:0', line: 1 },
+  )
+  const reasons = new Map(
+    rules.flatMap((rule) => rule.declarations).map((d) => [d.id, 'why']),
+  )
+  const css = structuralCss(rules, reasons, dynamic)
+  expect(css).toBe(`/* why (line 1) */
+:root:has(#a:checked) .x {
+  display: none !important;
+}
+:root:has(#b:checked) .y {
+  display: none !important;
+}
+`)
+  // Vite's default CSS targets: a list with :has() would become :is(…), which Chrome cannot file by class.
+  const minified = transform({
+    filename: 'structural.css',
+    code: Buffer.from(css),
+    minify: true,
+    targets: {
+      chrome: 111 << 16,
+      firefox: 114 << 16,
+      safari: (16 << 16) | (4 << 8),
+    },
+  }).code.toString()
+  expect(minified).not.toContain(':is(')
+})
+
 test('effects wrap each inline script in a block', () => {
   expect(
     effectsSource('index.html', [
