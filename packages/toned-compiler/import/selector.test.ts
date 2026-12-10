@@ -1,0 +1,110 @@
+import { expect, test } from 'vitest'
+
+import { parseSelectorList, planSelector, specificity } from './selector.ts'
+
+const dynamic = {
+  stateClasses: new Set(['on', 'scrolled', 'js', 'in']),
+  documentClasses: new Set(['js']),
+  dynamicAttributes: new Set(['aria-current', 'aria-expanded', 'hidden']),
+}
+const plan = (selector: string) =>
+  planSelector(parseSelectorList(selector)[0]!, dynamic)
+
+test('a selector list splits into complex selectors with compounds and combinators', () => {
+  const [a, b] = parseSelectorList('.links a, .nav > .text:hover::before')
+  expect(
+    a!.compounds.map((c) => [c.combinator, c.simples.map((s) => s.text)]),
+  ).toEqual([
+    [null, ['.links']],
+    [' ', ['a']],
+  ])
+  expect(
+    b!.compounds.map((c) => [c.combinator, c.simples.map((s) => s.text)]),
+  ).toEqual([
+    [null, ['.nav']],
+    ['>', ['.text', ':hover', '::before']],
+  ])
+  expect(
+    parseSelectorList('.a:not( .b , .c )')[0]!.compounds[0]!.simples.map(
+      (s) => s.text,
+    ),
+  ).toEqual(['.a', ':not( .b , .c )'])
+})
+
+test('specificity counts ids, classes and types', () => {
+  expect(specificity(parseSelectorList('#a .b:hover p::before')[0]!)).toEqual([
+    1, 2, 2,
+  ])
+  expect(specificity(parseSelectorList(':where(.a) b')[0]!)).toEqual([0, 0, 1])
+  expect(specificity(parseSelectorList('.a:not(.b, #c)')[0]!)).toEqual([
+    1, 1, 0,
+  ])
+})
+
+test('pseudo-classes, state classes and dynamic attributes on the subject become conditions', () => {
+  expect(plan('.btn.line:hover')).toMatchObject({
+    match: '.btn.line',
+    conditions: [':hover'],
+  })
+  expect(plan('.beat.on')).toMatchObject({
+    match: '.beat',
+    conditions: [':on'],
+    states: { on: '[data-on]' },
+  })
+  expect(plan('.dot[aria-current="true"]')).toMatchObject({
+    match: '.dot',
+    conditions: [':aria-current-true'],
+    states: { 'aria-current-true': '[aria-current="true"]' },
+  })
+  expect(plan('.tab[aria-expanded="true"]')).toMatchObject({
+    conditions: [':expanded'],
+    states: {},
+  })
+  expect(plan('.item:nth-child(2)::after')).toMatchObject({
+    match: '.item',
+    conditions: [':nth-child(2)'],
+    pseudoElement: '::after',
+  })
+  expect(plan('a[href="#how"]')).toMatchObject({
+    match: 'a[href="#how"]',
+    conditions: [],
+  })
+  expect(plan('.x:not(.on)')).toMatchObject({
+    match: '.x',
+    conditions: [':not([data-on])'],
+  })
+})
+
+test('descendant state selectors become parent conditions', () => {
+  expect(plan('.js .beat.on')).toMatchObject({
+    match: '.beat',
+    within: ['@within js'],
+    conditions: [':on'],
+    contexts: { js: { root: '[data-js]' } },
+  })
+  expect(plan('.nav.scrolled .links a')).toMatchObject({
+    match: '.nav .links a',
+    within: ['@within nav:scrolled'],
+    contexts: { nav: { states: ['scrolled'] } },
+    states: { scrolled: '[data-scrolled]' },
+  })
+  expect(plan('.card:hover .title')).toMatchObject({
+    match: '.card .title',
+    within: ['@within card:hover'],
+    contexts: { card: { states: ['hover'] } },
+  })
+})
+
+test('what toned cannot express is structural, with a reason', () => {
+  expect(plan('.a + .b').structural).toMatch(/sibling/)
+  expect(plan('.a ~ .b').structural).toMatch(/sibling/)
+  expect(plan('.a:has(img)').structural).toMatch(/:has/)
+  expect(plan('.a:not(.b .c)').structural).toMatch(/:not/)
+  expect(plan('.dark :focus-visible').structural).toMatch(
+    /no element of its own/,
+  )
+  expect(plan('*').structural).toMatch(/document/)
+  expect(plan('body').structural).toMatch(/document/)
+  expect(plan('.list > li:nth-child(2) .x').structural).toMatch(/ancestor/)
+  expect(plan('.a.on.in .b').structural).toMatch(/one state/)
+})
