@@ -196,7 +196,6 @@ describe('a compiled part writes its conditions as native CSS', () => {
     )
     const tint = part('Tint')
     expect(rules(tint)).toContain('color-mix(in oklab, red')
-    expect(rules(tint)).toContain('--nt-toned-alpha-background-color:')
   })
 
   it("writes a condition's alpha colour as its plain value where nothing sets the alpha", () => {
@@ -204,7 +203,20 @@ describe('a compiled part writes its conditions as native CSS', () => {
     expect(rules(glow)).toContain(
       `.${glow}.${glow}:where([data-on]){background-color:blue}`,
     )
-    expect(rules(part('Fade'))).toContain('rgb(from blue')
+    // The base's constant alpha washes the condition's colour too.
+    expect(rules(part('Fade'))).toContain(
+      'color-mix(in oklab, blue 50%, transparent)',
+    )
+  })
+
+  it('writes an alpha colour its part washes by a constant once, as that mix', () => {
+    const tint = part('Tint')
+    const css = rules(tint)
+    expect(css).toContain(
+      `.${tint}.${tint}{background-color:color-mix(in oklab, red 50%, transparent)`,
+    )
+    expect(css).not.toContain('rgb(from')
+    expect(css).not.toContain('--nt-toned-alpha-background-color')
   })
 
   it('numbers the parts in the order its sheets render them, so like rules sit together', () => {

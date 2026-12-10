@@ -222,6 +222,11 @@ function declarationList(body: string): [string, string][] {
 }
 
 const ALPHA = /var\((--[\w-]*toned-alpha-[\w-]+)\s*,/
+const ALPHA_PARAMETER = /^--[\w-]*toned-alpha-/
+const NUMBER = /^(?:\d+\.?\d*|\.\d+)$/
+/** A colour at a fixed alpha, as the scaled forms compute it. */
+const mix = (colour: string, alpha: number) =>
+  `color-mix(in oklab, ${colour} ${+(alpha * 100).toFixed(4)}%, transparent)`
 /** An alpha colour a style writes as one value, scaled by its parameter. */
 const SCALED =
   /^rgb\(from (.+) r g b \/ calc\(alpha \* var\((--[\w-]*toned-alpha-[\w-]+), 1\)\)\)$/
@@ -468,7 +473,9 @@ function unread(style: Record<string, unknown>): string[] {
  * select natively keeps its chain in the base rule. When the part knows
  * every class on its element (it carries them all, or there are none), an
  * alpha colour whose parameter nothing on the element sets computes to its
- * colour, so the rule writes the colour (see carry).
+ * colour, so the rule writes the colour (see carry). One whose parameter the
+ * part sets to a number no condition changes computes to that mix, so the
+ * rule writes the mix once and drops the parameter nothing else reads.
  */
 function partRules(
   style: Style,
@@ -493,21 +500,56 @@ function partRules(
   // A carried atom stood under the inline style, which rolled a field back
   // to it with `revert-layer`; in one rule that keyword would skip it. A
   // field the atom already sets to the same value needs no second write.
-  const atoms = new Map(declarationList(carried))
+  let body = carried
   if (known) {
+    const carriedList = declarationList(carried)
     const set = new Set(
-      [...Object.keys(style), ...atoms.keys()].filter((name) =>
-        name.startsWith('--'),
+      [...Object.keys(style), ...carriedList.map(([name]) => name)].filter(
+        (name) => name.startsWith('--'),
       ),
     )
+    const linked = new Set(links.map((link) => link.field))
+    const constants = new Map<string, number>()
+    for (const [name, value] of [...carriedList, ...Object.entries(base)])
+      if (
+        ALPHA_PARAMETER.test(name) &&
+        !linked.has(name) &&
+        NUMBER.test(String(value).trim())
+      )
+        constants.set(name, Number(value))
     const plain = (value: unknown) => {
       const match = typeof value === 'string' && SCALED.exec(value.trim())
-      return match && !set.has(match[2]!) ? match[1]! : value
+      if (!match) return value
+      const constant = constants.get(match[2]!)
+      if (constant !== undefined) return mix(match[1]!, constant)
+      return set.has(match[2]!) ? value : match[1]!
     }
     for (const [field, value] of Object.entries(base))
       base[field] = plain(value)
     for (const link of links) link.value = plain(link.value) as string
+    // A carried colour's fallbacks stand just before its scaled form.
+    const folded: [string, string][] = []
+    for (const [property, value] of carriedList) {
+      const next = plain(value) as string
+      if (next !== value) while (folded.at(-1)?.[0] === property) folded.pop()
+      folded.push([property, next])
+    }
+    const read = (name: string) =>
+      [
+        ...folded.map(([, value]) => value),
+        ...Object.values(base),
+        ...links.map((link) => link.value),
+      ].some(
+        (value) => typeof value === 'string' && value.includes(`var(${name}`),
+      )
+    const unread = new Set([...constants.keys()].filter((name) => !read(name)))
+    for (const name of unread) delete base[name]
+    body = folded
+      .filter(([name]) => !unread.has(name))
+      .map(([name, value]) => `${name}:${value}`)
+      .join(';')
   }
+  const atoms = new Map(declarationList(body))
   for (const [field, value] of Object.entries(base)) {
     const atom = atoms.get(cssName(field))
     if (
@@ -517,7 +559,7 @@ function partRules(
     )
       delete base[field]
   }
-  let css = `${selector}{${[carried, declarations(base)].filter(Boolean).join(';')}}`
+  let css = `${selector}{${[body, declarations(base)].filter(Boolean).join(';')}}`
   links.sort((a, b) => a.order - b.order)
   const key = (native: Native) => JSON.stringify(native)
   for (let index = 0; index < links.length;) {
