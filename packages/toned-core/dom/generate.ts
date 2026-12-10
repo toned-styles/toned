@@ -142,7 +142,8 @@ export function generate<const S extends TokenStyleDeclaration>(
     /**
      * Write only these token values (`gap_4`), pseudo element fields
      * (`after:content`), state toggles (`hover`, `src-open`) and alpha
-     * washes (`bgColor`: any other colour token is written plain);
+     * washes (`bgColor`: any other colour token is written plain) and
+     * named media toggles (`wide`);
      * `buildStyles({ subset })` collects them from sheets.
      */
     subset?: {
@@ -150,6 +151,7 @@ export function generate<const S extends TokenStyleDeclaration>(
       readonly pseudoElements: ReadonlySet<string>
       readonly states: ReadonlySet<string>
       readonly alphas: ReadonlySet<string>
+      readonly media: ReadonlySet<string>
     }
   },
 ) {
@@ -373,6 +375,7 @@ export function generate<const S extends TokenStyleDeclaration>(
     }
 
     for (const [key, value] of Object.entries(bpValues)) {
+      if (opts?.subset && !opts.subset.media.has(key)) continue
       const varName = `--media-${camelToKebab(key).replace('@', '')}`
 
       // Each condition carries a COMPLEMENT toggle beside the positive one:

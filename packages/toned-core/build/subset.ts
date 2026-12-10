@@ -9,7 +9,8 @@ import { valueClassName } from '../utils/value-class.ts'
  * written as atomic classes (`gap_4`) and the pseudo element fields their
  * blocks set (`after:content`), and the pseudo and declared states whose
  * toggles their condition chains read (`hover`, `open`, `src-open`), and the
- * colour tokens they wash with an alpha (`bgColor` for `'ink/50'`). A subset
+ * colour tokens they wash with an alpha (`bgColor` for `'ink/50'`), and the
+ * named media conditions they read (`wide`). A subset
  * build writes only these, and plain colour rules for every other colour
  * token; the full build writes everything the declaration can produce.
  */
@@ -18,22 +19,30 @@ export interface BuildSubset {
   readonly pseudoElements: readonly string[]
   readonly states: readonly string[]
   readonly alphas: readonly string[]
+  readonly media: readonly string[]
 }
 
 /** One use the plan makes of generated CSS, with the part that makes it. */
 interface Use {
-  readonly kind: 'atom' | 'pseudo' | 'state' | 'alpha'
+  readonly kind: 'atom' | 'pseudo' | 'state' | 'alpha' | 'media'
   readonly key: string
   readonly part: string
   readonly label: string
 }
 
-/** The state names a predicate's toggles are read by (`hover:open` reads both). */
-function* stateNames(predicate: Predicate): Generator<string> {
-  if (predicate.op === 'not') yield* stateNames(predicate.operand)
+/** The state and media toggle names a predicate reads (`hover:open` reads
+ * both states). A fixed-width media fact (`>=600`) has no named toggle. */
+function* toggleNames(
+  predicate: Predicate,
+): Generator<{ kind: 'state' | 'media'; name: string }> {
+  if (predicate.op === 'not') yield* toggleNames(predicate.operand)
   else if (predicate.op === 'atom') {
-    if (predicate.fact.kind === 'state') yield* predicate.fact.name.split(':')
-  } else for (const operand of predicate.operands) yield* stateNames(operand)
+    const fact = predicate.fact
+    if (fact.kind === 'state')
+      for (const name of fact.name.split(':')) yield { kind: 'state', name }
+    else if (fact.kind === 'media' && fact.min === undefined)
+      yield { kind: 'media', name: fact.name }
+  } else for (const operand of predicate.operands) yield* toggleNames(operand)
 }
 
 function* planUses(
@@ -43,15 +52,16 @@ function* planUses(
 ): Generator<Use> {
   for (const operation of [...plan.operations, ...plan.extensions]) {
     const part = operation.origin.part
-    const names = [...stateNames(operation.predicate)]
+    const toggles = [...toggleNames(operation.predicate)]
     // The legacy source grammar reads the nearest source's channel instead.
     const channel = operation.origin.legacyChannel
     if (channel)
-      names.push(
-        `${channel.scope === 'sibling' ? 'sib' : 'src'}-${channel.state}`,
-      )
-    for (const name of names)
-      yield { kind: 'state', key: name, part, label: `state '${name}'` }
+      toggles.push({
+        kind: 'state',
+        name: `${channel.scope === 'sibling' ? 'sib' : 'src'}-${channel.state}`,
+      })
+    for (const { kind, name } of toggles)
+      yield { kind, key: name, part, label: `${kind} '${name}'` }
   }
   for (const operation of plan.operations) {
     const config = (declaration as Record<string, unknown>)[operation.token] as
@@ -112,6 +122,7 @@ export function collectSubset(
     pseudo: new Set<string>(),
     state: new Set<string>(),
     alpha: new Set<string>(),
+    media: new Set<string>(),
   }
   for (const plan of plans)
     for (const use of planUses(declaration, plan, canonicalFields))
@@ -121,6 +132,7 @@ export function collectSubset(
     pseudoElements: Object.freeze([...sets.pseudo].sort()),
     states: Object.freeze([...sets.state].sort()),
     alphas: Object.freeze([...sets.alpha].sort()),
+    media: Object.freeze([...sets.media].sort()),
   })
 }
 
@@ -130,6 +142,7 @@ export interface SubsetSets {
   readonly pseudoElements: ReadonlySet<string>
   readonly states: ReadonlySet<string>
   readonly alphas: ReadonlySet<string>
+  readonly media: ReadonlySet<string>
 }
 
 const known = new WeakMap<BuildSubset, SubsetSets>()
@@ -143,6 +156,7 @@ export function subsetSets(subset: BuildSubset): SubsetSets {
       pseudoElements: new Set(subset.pseudoElements),
       states: new Set(subset.states),
       alphas: new Set(subset.alphas),
+      media: new Set(subset.media),
     }
     known.set(subset, sets)
   }
@@ -166,6 +180,7 @@ export function assertPlanInSubset(
     pseudo: sets.pseudoElements,
     state: sets.states,
     alpha: sets.alphas,
+    media: sets.media,
   }
   for (const use of planUses(declaration, plan, canonicalFields)) {
     if (of[use.kind].has(use.key)) continue

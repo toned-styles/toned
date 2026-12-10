@@ -68,6 +68,7 @@ describe('a subset build', () => {
       pseudoElements: ['after:content'],
       states: ['hover'],
       alphas: [],
+      media: [],
     })
     expect(full.manifest.subset).toBeUndefined()
   })
@@ -265,5 +266,50 @@ describe('a subset build with alpha colours', () => {
         tokens: {},
       }).resolve(other),
     ).toThrow(/alpha.*textColor.*left out/)
+  })
+})
+
+describe('a subset build with media conditions', () => {
+  const sized = defineSystem({
+    id: 'md',
+    tokens: {
+      opacity: defineToken({
+        values: [0, 1],
+        resolve: (opacity: number) => ({ opacity }),
+      }),
+    },
+    conditions: {
+      media: {
+        wide: 600,
+        huge: 1200,
+        motion: '(prefers-reduced-motion: no-preference)',
+      },
+    },
+  })
+  const sheet = sized.stylesheet({
+    Root: { opacity: 0, '@wide': { opacity: 1 } },
+  } as never)
+  const full = buildStyles(sized)
+  const subset = buildStyles(sized, { subset: { sheets: [sheet] } })
+
+  it('writes the toggles of only the media conditions its sheets read', () => {
+    expect(subset.css).toContain('--md-media-wide:')
+    for (const unused of ['--md-media-huge', '--md-media-motion']) {
+      expect(full.css).toContain(unused)
+      expect(subset.css).not.toContain(unused)
+    }
+    expect(subset.manifest.subset?.media).toEqual(['wide'])
+  })
+
+  it('refuses a sheet that reads a media condition the subset left out', () => {
+    const other = sized.stylesheet({
+      Root: { opacity: 0, '@huge': { opacity: 1 } },
+    } as never)
+    expect(() =>
+      createWebRenderer(sized, {
+        manifest: subset.manifest,
+        tokens: {},
+      }).resolve(other),
+    ).toThrow(/media 'huge'.*left out/)
   })
 })
