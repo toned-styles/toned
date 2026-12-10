@@ -162,6 +162,7 @@ export type SiteBrand<
   Steps extends readonly number[] = [],
   Backgrounds extends Record<string, string> = {},
   Transitions extends Record<string, readonly TransitionLayer[]> = {},
+  Rules extends Record<string, `${number}px ${BorderStyle}`> = {},
 > = {
   id: string
   colors: Colors
@@ -228,22 +229,24 @@ export type SiteBrand<
    * an easing takes the brand ease.
    */
   transitions?: Transitions
+  /**
+   * Border rules beyond the 1px solid hairline, by name
+   * (`'px2': '2px solid'`, `'dashed-px1.5': '1.5px dashed'`). Each joins the
+   * `borderWidth`, `borderTopWidth` and `borderBottomWidth` tokens.
+   */
+  rules?: Rules
 }
 
-/** CSS colours every site has beside its brand colours. */
-export const COLOR_KEYWORDS = ['transparent', 'currentColor'] as const
+/** CSS colours every site has beside its brand colours, and `inherit`. */
+export const COLOR_KEYWORDS = [
+  'transparent',
+  'currentColor',
+  'inherit',
+] as const
 /** SVG paints add `none`, which no CSS colour property takes. */
 export const PAINT_KEYWORDS = ['none', ...COLOR_KEYWORDS] as const
 
-/** A 1px solid rule on one side, or on every side, or none. */
-const hairline = (side: 'border' | 'borderTop' | 'borderBottom') =>
-  defineToken({
-    values: ['thin', 'none'],
-    resolve: (value): CSSProperties => ({
-      [`${side}Width`]: value === 'thin' ? '1px' : '0',
-      [`${side}Style`]: value === 'thin' ? 'solid' : 'none',
-    }),
-  })
+type BorderStyle = 'solid' | 'dashed' | 'dotted' | 'double'
 
 const keysOf = <O extends object>(record: O) =>
   Object.keys(record) as (keyof O & string)[]
@@ -270,6 +273,7 @@ export function defineSiteSystem<
   const Steps extends readonly number[] = [],
   const Backgrounds extends Record<string, string> = {},
   const Transitions extends Record<string, readonly TransitionLayer[]> = {},
+  const Rules extends Record<string, `${number}px ${BorderStyle}`> = {},
 >(
   brand: SiteBrand<
     Colors,
@@ -291,7 +295,8 @@ export function defineSiteSystem<
     Parameters,
     Steps,
     Backgrounds,
-    Transitions
+    Transitions,
+    Rules
   >,
 ) {
   type Color = Colors[number]
@@ -325,6 +330,25 @@ export function defineSiteSystem<
         Object.fromEntries(
           fields.map((field) => [field, spaceOf(value as Space)]),
         ),
+    })
+
+  /** A 1px solid rule on one side, or on every side, a brand rule, or none. */
+  const rule = (side: 'border' | 'borderTop' | 'borderBottom') =>
+    defineToken({
+      values: ['thin', 'none', ...keysOf(brand.rules ?? {})] as readonly (
+        | 'thin'
+        | 'none'
+        | (keyof Rules & string)
+      )[],
+      resolve: (value): CSSProperties => {
+        const [width, style] =
+          value === 'thin'
+            ? ['1px', 'solid']
+            : value === 'none'
+              ? ['0', 'none']
+              : brand.rules![value as keyof Rules]!.split(' ')
+        return { [`${side}Width`]: width, [`${side}Style`]: style }
+      },
     })
 
   const paint = <const K extends readonly string[]>(
@@ -362,6 +386,13 @@ export function defineSiteSystem<
     | TransitionGroup
     | `${TransitionGroup}/${keyof Durations & string}`
   )[]
+
+  const radii = { none: '0', ...brand.radii, full: '9999px' } as {
+    none: string
+    full: string
+  } & Radii
+  const corner = (field: keyof CSSProperties) =>
+    record(radii, (r) => ({ [field]: r as string }))
 
   const tokens = {
     // Layout from the base vocabulary.
@@ -495,6 +526,8 @@ export function defineSiteSystem<
     bgColor: paint('backgroundColor', COLOR_KEYWORDS),
     textColor: paint('color', COLOR_KEYWORDS),
     borderColor: paint('borderColor', COLOR_KEYWORDS),
+    borderTopColor: paint('borderTopColor', COLOR_KEYWORDS),
+    borderBottomColor: paint('borderBottomColor', COLOR_KEYWORDS),
     svgFill: paint('fill', PAINT_KEYWORDS),
     svgStroke: paint('stroke', PAINT_KEYWORDS),
     bg: record(
@@ -509,12 +542,16 @@ export function defineSiteSystem<
         backgroundImage: b as string,
       }),
     ),
-    borderWidth: hairline('border'),
-    borderTopWidth: hairline('borderTop'),
-    borderBottomWidth: hairline('borderBottom'),
-    radius: record({ none: '0', ...brand.radii, full: '9999px' }, (r) => ({
+    borderWidth: rule('border'),
+    borderTopWidth: rule('borderTop'),
+    borderBottomWidth: rule('borderBottom'),
+    radius: record({ ...radii, inherit: 'inherit' }, (r) => ({
       borderRadius: r as string,
     })),
+    radiusTopLeft: corner('borderTopLeftRadius'),
+    radiusTopRight: corner('borderTopRightRadius'),
+    radiusBottomRight: corner('borderBottomRightRadius'),
+    radiusBottomLeft: corner('borderBottomLeftRadius'),
     elevation: record({ none: 'none', ...brand.shadows }, (s) => ({
       boxShadow: s as string,
     })),
@@ -525,7 +562,12 @@ export function defineSiteSystem<
       } as { none: Declarations } & Materials,
       (m) => m as Declarations,
     ),
-    typeRole: record(brand.type, (t) => t as unknown as Declarations),
+    typeRole: record(
+      { ...brand.type, inherit: { font: 'inherit' } } as Type & {
+        inherit: CSSProperties
+      },
+      (t) => t as unknown as Declarations,
+    ),
 
     // Motion.
     transition: defineToken({

@@ -207,3 +207,21 @@ test('a gradient becomes a named brand background the sketch names', () => {
     "  transitions: {\n    'opacity-translate': [{\n      property: 'opacity',\n      duration: 300,\n    }, {\n      property: 'translate',\n      duration: 500,\n      delay: 100,\n    }],\n  },",
   )
 })
+
+test('a border wider or other than 1px solid becomes a brand rule', () => {
+  const { files, report } = importPage({
+    page: 'rule.html',
+    html: `<!doctype html><html><head><style>
+.card { border: 2px solid #111; border-top: 1.5px dashed #111 }
+</style></head><body><div class="card"></div></body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(
+    report.declarations.map((d) =>
+      d.outcome.kind === 'token' ? d.outcome.prop : 'raw',
+    ),
+  ).toEqual(['borderWidth + borderColor', 'borderTopWidth + borderTopColor'])
+  expect(files['brand.ts']).toContain(
+    "  rules: {\n    px2: '2px solid',\n    'dashed-px1.5': '1.5px dashed',\n  },",
+  )
+})

@@ -77,6 +77,8 @@ export interface Vocabulary {
    * `defineSiteSystem`'s `transitions`.
    */
   transitions?: Record<string, BrandTransitionLayer[]>
+  /** Border rules beyond the 1px solid hairline: `defineSiteSystem`'s `rules`. */
+  rules?: Record<string, string>
   /** How far a value may sit from its token; zero keeps every value exact. */
   tolerance?: Tolerance
 }
@@ -118,26 +120,37 @@ const siteGroup = (layers: BrandTransitionLayer[]): string | undefined => {
 const sameLayers = (a: BrandTransitionLayer[], b: BrandTransitionLayer[]) =>
   JSON.stringify(a) === JSON.stringify(b)
 
+/** The site system with an empty brand: its token names and shared values. */
+const PROBE = defineSiteSystem({
+  id: 'probe',
+  colors: [],
+  fonts: [],
+  type: {},
+  radii: {},
+  shadows: {},
+  materials: {},
+  widths: {},
+  fluid: {},
+  grids: {},
+  ease: 'ease',
+  durations: { base: 0 },
+  animations: defineAnimations({}),
+})
+
 /** The site system's token names: a brand may not declare these as properties. */
-const SITE_TOKENS: ReadonlySet<string> = new Set(
-  Object.keys(
-    defineSiteSystem({
-      id: 'probe',
-      colors: [],
-      fonts: [],
-      type: {},
-      radii: {},
-      shadows: {},
-      materials: {},
-      widths: {},
-      fluid: {},
-      grids: {},
-      ease: 'ease',
-      durations: { base: 0 },
-      animations: defineAnimations({}),
-    }).tokens,
-  ),
-)
+const SITE_TOKENS: ReadonlySet<string> = new Set(Object.keys(PROBE.tokens))
+
+/** The literal values a site token enumerates, as CSS writes them. */
+const siteValues = (name: string): string[] =>
+  (
+    (
+      PROBE.tokens as unknown as Record<string, { values?: readonly unknown[] }>
+    )[name]?.values ?? []
+  ).flatMap((value) =>
+    typeof value === 'string' || typeof value === 'number'
+      ? [String(value)]
+      : [],
+  )
 
 /** One declaration's value, after root variables are substituted. */
 export interface Use {
@@ -170,6 +183,8 @@ const PAINT: Record<string, string> = {
   backgroundColor: 'bgColor',
   background: 'bgColor',
   borderColor: 'borderColor',
+  borderTopColor: 'borderTopColor',
+  borderBottomColor: 'borderBottomColor',
   fill: 'svgFill',
   stroke: 'svgStroke',
 }
@@ -180,7 +195,7 @@ const BACKGROUNDS: Record<string, string> = {
 }
 const isImage = (value: string) => /gradient\(|url\(/.test(value)
 /** CSS colours every paint takes; SVG paints also take `none`. */
-const COLOR_KEYWORDS = new Set(['transparent', 'currentColor'])
+const COLOR_KEYWORDS = new Set(['transparent', 'currentColor', 'inherit'])
 const SVG_PAINTS = new Set(['fill', 'stroke'])
 
 const BORDERS: Record<string, string> = {
@@ -188,6 +203,34 @@ const BORDERS: Record<string, string> = {
   borderTop: 'borderTopWidth',
   borderBottom: 'borderBottomWidth',
 }
+/** The colour token each border shorthand sets beside its rule. */
+const BORDER_COLORS: Record<string, string> = {
+  border: 'borderColor',
+  borderTop: 'borderTopColor',
+  borderBottom: 'borderBottomColor',
+}
+/** A two-value space property and the site props for its two sides. */
+const PAIRS: Record<string, [string, string]> = {
+  gap: ['rowGap', 'columnGap'],
+  paddingBlock: ['paddingTop', 'paddingBottom'],
+  paddingInline: ['paddingLeft', 'paddingRight'],
+}
+/** A border shorthand's width and style, and its colour as written. */
+const borderParts = (value: string) => {
+  const parts = words(value)
+  return {
+    width: parts.find((part) => toPx(part) !== undefined),
+    style: parts.find((part) => /^(solid|dashed|dotted|double)$/.test(part)),
+    color: parts.find(
+      (part) => COLOR_KEYWORDS.has(part) || measureColor(part) !== undefined,
+    ),
+  }
+}
+/** A border rule's site name: `thin` is 1px solid; others are brand rules. */
+const ruleName = (px: number, style: string) =>
+  px === 1 && style === 'solid'
+    ? 'thin'
+    : `${style === 'solid' ? '' : `${style}-`}px${measuredName(px)}`
 const SPACE: Record<string, string> = {
   padding: 'padding',
   paddingInline: 'paddingX',
@@ -227,73 +270,35 @@ const TYPE_PROPS = new Set([
 
 /** Site keyword props: property to the values the system enumerates. */
 const KEYWORDS: Record<string, readonly string[]> = {
-  display: [
-    'block',
-    'inline',
-    'inline-block',
-    'flex',
-    'inline-flex',
-    'grid',
-    'none',
-  ],
-  position: ['static', 'relative', 'absolute', 'fixed', 'sticky'],
-  overflow: ['hidden', 'auto', 'visible', 'scroll'],
-  overflowX: ['hidden', 'auto', 'visible', 'scroll', 'clip'],
-  overflowY: ['hidden', 'auto', 'visible', 'scroll'],
+  ...Object.fromEntries(
+    [
+      'display',
+      'position',
+      'overflow',
+      'overflowX',
+      'overflowY',
+      'flexWrap',
+      'flexGrow',
+      'flexShrink',
+      'flex',
+      'justifyContent',
+      'justifyItems',
+      'justifySelf',
+      'alignContent',
+      'alignItems',
+      'alignSelf',
+      'placeItems',
+      'placeSelf',
+      'zIndex',
+      'cursor',
+      'pointerEvents',
+      'objectFit',
+      'textAlign',
+      'listStyle',
+    ].map((name) => [name, siteValues(name)]),
+  ),
   flexDirection: ['column', 'column-reverse', 'row', 'row-reverse'],
-  flexWrap: ['wrap', 'wrap-reverse', 'nowrap'],
-  flexGrow: ['0', '1'],
-  flexShrink: ['0', '1'],
-  flex: ['1', 'none'],
-  justifyContent: [
-    'normal',
-    'flex-start',
-    'flex-end',
-    'center',
-    'space-between',
-    'space-around',
-    'space-evenly',
-    'stretch',
-  ],
-  justifyItems: ['flex-start', 'flex-end', 'center', 'stretch'],
-  justifySelf: ['auto', 'flex-start', 'flex-end', 'center', 'stretch'],
-  alignContent: [
-    'normal',
-    'flex-start',
-    'flex-end',
-    'center',
-    'space-between',
-    'space-around',
-    'space-evenly',
-    'baseline',
-    'stretch',
-  ],
-  alignItems: ['flex-start', 'flex-end', 'center', 'baseline', 'stretch'],
-  alignSelf: [
-    'auto',
-    'flex-start',
-    'flex-end',
-    'center',
-    'baseline',
-    'stretch',
-  ],
-  placeItems: ['start', 'end', 'center', 'baseline', 'stretch'],
-  placeSelf: ['auto', 'start', 'end', 'center', 'stretch'],
-  zIndex: ['0', '1', '2', '3', '4', '5', '6', '10', '20', '30', '40', '50'],
-  cursor: [
-    'auto',
-    'default',
-    'pointer',
-    'text',
-    'not-allowed',
-    'grab',
-    'grabbing',
-  ],
-  pointerEvents: ['auto', 'none'],
-  objectFit: ['cover', 'contain', 'fill', 'none'],
-  textAlign: ['left', 'center', 'right'],
   fontStyle: ['italic'],
-  listStyle: ['none'],
 }
 /** Keyword props whose site token takes any string. */
 const FREE = new Set(['aspectRatio', 'objectPosition'])
@@ -497,8 +502,8 @@ export function buildVocabulary(
 
   // Radii.
   const radiusUses = live.flatMap((use) =>
-    use.property === 'borderRadius' && words(use.value).length === 1
-      ? [use.value]
+    use.property === 'borderRadius' && !use.value.includes('/')
+      ? words(use.value).filter((word) => toPx(word) !== 0)
       : [],
   )
   const radii: Record<string, string> = {}
@@ -582,6 +587,17 @@ export function buildVocabulary(
   const rootEase = [...rootVars].find(([name]) => /ease/.test(name))?.[1]
   const ease = rootEase ?? tally(easings)[0]?.[0] ?? 'ease'
 
+  // Border rules beyond the hairline, named by width and style.
+  const rules: Record<string, string> = {}
+  for (const use of live) {
+    if (!BORDERS[use.property]) continue
+    const { width, style } = borderParts(use.value)
+    const px = toPx(width ?? '')
+    if (px === undefined || px === 0 || !style) continue
+    const name = ruleName(px, style)
+    if (name !== 'thin') rules[name] = `${width} ${style}`
+  }
+
   // Transitions no site group fits, named by their properties.
   const transitions: Record<string, BrandTransitionLayer[]> = {}
   for (const [raw] of tally(
@@ -661,6 +677,7 @@ export function buildVocabulary(
     ...(tolerance === T ? {} : { tolerance }),
     ...(backgroundIndex ? { backgrounds } : {}),
     ...(Object.keys(transitions).length ? { transitions } : {}),
+    ...(Object.keys(rules).length ? { rules } : {}),
     colors,
     alphas,
     fonts,
@@ -824,6 +841,11 @@ export function classify(
       kind: 'raw',
       reason: `reads a runtime variable (${use.runtime.join(', ')})`,
     }
+  if (value === 'inherit') {
+    if (PAINT[property]) return token(PAINT[property]!, { token: value })
+    if (property === 'borderRadius') return token('radius', { token: value })
+    if (property === 'font') return token('typeRole', { token: value })
+  }
   if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value))
     return { kind: 'raw', reason: `CSS-wide keyword ${value} has no token` }
 
@@ -866,23 +888,27 @@ export function classify(
   }
 
   if (BORDERS[property]) {
-    const parts = words(value)
     if (value === 'none' || value === '0')
       return token(BORDERS[property]!, { token: 'none' })
-    const width = parts.find((part) => toPx(part) !== undefined)
-    const style = parts.find((part) =>
-      /^(solid|dashed|dotted|double|none)$/.test(part),
-    )
-    const color = parts.find((part) => measureColor(part))
-    if (toPx(width ?? '') !== 1 || style !== 'solid' || !color)
+    const { width, style, color = 'currentColor' } = borderParts(value)
+    const px = toPx(width ?? '1px')
+    if (px === undefined || !style)
       return {
         kind: 'raw',
-        reason: 'only a 1px solid rule in a brand colour has a token',
+        reason: `border ${value} is not a width and a style`,
       }
-    const hit = nearestColor(vocab, color)!
-    return within(hit)
-      ? token(BORDERS[property]!, { token: `thin + borderColor ${hit.token}` })
-      : drift('border colour', hit)
+    const rule = ruleName(px, style)
+    if (rule !== 'thin' && !vocab.rules?.[rule])
+      return { kind: 'raw', reason: `border rule ${rule} is not a brand rule` }
+    const paint = COLOR_KEYWORDS.has(color)
+      ? { token: color, distance: 0, unit: 'ΔE' as const }
+      : nearestColor(vocab, color)
+    if (!paint)
+      return { kind: 'raw', reason: `border colour ${color} is not measurable` }
+    if (!within(paint)) return drift('border colour', paint)
+    return token(`${BORDERS[property]} + ${BORDER_COLORS[property]}`, {
+      token: `${rule} ${paint.token}`,
+    })
   }
 
   if (SPACE[property]) {
@@ -903,6 +929,20 @@ export function classify(
       const off = hits.find((hit) => !within(hit!))
       if (off) return drift('length', off)
       return token(sides.map(([side]) => SPACE[side]!).join(' + '), {
+        token: hits.map((hit) => hit!.token).join(' '),
+      })
+    }
+    const pair = PAIRS[property]
+    if (pair && parts.length === 2) {
+      const hits = parts.map((part) => nearestSpace(vocab, part))
+      if (hits.some((hit) => !hit))
+        return {
+          kind: 'raw',
+          reason: `${value} is not a step, a fluid clamp, auto or 100%`,
+        }
+      const off = hits.find((hit) => !within(hit!))
+      if (off) return drift('length', off)
+      return token(pair.join(' + '), {
         token: hits.map((hit) => hit!.token).join(' '),
       })
     }
@@ -966,8 +1006,26 @@ export function classify(
   if (property === 'borderRadius') {
     if (isFull(value)) return token('radius', { token: 'full' })
     if (toPx(value) === 0) return token('radius', { token: 'none' })
-    if (words(value).length > 1)
-      return { kind: 'raw', reason: 'per-corner radius has no token' }
+    if (value.includes('/'))
+      return { kind: 'raw', reason: 'an elliptical radius has no token' }
+    if (words(value).length > 1) {
+      const [a, b = a, c = a, d = b] = words(value) as [string, ...string[]]
+      const corners = [a, b, c, d].map((corner) =>
+        isFull(corner)
+          ? { token: 'full', distance: 0, unit: 'px' as const }
+          : toPx(corner) === 0
+            ? { token: 'none', distance: 0, unit: 'px' as const }
+            : nearestOf(vocab.radii, toPx, corner),
+      )
+      if (corners.some((hit) => !hit))
+        return { kind: 'raw', reason: `radius ${value} is not measurable` }
+      const off = corners.find((hit) => !within(hit!))
+      if (off) return drift('radius', off)
+      return token(
+        'radiusTopLeft + radiusTopRight + radiusBottomRight + radiusBottomLeft',
+        { token: corners.map((hit) => hit!.token).join(' ') },
+      )
+    }
     const hit = nearestOf(vocab.radii, toPx, value)
     return hit && within(hit) ? token('radius', hit) : drift('radius', hit)
   }
@@ -1068,7 +1126,8 @@ export function classify(
       return KEYWORDS[property].includes(value)
         ? token('flexLayout', { token: value })
         : { kind: 'raw', reason: `${value} is not a flex direction token` }
-    return KEYWORDS[property].includes(value)
+    return KEYWORDS[property].includes(value) ||
+      (property === 'zIndex' && /^-?\d+$/.test(value))
       ? token(property, { token: value })
       : {
           kind: 'raw',

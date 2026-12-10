@@ -28,6 +28,7 @@ const brand = defineSiteSystem({
       { property: 'translate', duration: 800, easing: 'ease', delay: 100 },
     ],
   },
+  rules: { px2: '2px solid', 'dashed-px1.5': '1.5px dashed' },
   backgrounds: {
     glow: 'radial-gradient(closest-side, #fff, transparent)',
   },
@@ -346,6 +347,92 @@ describe('brand transitions', () => {
       transitionDuration: '0s',
       transitionTimingFunction: 'ease',
       transitionDelay: '0s',
+    })
+  })
+})
+
+describe('the CSS vocabulary a page reaches for', () => {
+  test('grid alignment takes start and end; display takes contents', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of [
+      'alignItems',
+      'alignSelf',
+      'justifySelf',
+      'justifyItems',
+      'alignContent',
+    ])
+      expect(values[name]!.values).toEqual(
+        expect.arrayContaining(['start', 'end']),
+      )
+    expect(values.display!.values).toContain('contents')
+    expect(
+      run({
+        alignItems: 'end',
+        alignSelf: 'start',
+        justifySelf: 'end',
+        justifyItems: 'start',
+        alignContent: 'start',
+        display: 'contents',
+      }),
+    ).toEqual({
+      alignItems: 'end',
+      alignSelf: 'start',
+      justifySelf: 'end',
+      justifyItems: 'start',
+      alignContent: 'start',
+      display: 'contents',
+    })
+  })
+
+  test('a layer may sit behind its parent', () => {
+    expect(brand.tokens.zIndex.values).toEqual(expect.arrayContaining([-1, -2]))
+  })
+
+  test('colour, radius and type role may inherit', () => {
+    expect(
+      run({ textColor: 'inherit', radius: 'inherit', typeRole: 'inherit' }),
+    ).toEqual({ color: 'inherit', borderRadius: 'inherit', font: 'inherit' })
+  })
+
+  test('each corner takes its own radius', () => {
+    expect(
+      run({
+        radiusTopLeft: 'none',
+        radiusTopRight: 'sm',
+        radiusBottomRight: 'sm',
+        radiusBottomLeft: 'none',
+      }),
+    ).toEqual({
+      borderTopLeftRadius: '0',
+      borderTopRightRadius: '0.5rem',
+      borderBottomRightRadius: '0.5rem',
+      borderBottomLeftRadius: '0',
+    })
+  })
+
+  test('a brand names its border rules beyond the hairline', () => {
+    expect(brand.tokens.borderWidth.values).toEqual([
+      'thin',
+      'none',
+      'px2',
+      'dashed-px1.5',
+    ])
+    expect(run({ borderWidth: 'dashed-px1.5' })).toMatchObject({
+      borderTopWidth: '1.5px',
+      borderStyle: 'dashed',
+    })
+    expect(
+      run({ borderTopColor: 'ink', borderBottomColor: 'currentColor' }),
+    ).toEqual({
+      borderTopColor: 'var(--color-ink)',
+      borderBottomColor: 'currentColor',
+    })
+    expect(run({ borderTopWidth: 'px2' })).toEqual({
+      borderTopWidth: '2px',
+      borderTopStyle: 'solid',
     })
   })
 })

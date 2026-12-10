@@ -113,7 +113,7 @@ test('every declaration gets a token or a reason', () => {
     'raw: its rule has no measurable font size, so no type role',
     'marginTop=2',
     'display=grid',
-    'raw: display contents is not one of the site values',
+    'display=contents',
     'material=material-1',
   ])
 })
@@ -301,5 +301,48 @@ test('a transition no site group fits becomes a named brand transition, exact pe
     'transition=opacity-2',
     expect.stringMatching(/^transition=opacity(\/.+)?$/),
     'transition=none',
+  ])
+})
+
+test('alignment, layers, inherit, corners, per-axis gaps and rules are tokens', () => {
+  const page = [
+    decl('alignItems', 'end'),
+    decl('justifySelf', 'start'),
+    decl('display', 'contents'),
+    decl('zIndex', '-1'),
+    decl('zIndex', '60'),
+    decl('color', 'inherit'),
+    decl('borderRadius', 'inherit'),
+    decl('font', 'inherit'),
+    decl('borderRadius', '0 3px 3px 0'),
+    decl('borderRadius', '10px 10px 0 0'),
+    decl('gap', '8px 28px'),
+    decl('paddingBlock', '12px 40px'),
+    decl('border', '2px solid #1e1b19'),
+    decl('borderTop', '1.5px dashed rgba(30,27,25,.2)'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.rules).toEqual({ px2: '2px solid', 'dashed-px1.5': '1.5px dashed' })
+  const roles = rolesByRule(page, v)
+  expect(
+    page.map((u) => {
+      const o = classify(u, v, roles)
+      return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+    }),
+  ).toEqual([
+    'alignItems=end',
+    'justifySelf=start',
+    'display=contents',
+    'zIndex=-1',
+    'zIndex=60',
+    'textColor=inherit',
+    'radius=inherit',
+    'typeRole=inherit',
+    'radiusTopLeft + radiusTopRight + radiusBottomRight + radiusBottomLeft=none r3 r3 none',
+    'radiusTopLeft + radiusTopRight + radiusBottomRight + radiusBottomLeft=r10 r10 none none',
+    'rowGap + columnGap=2 7',
+    'paddingTop + paddingBottom=3 10',
+    'borderWidth + borderColor=px2 ink',
+    'borderTopWidth + borderTopColor=dashed-px1.5 ink/20',
   ])
 })
