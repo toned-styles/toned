@@ -1,0 +1,131 @@
+import { expect, test } from 'vitest'
+
+import {
+  buildVocabulary,
+  classify,
+  rolesByRule,
+  type Use,
+} from './vocabulary.ts'
+
+let id = 0
+const use = (property: string, value: string, rule = 0): Use => ({
+  id: id++,
+  property,
+  value,
+  rule,
+})
+
+const root = new Map([
+  ['--ink', '#1e1b19'],
+  ['--paper', '#f6f1ea'],
+  ['--gut', 'clamp(1.25rem, 1rem + 1vw, 2.5rem)'],
+  ['--wrap', '1280px'],
+  ['--ease', 'cubic-bezier(.2,.7,.1,1)'],
+  ['--sans', '"Instrument Sans", system-ui, sans-serif'],
+])
+const uses: Use[] = [
+  use('color', '#1e1b19'),
+  use('color', '#1f1c1a'), // ΔE < 2 from ink
+  use('backgroundColor', 'rgba(30,27,25,.12)'),
+  use('backgroundColor', '#f6f1ea'),
+  use('backgroundColor', '#c0392b'),
+  use('borderColor', '#c0392b'),
+  use('padding', '17px'), // 16px step 4 within 2px
+  use('padding', '0 clamp(1.25rem, 1rem + 1vw, 2.5rem)'),
+  use('gap', '23px'), // 24px within, but 23 is 1px off
+  use('gap', '13px'), // 12 or 14: 1px
+  use('maxWidth', '1280px'),
+  use('borderRadius', '12px'),
+  use('borderRadius', '13px'),
+  use('borderRadius', '999px'),
+  use('boxShadow', '0 10px 30px -10px rgba(0,0,0,.3)'),
+  use('boxShadow', '0 11px 30px -10px rgba(0,0,0,.32)'),
+  use('transition', 'opacity .4s cubic-bezier(.2,.7,.1,1)'),
+  use('transition', 'opacity 420ms cubic-bezier(.2,.7,.1,1)'),
+  use('transition', 'transform .9s ease'),
+  use('fontSize', '2rem', 1),
+  use('lineHeight', '1.1', 1),
+  use('fontFamily', '"Instrument Sans", system-ui, sans-serif', 1),
+  use('lineHeight', '1.4', 2),
+  use('marginTop', '8px'),
+  use('display', 'grid'),
+  use('display', 'contents'),
+  use('backdropFilter', 'blur(18px) saturate(1.4)'),
+]
+const vocab = buildVocabulary(uses, root)
+
+test('clusters each kind into the fewest tokens within tolerance', () => {
+  expect(vocab.colors).toEqual({
+    ink: '#1e1b19',
+    paper: '#f6f1ea',
+    'tone-1': '#c0392b',
+  })
+  expect(vocab.alphas).toEqual([10])
+  expect(vocab.fluid).toEqual({ gut: 'clamp(1.25rem, 1rem + 1vw, 2.5rem)' })
+  expect(vocab.widths).toEqual({ wrap: '1280px' })
+  expect(vocab.radii).toEqual({ r12: '12px' })
+  expect(Object.keys(vocab.shadows)).toEqual(['shadow-1'])
+  expect(vocab.durations).toEqual({ base: 400, d900: 900 })
+  expect(vocab.ease).toBe('cubic-bezier(.2,.7,.1,1)')
+  expect(vocab.fonts).toEqual({
+    sans: '"Instrument Sans", system-ui, sans-serif',
+  })
+  expect(vocab.type).toEqual({
+    'type-1': {
+      fontFamily: '"Instrument Sans", system-ui, sans-serif',
+      fontSize: '2rem',
+      lineHeight: '1.1',
+    },
+  })
+  expect(vocab.materials).toEqual({ 'material-1': 'blur(18px) saturate(1.4)' })
+})
+
+test('every declaration gets a token or a reason', () => {
+  const roles = rolesByRule(uses, vocab)
+  const out = uses.map((u) => {
+    const o = classify(u, vocab, roles)
+    return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+  })
+  expect(out).toEqual([
+    'textColor=ink',
+    'textColor=ink',
+    'bgColor=ink/10',
+    'bgColor=paper',
+    'bgColor=tone-1',
+    'borderColor=tone-1',
+    'padding=4',
+    'paddingY + paddingX=0 gut',
+    'gap=6',
+    'gap=3',
+    'contentWidth=wrap',
+    'radius=r12',
+    'radius=r12',
+    'radius=full',
+    'elevation=shadow-1',
+    'elevation=shadow-1',
+    'transition=opacity',
+    'transition=opacity',
+    'raw: transition easing ease is not the brand ease',
+    'typeRole=type-1',
+    'typeRole=type-1',
+    'typeRole=type-1',
+    'raw: its rule has no measurable font size, so no type role',
+    'raw: the site system spaces with gap, not margin',
+    'display=grid',
+    'raw: display contents is not one of the site values',
+    'material=material-1',
+  ])
+})
+
+test('against a given vocabulary, values outside tolerance are drift', () => {
+  const roles = rolesByRule([], vocab)
+  const drift = classify(use('color', '#3366ff'), vocab, roles)
+  expect(drift.kind).toBe('raw')
+  expect(drift.kind === 'raw' && drift.reason).toMatch(
+    /^colour #3366ff is outside tolerance; nearest \S+ at [\d.]+ ΔE$/,
+  )
+  expect(classify(use('padding', '52px'), vocab, roles)).toEqual({
+    kind: 'raw',
+    reason: 'length 52px is outside tolerance; nearest 12 at 4px',
+  })
+})

@@ -49,6 +49,7 @@
   "dependencies": {
     "@noble/hashes": "2.4.0",
     "@toned/core": "workspace:~",
+    "@toned/systems": "workspace:~",
     "lightningcss": "1.33.0",
     "parse5": "8.0.1",
     "typescript": "~6.0.3",
