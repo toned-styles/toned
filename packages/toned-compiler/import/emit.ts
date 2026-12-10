@@ -215,6 +215,12 @@ export interface MarkupOptions {
   /** A kept class's name in the port: the import's class prefix applied. */
   className?: (name: string) => string
   stateClasses: ReadonlySet<string>
+  /**
+   * The element family a component renders parts with (`<S.Title as="h1">`),
+   * which composes a kept class into the part's own. Unset, parts spread the
+   * sketch's `s` bag.
+   */
+  family?: string
   /** Collects what the markup drops: inline handlers, external scripts. */
   dropped: { line: number; reason: string }[]
 }
@@ -241,17 +247,27 @@ export function sectionJsx(
     }
     if (node.tag === 'style' || node.tag === 'link') return ''
     const part = section.partOf.get(node)
+    // The document's <html> and <body> preview as divs: a sketch renders
+    // inside the studio's page, and the site spreads the parts onto its own.
+    const tag = section.only ? 'div' : node.tag
+    const family = part ? options.family : undefined
     const props: string[] = []
-    if (part) props.push(`{...s.${part}}`)
     const kept = classes(node)
       .filter((name) => options.keptClasses.has(name))
       .map((name) => options.className?.(name) ?? name)
-    if (kept.length)
+      .join(' ')
+    // toned composes a caller's class into the part's own: an element takes
+    // it as a prop, a bag through `with`.
+    if (family) {
+      if (tag !== 'div') props.push(`as="${tag}"`)
+      if (kept) props.push(`className="${kept}"`)
+    } else if (part)
       props.push(
-        part
-          ? `className={\`\${s.${part}.className} ${kept.join(' ')}\`}`
-          : `className="${kept.join(' ')}"`,
+        kept
+          ? `{...s.${part}.with({ className: ${quote(kept)} })}`
+          : `{...s.${part}}`,
       )
+    else if (kept) props.push(`className="${kept}"`)
     for (const name of classes(node))
       if (options.stateClasses.has(name))
         props.push(`data-${stateName(name)}=""`)
@@ -272,27 +288,25 @@ export function sectionJsx(
           : `${prop}=${attributeValue(value)}`,
       )
     }
-    // The document's <html> and <body> preview as divs: a sketch renders
-    // inside the studio's page, and the site spreads the parts onto its own.
-    const tag = section.only ? 'div' : node.tag
-    const open = `<${tag}${props.length ? ` ${props.join(' ')}` : ''}`
+    const name = family ? `${family}.${part}` : tag
+    const open = `<${name}${props.length ? ` ${props.join(' ')}` : ''}`
     if (VOID.has(node.tag)) return `${indent}${open} />`
     const generated = section.generated.get(node)
     const inner = `${indent}  `
     const children: string[] = []
+    const generatedSpan = (generatedPart: string, content: string) =>
+      options.family
+        ? `${inner}<${options.family}.${generatedPart} as="span" aria-hidden="true">${text(content)}</${options.family}.${generatedPart}>`
+        : `${inner}<span {...s.${generatedPart}} aria-hidden="true">${text(content)}</span>`
     if (generated?.before)
-      children.push(
-        `${inner}<span {...s.${generated.before.part}} aria-hidden="true">${text(generated.before.text)}</span>`,
-      )
+      children.push(generatedSpan(generated.before.part, generated.before.text))
     children.push(...childLines(node, inner))
     if (generated?.after)
-      children.push(
-        `${inner}<span {...s.${generated.after.part}} aria-hidden="true">${text(generated.after.text)}</span>`,
-      )
+      children.push(generatedSpan(generated.after.part, generated.after.text))
     if (!children.length) return `${indent}${open} />`
     if (children.length === 1 && !children[0]!.trimStart().startsWith('<'))
-      return `${indent}${open}>${children[0]!.trim()}</${tag}>`
-    return `${indent}${open}>\n${children.join('\n')}\n${indent}</${tag}>`
+      return `${indent}${open}>${children[0]!.trim()}</${name}>`
+    return `${indent}${open}>\n${children.join('\n')}\n${indent}</${name}>`
   }
 
   const childLines = (node: HtmlElement, indent: string): string[] => {
@@ -325,7 +339,7 @@ export function sectionJsx(
     return lines
   }
 
-  return element(root, '    ')
+  return element(root, options.family ? '      ' : '    ')
 }
 
 /** Text as a JSX child: plain when it can be, a string expression otherwise. */
@@ -442,27 +456,34 @@ export function sheetsSource(sections: readonly string[]): string {
   ].join('\n')
 }
 
-/** One section's component: the sketch's markup, spreading its stylesheet. */
+/** The element family each section component renders its parts with. */
+const FAMILY = 'S'
+
+/** One section's component: the sketch's markup as its stylesheet's elements. */
 export function componentSource(
   section: SketchSection,
-  options: MarkupOptions,
+  given: MarkupOptions,
 ): string {
+  const options = { ...given, family: FAMILY }
   const styles = stylesName(section.name)
   const main = componentName(section.name)
   const extracted = componentsOf(section, options, main)
   const roots = [section.root, ...extracted.keys()]
   const component = (root: HtmlElement) => [
     `${root === section.root ? 'export ' : ''}function ${extracted.get(root) ?? main}() {`,
-    `  const s = useStyles(${styles})`,
     '  return (',
+    `    <${FAMILY}>`,
     sectionJsx(section, options, root, extracted),
+    `    </${FAMILY}>`,
     '  )',
     '}',
   ]
   return [
-    "import { useStyles } from '@toned/react'",
+    "import { createElements } from '@toned/react'",
     '',
     `import { ${styles} } from ${quote(`./${section.name}.styles.ts`)}`,
+    '',
+    `const ${FAMILY} = createElements(${styles})`,
     '',
     roots.map((root) => component(root).join('\n')).join('\n\n'),
     '',

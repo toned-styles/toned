@@ -8,7 +8,12 @@ import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 
 import { createElements as runtimeCreateElements } from './create-elements.tsx'
-import { ConfigProvider, createElements, StyleOverrides } from './index.ts'
+import {
+  ConfigProvider,
+  createElements,
+  StyleOverrides,
+  useStyles as useStylesOf,
+} from './index.ts'
 import web from './react-web.ts'
 
 const original = { ...getConfig() }
@@ -494,4 +499,26 @@ test('server output and hydration agree for scoped and standalone parts without 
     if (root) await act(() => root!.unmount())
     host.remove()
   }
+})
+
+test('an element renders the markup of its spread bag, with a caller class composed and its tag from `as`', () => {
+  setConfig({ ...getConfig(), useClassName: true })
+  function Spread() {
+    const s = useStylesOf(sheet)
+    return (
+      <section {...s.Root} className={`${s.Root.className} hook`} data-x="">
+        <h1 {...s.Label}>t</h1>
+      </section>
+    )
+  }
+  function Elements() {
+    return (
+      <S>
+        <S.Root as="section" className="hook" data-x="">
+          <S.Label as="h1">t</S.Label>
+        </S.Root>
+      </S>
+    )
+  }
+  expect(renderToString(<Elements />)).toBe(renderToString(<Spread />))
 })

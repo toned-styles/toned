@@ -196,7 +196,10 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
 - `<section>.styles.ts` and `<section>.tsx` (only with `--system none`): the
   port. The styles file is the sketch's parts as `brand.stylesheet({...})`,
   each raw value replaced by the tokens its outcome names, with the same
-  nesting. The component renders the sketch's markup with `useStyles`. The
+  nesting. The component renders the sketch's markup as the stylesheet's elements
+  (`const S = createElements(heroStyles)`, then `<S.Title as="h1">`); a class
+  a script or structural rule still reads is the element's `className`, which
+  toned composes into the part's own. The
   document section writes only its styles; the app spreads its `Html` and
   `Body` parts on its own `<html>` and `<body>`. A value with no token outcome
   stops the import with its section, part and key.

@@ -471,16 +471,19 @@ export const heroStyles = brand.stylesheet({
   },
 })
 `)
-  expect(files['hero.tsx']).toBe(`import { useStyles } from '@toned/react'
+  expect(files['hero.tsx']).toBe(`import { createElements } from '@toned/react'
 
 import { heroStyles } from './hero.styles.ts'
 
+const S = createElements(heroStyles)
+
 export function Hero() {
-  const s = useStyles(heroStyles)
   return (
-    <section {...s.Root} data-toned-import="">
-      <h1 {...s.Title}>{"Fish & chips"}</h1>
-    </section>
+    <S>
+      <S.Root as="section" data-toned-import="">
+        <S.Title as="h1">{"Fish & chips"}</S.Title>
+      </S.Root>
+    </S>
   )
 }
 `)
@@ -650,7 +653,7 @@ test('a long section is a component of components, each within the line budget',
     const name = /^function (\w+)\(\)/.exec(body)![1]!
     expect(source).toContain(`<${name} />`)
   }
-  expect(source.match(/<p /g)!.length).toBe(180)
+  expect(source.match(/<S\.Row as="p"/g)!.length).toBe(180)
 })
 
 test("an inline script's dynamic import of a served file stays a runtime load; the file is read and rewritten", () => {
@@ -728,7 +731,7 @@ test('the line budget counts tags as the formatter prints them, one attribute pe
   expect(functions.length).toBeGreaterThan(1)
   for (const body of functions)
     expect(body.trimEnd().split('\n').length).toBeLessThanOrEqual(150)
-  expect(printed.match(/<img/g)!.length).toBe(60)
+  expect(printed.match(/as="img"/g)!.length).toBe(60)
 })
 
 test('a read external script is rewritten like an inline one and served from public/', () => {
