@@ -915,3 +915,54 @@ test('an inline element keeps the space at its edge: "$11.99<small> a month</sma
   expect(sketch).toMatch(/<span[^>]*>\{" spaced "\}<\/span>/)
   expect(sketch).toMatch(/<span[^>]*>first<\/span>/)
 })
+
+test('an element a script builds gets every rule its subject matches, below the parts, with root values substituted', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+:root { --ink: #1e1b19; --render: #efebe5 }
+img { display: block; max-width: 100% }
+button { color: inherit; cursor: pointer }
+.stage img { position: absolute; inset: 0 }
+.stage .layer { background: var(--render); opacity: 0 }
+.thumbs button { box-shadow: 0 0 0 2px var(--ink); animation: pop .4s both }
+@keyframes pop { from { opacity: 0; scale: .6 } }
+.thumbs .play { width: 28px }
+.hero { padding: 8px }
+</style></head><body>
+<section class="hero"><div class="stage"><img class="still" src="a.png" alt=""></div>
+<div class="thumbs" id="thumbs"><button type="button">x</button></div></section>
+<script>
+const el = new Image()
+el.className = 'layer'
+document.querySelector('.stage').append(el)
+document.querySelector('#thumbs').innerHTML = '<button type="button"><span class="play"></span></button>'
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css']!
+  const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
+  // The resets and the contextual rule matched markup too: the built elements get them as well.
+  expect(layer).toMatch(/\bimg:where\([^{]*\{[^}]*display: block;[^}]*max-width: 100%;/)
+  expect(layer).toMatch(/\bbutton:where\([^{]*\{[^}]*color: inherit;/)
+  expect(layer).toMatch(/\.stage:where\([^{]*\) img \{[^}]*position: absolute;/)
+  // A rule only built elements match lives in the same layer, in source order.
+  expect(layer.indexOf('.stage:where')).toBeLessThan(layer.indexOf('.layer {'))
+  expect(layer).toMatch(/\.play \{[^}]*width: 28px;/)
+  // Root variables are substituted, as everywhere else the page reads them.
+  expect(css).not.toMatch(/var\(--(ink|render)\)/)
+  expect(layer).toMatch(/\.layer \{[^}]*background: #efebe5;/)
+  expect(layer).toMatch(/box-shadow: 0 0 0 2px #1e1b19;/)
+  // The brand carries \`pop\` under its own name; a copy that plays it finds the keyframes as written.
+  expect(layer).toMatch(/animation-name: pop|animation: pop/)
+  expect(css).toMatch(/@keyframes pop \{/)
+  // A rule whose subject no script builds stays in its part only.
+  expect(css).not.toMatch(/\.hero/)
+  // Nothing a script builds is styled outside the layer.
+  expect(css.replace(/@layer toned-built \{[\s\S]*\n\}/, '')).not.toMatch(/\.layer|\.play|\bimg\b|\bbutton\b/)
+  // The classes the copies read stay on the markup.
+  const hero = files['hero.tsx']!
+  expect(hero).toMatch(/\bstage\b/)
+  expect(hero).toMatch(/\bthumbs\b/)
+})

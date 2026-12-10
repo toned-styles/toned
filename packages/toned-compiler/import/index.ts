@@ -55,6 +55,8 @@ import { expandIs, parseSelectorList } from './selector.ts'
 import {
   buildSections,
   planRules,
+  SCRIPT_BUILT,
+  scriptBuildsSubject,
   structuralReason,
   type PlannedRule,
   type Rules,
@@ -545,6 +547,8 @@ export function emitPage(
     scope,
     structural,
     uses,
+    plannedOf,
+    valueOf,
   } = analysis
   const {
     roles,
@@ -626,6 +630,61 @@ export function emitPage(
       `guarantee 4 broken: ${declarations.length} declarations in, ${outcomes.size} outcomes out`,
     )
 
+  // An element a script builds carries no part, so the rules its subject can
+  // match sit in the built elements' layer: those that match only built
+  // elements, and a copy of each that matched the markup too (a tag reset,
+  // `.stage img`). Below the parts, the markup's elements keep their own.
+  const layered = new Map<number, Map<number, string>>()
+  for (const rule of rules) {
+    if (rule.kind !== 'style') continue
+    const reason = plannedOf.get(rule.id)?.reason
+    const written =
+      reason === SCRIPT_BUILT
+        ? rule.declarations
+            .filter((d) => structural.has(d.id))
+            .map((d) => [d.id, structural.get(d.id)!] as const)
+        : reason === undefined &&
+            scriptBuildsSubject(rule.selector, dynamic.built)
+          ? rule.declarations
+              .filter((d) => !structural.has(d.id) && !rootDeclaration.has(d.id))
+              .map(
+                (d) =>
+                  [
+                    d.id,
+                    'a script builds its subject too; the markup carries this in its parts',
+                  ] as const,
+              )
+          : []
+    if (written.length) layered.set(rule.id, new Map(written))
+  }
+  // The brand names the keyframes it carries; a layered rule plays them as
+  // the page wrote them, so their frames are written beside it.
+  const played = new Set<string>()
+  for (const rule of rules)
+    for (const declaration of rule.declarations)
+      if (
+        layered.get(rule.id)?.has(declaration.id) &&
+        /^animation(-name)?$/.test(declaration.property)
+      )
+        for (const word of valueOf(declaration).split(/[\s,]+/))
+          played.add(word)
+  for (const rule of rules) {
+    const name = rule.atRules
+      .map((at) => /^@(?:-webkit-)?keyframes\s+([\w-]+)/.exec(at)?.[1])
+      .find(Boolean)
+    if (!name || !played.has(name) || layered.has(rule.id)) continue
+    if (rule.declarations.some((d) => structural.has(d.id))) continue
+    layered.set(
+      rule.id,
+      new Map(
+        rule.declarations.map((d) => [
+          d.id,
+          'keyframes an element a script builds plays, as the page wrote them',
+        ]),
+      ),
+    )
+  }
+
   // 6. Scripts: rewritten into one effect, the rest listed.
   const unrewritten: Report['scripts']['unrewritten'] = []
   let rewritten = 0
@@ -675,7 +734,8 @@ export function emitPage(
   for (const rule of rules)
     if (
       rule.kind === 'style' &&
-      rule.declarations.some((d) => structural.has(d.id))
+      (layered.has(rule.id) ||
+        rule.declarations.some((d) => structural.has(d.id)))
     )
       for (const complex of parseSelectorList(rule.selector).flatMap(expandIs))
         for (const compound of complex.compounds)
@@ -807,7 +867,13 @@ export function emitPage(
   }
   for (const item of dropped)
     unrewritten.push({ origin: options.page, ...item })
-  files['structural.css'] = structuralCss(rules, structural, dynamic, className)
+  files['structural.css'] = structuralCss(
+    rules,
+    structural,
+    dynamic,
+    className,
+    { value: valueOf, layered },
+  )
   files['effects.js'] = effectsSource(options.page, effects)
   files['head.ts'] = headSource(
     options.page,

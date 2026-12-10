@@ -688,55 +688,89 @@ export function headSource(
 }
 
 /**
- * The structural stylesheet: each structural declaration under its rule,
- * selectors anchored to the import and reading state attributes.
+ * The structural stylesheet. Rules for elements a script builds sit in one
+ * cascade layer, below every unlayered part: an element the markup holds keeps
+ * its part, and a built element, which carries none, gets the page's own
+ * cascade among those rules. Values read the page's substituted root
+ * variables.
  */
 export function structuralCss(
   rules: SourceRule[],
   reasons: ReadonlyMap<number, string>,
   dynamic: Dynamic,
   className: (name: string) => string = (name) => name,
+  options: {
+    /** A declaration's value as the page reads it. */
+    value?: (declaration: SourceDeclaration) => string
+    /** By rule id: the declarations the built elements' layer writes, with why. */
+    layered?: ReadonlyMap<number, ReadonlyMap<number, string>>
+  } = {},
 ): string {
-  const lines: string[] = []
-  const open: string[] = []
-  const pad = (depth: number) => '  '.repeat(depth)
-  for (const rule of rules) {
-    const declarations = rule.declarations.filter((d) => reasons.has(d.id))
-    if (!declarations.length) continue
-    const selector =
-      rule.kind === 'style'
-        ? parseSelectorList(rule.selector)
-            .map((complex) => structuralSelector(complex, dynamic, className))
-            .join(', ')
-        : rule.selector
-    const why = [...new Set(declarations.map((d) => reasons.get(d.id)!))]
-    // Consecutive rules share their at-rule blocks: keyframes stay whole.
-    let common = 0
-    while (common < open.length && open[common] === rule.atRules[common])
-      common++
-    while (open.length > common) {
+  const value = options.value ?? ((declaration) => declaration.value)
+  const layered = options.layered ?? new Map()
+  const write = (
+    pick: (rule: SourceRule) => ReadonlyMap<number, string> | undefined,
+  ): string[] => {
+    const lines: string[] = []
+    const open: string[] = []
+    const pad = (depth: number) => '  '.repeat(depth)
+    for (const rule of rules) {
+      const why = pick(rule)
+      const declarations = rule.declarations.filter((d) => why?.has(d.id))
+      if (!why || !declarations.length) continue
+      const selector =
+        rule.kind === 'style'
+          ? parseSelectorList(rule.selector)
+              .map((complex) => structuralSelector(complex, dynamic, className))
+              .join(', ')
+          : rule.selector
+      // Consecutive rules share their at-rule blocks: keyframes stay whole.
+      let common = 0
+      while (common < open.length && open[common] === rule.atRules[common])
+        common++
+      while (open.length > common) {
+        open.pop()
+        lines.push(`${pad(open.length)}}`)
+      }
+      if (lines.length) lines.push('')
+      for (const at of rule.atRules.slice(common)) {
+        lines.push(`${pad(open.length)}${at} {`)
+        open.push(at)
+      }
+      const indent = pad(open.length)
+      lines.push(
+        `${indent}/* ${[...new Set(declarations.map((d) => why.get(d.id)!))].join('; ')} (line ${rule.line}) */`,
+        `${indent}${selector} {`,
+        ...declarations.map(
+          (d: SourceDeclaration) =>
+            `${indent}  ${d.property}: ${value(d)}${d.important ? ' !important' : ''};`,
+        ),
+        `${indent}}`,
+      )
+    }
+    while (open.length) {
       open.pop()
       lines.push(`${pad(open.length)}}`)
     }
-    if (lines.length) lines.push('')
-    for (const at of rule.atRules.slice(common)) {
-      lines.push(`${pad(open.length)}${at} {`)
-      open.push(at)
-    }
-    const indent = pad(open.length)
-    lines.push(
-      `${indent}/* ${why.join('; ')} (line ${rule.line}) */`,
-      `${indent}${selector} {`,
-      ...declarations.map(
-        (d: SourceDeclaration) =>
-          `${indent}  ${d.property}: ${d.value}${d.important ? ' !important' : ''};`,
-      ),
-      `${indent}}`,
-    )
+    return lines
   }
-  while (open.length) {
-    open.pop()
-    lines.push(`${pad(open.length)}}`)
+  const rest = write((rule) => {
+    const inLayer = layered.get(rule.id)
+    if (!inLayer) return reasons
+    const own = rule.declarations.filter(
+      (d) => reasons.has(d.id) && !inLayer.has(d.id),
+    )
+    return new Map(own.map((d) => [d.id, reasons.get(d.id)!]))
+  })
+  const built = write((rule) => layered.get(rule.id))
+  const lines = [...rest]
+  if (built.length) {
+    if (lines.length) lines.push('')
+    lines.push(
+      '@layer toned-built {',
+      ...built.map((line) => (line ? `  ${line}` : line)),
+      '}',
+    )
   }
   return `${lines.join('\n')}\n`
 }

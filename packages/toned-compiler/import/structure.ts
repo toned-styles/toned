@@ -130,6 +130,9 @@ export interface PlannedRule {
   applied: Applied[]
 }
 
+/** Why a rule that matches no markup element is kept: a script builds its subject. */
+export const SCRIPT_BUILT = 'matches no element in the markup; a script builds it'
+
 const GLOBAL_REASON: Record<string, string> = {
   keyframes: '@keyframes that no imported animation runs',
   'font-face': '@font-face is global CSS; a brand declares fonts',
@@ -158,6 +161,34 @@ function builtByScript(
       classes.some((name) => built.has(name))
     )
   })
+}
+
+/**
+ * Whether an element a script builds can be the subject of a selector in a
+ * list: its tag, when it names one, and every class of the subject compound
+ * are ones a script writes. A subject with an id is markup's.
+ */
+export function scriptBuildsSubject(
+  selectors: string,
+  built: ReadonlySet<string> | undefined,
+): boolean {
+  if (!built?.size) return false
+  return parseSelectorList(selectors)
+    .flatMap(expandIs)
+    .some((selector) => {
+      const subject = selector.compounds.at(-1)
+      if (!subject) return false
+      let named = false
+      for (const simple of subject.simples) {
+        if (simple.kind === 'id') return false
+        if (simple.kind === 'type' || simple.kind === 'class') {
+          if (!built.has(simple.kind === 'class' ? `.${simple.name}` : simple.name.toLowerCase()))
+            return false
+          named = true
+        }
+      }
+      return named
+    })
 }
 
 /** Plan every rule against the elements in the sections. */
@@ -223,7 +254,7 @@ export function planRules(
       }
     if (planned.applied.every((applied) => !applied.elements.size))
       planned.reason = builtByScript(rule.selector, dynamic.built)
-        ? 'matches no element in the markup; a script builds it'
+        ? SCRIPT_BUILT
         : 'matches no element in the markup, and no script builds it: unused'
     return planned
   })

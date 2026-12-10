@@ -168,6 +168,13 @@ const CLASS_NAME_SET = /\.className\s*=\s*(['"`])([^'"`$]*)\1/g
 const MARKUP_TAG = /<([a-z][a-z0-9-]*)[\s>/]/g
 const CREATE_ELEMENT =
   /createElement(?:NS)?\s*\([^)]*?(['"`])([a-zA-Z][\w-]*)\1\s*\)/g
+/** The element constructors a script can build with: `new Image()` is an img. */
+const CONSTRUCTED: Record<string, string> = {
+  Image: 'img',
+  Audio: 'audio',
+  Option: 'option',
+}
+const CONSTRUCTOR = /\bnew\s+(Image|Audio|Option)\s*\(/g
 
 const DOCUMENT_ALIAS =
   /\b([A-Za-z_$][\w$]*)\s*=\s*document\s*\.\s*(?:documentElement|body)\b/g
@@ -191,6 +198,8 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
     for (const match of code.matchAll(MARKUP_TAG)) dynamic.built.add(match[1]!)
     for (const match of code.matchAll(CREATE_ELEMENT))
       dynamic.built.add(match[2]!.toLowerCase())
+    for (const match of code.matchAll(CONSTRUCTOR))
+      dynamic.built.add(CONSTRUCTED[match[1]!]!)
     const aliases = new Set(
       [...code.matchAll(DOCUMENT_ALIAS)].map((match) => match[1]!),
     )
