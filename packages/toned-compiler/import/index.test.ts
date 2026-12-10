@@ -1608,6 +1608,26 @@ if (document.querySelector('.box').classList.contains('box')) document.body.data
   expect(grain).not.toContain('hq-box')
 })
 
+test('a class prefix leaves a string a script stores as data as it is, though it spells a class', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.duo[data-front="ios"] .ios { z-index: 2 }
+.duo[data-front="and"] .and { z-index: 2 }
+</style></head><body>
+<section class="hero"><div class="duo" data-front="ios"><figure class="ph ios"></figure><figure class="ph and"></figure></div></section>
+<script>
+const duo = document.querySelector('.duo')
+duo.querySelectorAll('.ph').forEach(p => p.addEventListener('click', () => { duo.dataset.front = p.classList.contains('ios') ? 'ios' : 'and' }))
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+    classPrefix: 'hq-',
+  })
+  expect(files['effects.js']).toContain('duo.dataset.front = ')
+  expect(files['effects.js']).toMatch(/\? 'ios' : 'and'/)
+})
+
 test('a script that styles the names it writes into a built part keeps them beside the part class', () => {
   const { files } = importPage({
     page: 'index.html',

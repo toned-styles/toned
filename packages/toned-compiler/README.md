@@ -252,7 +252,10 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   stays beside the part's class as it is. A name a script writes and styles
   itself, in a stylesheet it injects, is that script's own: a class prefix
   leaves it as it is there, though the markup carries the same name, and the
-  import reads none of that script's mentions of it as the page's class. An element a script makes and gives only
+  import reads none of that script's mentions of it as the page's class. A
+  string read after a class list call has closed is data, not a class: a
+  prefix leaves `duo.dataset.front = p.classList.contains('ios') ? 'ios' :
+'and'` storing `ios` and `and`. An element a script makes and gives only
   state classes (`ni = new Image(); ni.className = 'out'`) is the part of
   its tag: the script makes it as
   `Object.assign(new Image(), { className: tonedBuilt('<img>') })` and sets

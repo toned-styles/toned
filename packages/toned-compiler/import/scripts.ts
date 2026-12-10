@@ -1149,6 +1149,23 @@ function literals(code: string): Literal[] {
 /** A statement that sets or tests classes: each string in it is a class list. */
 const CLASS_STATEMENT =
   /\.className\s*\+?=|setAttribute\s*\(\s*['"]class['"]|\.classList\s*\.\s*(?:add|remove|toggle|contains|replace)\s*\(/
+/**
+ * Whether a literal with this statement before it is a class value: the
+ * value a `className` assignment gives, or an argument of a class list call
+ * still open at the literal. A string after a call that has closed
+ * (`el.dataset.front = p.classList.contains('ios') ? 'ios' : 'and'`) is data.
+ */
+function inClassStatement(context: string): boolean {
+  const matches = [...context.matchAll(new RegExp(CLASS_STATEMENT, 'g'))]
+  const last = matches.at(-1)
+  if (!last) return false
+  if (!last[0].endsWith('(')) return true
+  let depth = 1
+  for (const c of context.slice(last.index + last[0].length))
+    if (c === '(') depth++
+    else if (c === ')' && --depth === 0) return false
+  return true
+}
 const MARKUP_CLASS_VALUE = /\bclass\s*=\s*(\\?["'])(.*?)\1/g
 const SELECTOR_CLASS = /\.(-?[_a-zA-Z][\w-]*)/g
 
@@ -1211,7 +1228,7 @@ function classPlaces(code: string): Place[] {
         })
   }
   for (const literal of literals(code)) {
-    if (CLASS_STATEMENT.test(literal.context)) {
+    if (inClassStatement(literal.context)) {
       tokens(literal.text, literal.start, 'list')
       continue
     }
@@ -1657,7 +1674,7 @@ export function unplacedClassMentions(
   const found: { line: number; name: string }[] = []
   for (const literal of literals(code)) {
     if (
-      CLASS_STATEMENT.test(literal.context) ||
+      inClassStatement(literal.context) ||
       SHADER.test(literal.context) ||
       /\bclass\s*=/.test(literal.text) ||
       isSelector(literal.text)
