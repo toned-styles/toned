@@ -239,7 +239,12 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   `<Built />` renders `<BuiltParts>` from `@toned/react`, which publishes each
   part's class, and the effects write `tonedBuilt('fill')` where the class
   value was. A class a rule of the built layer still reads is written beside
-  it.
+  it. A tag without a class in markup a script builds is a part too, keyed
+  `<li>`: the effects write `class="' + tonedBuilt('<li>') + '"` into every
+  such tag. The tag stays in the built layer when the script also makes one
+  with `createElement` or a constructor, writes it where the import cannot
+  follow, or an expression in its attributes may write a class. An element
+  no rule styles is no part, and keeps its class as written.
 - `page.tsx`: the page's sections in body order, inside the page's own
   `<main>`, after `<Built />` when scripts build parts.
 - `head.ts`: the head as data in a router's head shape: `<html>` and `<body>`

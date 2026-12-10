@@ -31,7 +31,7 @@ import {
   stylesSource,
   builtSource,
 } from './emit.ts'
-import { classes, readPage, walk, type HtmlElement } from './html.ts'
+import { attr, classes, readPage, walk, type HtmlElement } from './html.ts'
 import { mergeSectionPlans } from './merge.ts'
 import { brandParameters } from './parameters.ts'
 import {
@@ -54,6 +54,7 @@ import {
   builtClassValues,
   scriptSelectedClasses,
   writeBuiltClasses,
+  unsureBuiltTags,
   scriptClassReferences,
   scriptSelectorClasses,
   unplacedClassMentions,
@@ -61,6 +62,7 @@ import {
 import { expandIs, parseSelectorList, type Dynamic } from './selector.ts'
 import {
   anchoredBuilt,
+  looseBuiltTags,
   buildSections,
   planBuilt,
   planRules,
@@ -539,12 +541,21 @@ function builtParts(
       script.text ? [...scriptSelectedClasses(script.text)] : [],
     ),
   )
+  // A tag without a class is keyed `<tag>`: the script writes a class into
+  // every such tag, so each must be one the import can write and place.
+  for (const script of [...inlineScripts, ...external])
+    if (script.text)
+      for (const tag of unsureBuiltTags(script.text)) fixed.add(tag)
+  for (const tag of looseBuiltTags(dynamic, page.root)) fixed.add(tag)
   const parted = new Map<HtmlElement, string>()
   for (const element of anchoredBuilt(dynamic, page.root)) {
     const names = classes(element)
-    const key = names.join(' ')
+    const key =
+      attr(element, 'class') === undefined
+        ? `<${element.tag}>`
+        : names.join(' ')
     if (
-      !names.length ||
+      !key ||
       !rewritable.has(key) ||
       fixed.has(key) ||
       names.some((name) => read.has(name) || dynamic.stateClasses.has(name))

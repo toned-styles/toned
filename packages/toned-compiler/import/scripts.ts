@@ -1212,6 +1212,50 @@ type ClassValue = {
   value: string
   /** The quote of the literal holding it. */
   quote: string
+  /**
+   * A tag that has no class: `value` is `<tag>`, and the class is written
+   * after the tag name (`start`). `unsure` when the tag is not whole in its
+   * literal, or an expression may write its attributes: nothing is written.
+   */
+  tag?: 'whole' | 'unsure'
+}
+
+/** A markup tag in a literal; its attributes run to the `>` that ends it. */
+const LITERAL_TAG = /<([a-zA-Z][\w-]*)(?=[\s/>]|$)([^<>]*)(>?)/g
+
+/** Whether an expression in a tag's attributes may write a `class`. */
+function writesClass(attrs: string): boolean {
+  for (let i = 0; i < attrs.length; i++) {
+    if (attrs[i] !== '$' || attrs[i + 1] !== '{') continue
+    const end = closing(attrs, i + 1)
+    if (end < 0 || /\bclass\b/.test(attrs.slice(i + 2, end))) return true
+    i = end
+  }
+  return false
+}
+
+/** Each tag in a literal's markup that has no class attribute. */
+function unclassedTags(literal: Literal, quote: string): ClassValue[] {
+  const found: ClassValue[] = []
+  for (const match of literal.masked.matchAll(LITERAL_TAG)) {
+    const tag = match[1]!.toLowerCase()
+    if (!ELEMENTS.has(tag) && !tag.includes('-')) continue
+    const attrs = match[2]!
+    if (/\bclass\s*=/.test(attrs)) continue
+    const at = literal.start + match.index + 1 + match[1]!.length
+    const raw = literal.text.slice(
+      match.index + 1 + match[1]!.length,
+      match.index + match[0].length,
+    )
+    found.push({
+      start: at,
+      end: at,
+      value: `<${tag}>`,
+      quote,
+      tag: match[3] && !writesClass(raw) ? 'whole' : 'unsure',
+    })
+  }
+  return found
 }
 
 /**
@@ -1239,6 +1283,13 @@ function classValues(code: string, offset = 0): ClassValue[] {
     }
     // A template's own text is read with its expressions blanked; the
     // strings inside an expression are read on their own.
+    found.push(
+      ...unclassedTags(literal, quote).map((place) => ({
+        ...place,
+        start: place.start + offset,
+        end: place.end + offset,
+      })),
+    )
     for (const match of literal.masked.matchAll(MARKUP_CLASS_VALUE)) {
       const start =
         literal.start +
@@ -1267,7 +1318,26 @@ function classValues(code: string, offset = 0): ClassValue[] {
 
 /** The whole class values a script writes as constants (see {@link classValues}). */
 export const builtClassValues = (code: string): Set<string> =>
-  new Set(classValues(code).map((place) => place.value))
+  new Set(
+    classValues(code)
+      .filter((place) => place.tag !== 'unsure')
+      .map((place) => place.value),
+  )
+
+/** The `<tag>` keys of tags a script writes that the import cannot give a class. */
+export const unsureBuiltTags = (code: string): Set<string> =>
+  new Set([
+    ...classValues(code)
+      .filter((place) => place.tag === 'unsure')
+      .map((place) => place.value),
+    // An element made by `createElement` or a constructor has no tag in markup to write.
+    ...[...code.matchAll(CREATE_ELEMENT)].map(
+      (match) => `<${match[2]!.toLowerCase()}>`,
+    ),
+    ...[...code.matchAll(CONSTRUCTOR)].map(
+      (match) => `<${CONSTRUCTED[match[1]!]!}>`,
+    ),
+  ])
 
 /** The class names a script selects, wherever else it names them. */
 export const scriptSelectedClasses = (code: string): Set<string> =>
@@ -1299,10 +1369,14 @@ export function writeBuiltClasses(
   let at = 0
   for (const place of classValues(code)) {
     const kept = parts.get(place.value)
-    if (kept === undefined) continue
+    if (kept === undefined || place.tag === 'unsure') continue
     const read = `tonedBuilt(${JSON.stringify(place.value).replace(/^"|"$/g, "'")})`
-    const value =
-      place.quote === '`'
+    const attribute = place.quote === '"' ? "'" : '"'
+    const value = place.tag
+      ? place.quote === '`'
+        ? ` class=${attribute}\${${read}}${attribute}`
+        : ` class=${attribute}${place.quote} + ${read} + ${place.quote}${attribute}`
+      : place.quote === '`'
         ? `${kept ? `${kept} ` : ''}\${${read}}`
         : `${kept ? `${kept} ` : ''}${place.quote} + ${read} + ${place.quote}`
     out += code.slice(at, place.start) + value

@@ -1054,21 +1054,22 @@ document.querySelector('#thumbs').innerHTML = '<button type="button"><span class
   })
   const css = files['structural.css']!
   const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
-  // The built button carries no class: the reset and the contextual rule
-  // matched markup too, and the built button gets them as well.
-  expect(layer).toMatch(/\bbutton:where\([^{]*\{[^}]*color: inherit;/)
-  // A built element with a class is a part, every rule its copies match in it.
+  // A built element is a part, every rule its copies match in it; one
+  // without a class too, the reset and the contextual rule with it.
   const built = files['built.styles.ts']!
+  expect(built).toMatch(
+    /Button: \{\s*textColor: 'inherit',\s*cursor: 'pointer',\s*elevation: 'shadow-1',\s*animation: 'pop',/,
+  )
+  expect(files['effects.js']).toContain(
+    `'<button class="' + tonedBuilt('<button>') + '" type="button">`,
+  )
   expect(built).toMatch(
     /Layer: \{[^}]*display: 'block',[^}]*maxWidth: '100%',[^}]*position: 'absolute',[^}]*opacity: '0',/,
   )
   expect(built).toMatch(/Play: \{[^}]*width: 7,/)
   // Root variables are substituted, as everywhere else the page reads them.
   expect(css).not.toMatch(/var\(--(ink|render)\)/)
-  expect(layer).toMatch(/box-shadow: 0 0 0 2px #1e1b19;/)
-  // The brand carries \`pop\` under its own name; a copy that plays it finds the keyframes as written.
-  expect(layer).toMatch(/animation-name: pop|animation: pop/)
-  expect(css).toMatch(/@keyframes pop \{/)
+  expect(layer).toBe('')
   // A rule whose subject no script builds stays in its part only.
   expect(css).not.toMatch(/\.hero/)
   // Nothing a script builds is styled outside the layer.
@@ -1152,18 +1153,23 @@ $('#finishes').innerHTML = \`<label class="opt"><input type="radio" name="f"></l
   })
   const css = files['structural.css']!
   const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
-  // The built elements keep every rule that can reach them where the script puts them.
+  // A built img a constructor makes has no tag to write a class into: the
+  // img rule stays in the built layer. Every other built element is a part.
   expect(layer).toMatch(/\bimg:where\([^{]*\{[^}]*display: block;/)
-  expect(layer).toMatch(/\.thumbs:where\([^{]*\) button \{[^}]*width: 40px;/)
-  expect(files['built.styles.ts']).toMatch(/Layer: \{[^}]*opacity: '0',/)
-  expect(layer).toMatch(
-    /\.play:where\([^{]*\) i \{[^}]*width: 4px;|\.play i \{[^}]*width: 4px;/,
+  const built = files['built.styles.ts']!
+  expect(built).toMatch(/Button: \{\s*width: 10,/)
+  expect(built).toMatch(/I: \{\s*width: 1,/)
+  expect(built).toMatch(/Input: \{\s*appearance: 'none',/)
+  expect(built).toMatch(/Layer: \{[^}]*opacity: '0',/)
+  // A class no rule reads is no part; the script writes it as it did.
+  expect(built).not.toMatch(/Play|Opt/)
+  const effects = files['effects.js']!
+  expect(effects).toContain(
+    `'<span class="play"><i class="' + tonedBuilt('<i>') + '"></i></span>'`,
   )
-  // A built part whose class a layered rule still reads writes both.
-  expect(files['effects.js']).toContain(
-    `class="play ' + tonedBuilt('play') + '"`,
+  expect(effects).toContain(
+    '<input class="${tonedBuilt(\'<input>\')}" type="radio" name="f">',
   )
-  expect(layer).toMatch(/input \{[^}]*appearance: none;/)
   // No built img sits in a card and no built button in the menu: those rules stay in their parts.
   expect(css).not.toMatch(/\.card|\.menu/)
 })
@@ -1265,4 +1271,80 @@ document.querySelectorAll('.track').forEach((t) => { t.innerHTML = '<span class=
   expect(effects).not.toMatch(/class="fill"/)
   expect(effects).toMatch(/class="' \+ tonedBuilt\('fill'\) \+ '"/)
   expect(effects).toMatch(/data-toned-built/)
+})
+
+test('an element a script builds without a class is a part too: the script writes the class the server publishes into its tag', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.calls { display: grid; gap: 8px }
+.calls li { position: relative; padding-left: 18px }
+.calls li small { color: #777777 }
+</style></head><body>
+<section class="hero"><ul class="calls"></ul></section>
+<script>
+const calls = document.querySelector('.calls')
+calls.innerHTML = ['a', 'b'].map((t) => '<li>' + t + ' <small>now</small></li>').join('')
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  // Nothing is left for a global class or a tag rule to carry.
+  expect(files['structural.css'] ?? '').not.toMatch(/\.calls|toned-built/)
+  const built = files['built.styles.ts']!
+  expect(built).toMatch(/Li: \{\s*position: 'relative',\s*paddingLeft/)
+  expect(built).toMatch(/Small: \{\s*textColor/)
+  const effects = files['effects.js']!
+  expect(effects).toMatch(/'<li class="' \+ tonedBuilt\('<li>'\) \+ '">'/)
+  expect(effects).toMatch(
+    /<small class="' \+ tonedBuilt\('<small>'\) \+ '">now<\/small>/,
+  )
+})
+
+test('a tag a script also builds where the import cannot follow, or by createElement, keeps its rule in the built layer: a class written into every such tag would reach elements the rule does not', () => {
+  for (const extra of [
+    "window.later = '<li>loose</li>'",
+    "calls.append(document.createElement('li'))",
+  ]) {
+    const { files } = importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.calls li { position: relative; padding-left: 18px }
+</style></head><body>
+<section class="hero"><ul class="calls"></ul></section>
+<script>
+const calls = document.querySelector('.calls')
+calls.innerHTML = '<li>a</li>'
+${extra}
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    })
+    expect(files['structural.css']).toMatch(/\.calls[^{]* li \{/)
+    expect(files['effects.js']).not.toMatch(/tonedBuilt\('<li>'\)/)
+  }
+})
+
+test('a tag whose attributes an expression writes is still a part, unless an expression may write its class', () => {
+  const page = (attrs: string) =>
+    importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.opts input { appearance: none }
+</style></head><body>
+<section class="hero"><div class="opts"></div></section>
+<script>
+const on = true, id = 'a', cls = 'x'
+document.querySelector('.opts').innerHTML = \`<input type="radio" ${attrs}>\`
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    }).files
+  const valued = page("value=\"${id}\"${on ? ' checked' : ''}")
+  expect(valued['built.styles.ts']).toMatch(/Input: \{/)
+  expect(valued['effects.js']).toContain(
+    '<input class="${tonedBuilt(\'<input>\')}" type="radio" value="${id}"',
+  )
+  const classed = page("${on ? ' class=\"' + cls + '\"' : ''}")
+  expect(classed['structural.css']).toMatch(/\.opts[^{]* input \{/)
 })

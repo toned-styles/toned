@@ -322,6 +322,28 @@ export function anchoredBuilt(
   )
 }
 
+/**
+ * The `<tag>` of each element without a class a script builds where the
+ * import cannot follow: a part for its tag would reach it too.
+ */
+export function looseBuiltTags(
+  dynamic: Dynamic,
+  root: HtmlElement,
+): Set<string> {
+  const places = dynamic.placed
+  if (!places) return new Set()
+  const anyClasses = new Set([...places.anyClasses, ...dynamic.stateClasses])
+  return new Set(
+    placedFragments(places, root, anyClasses).flatMap((fragment) =>
+      fragment.anchored
+        ? []
+        : fragment.elements
+            .filter((element) => !attr(element, 'class'))
+            .map((element) => `<${element.tag}>`),
+    ),
+  )
+}
+
 /** A built element that is a part: its class value, and the copy it is. */
 export interface BuiltCopy {
   /** The whole class value the script writes, which names its part. */
@@ -385,6 +407,11 @@ export function planBuilt(
   }
   const refused = new Set<string>()
   for (const [key, copies] of byKey) {
+    // An element no rule styles needs no part: its class stays as written.
+    if (!copies.some((copy) => applied.has(copy))) {
+      refused.add(key)
+      continue
+    }
     const base = new Set(applied.get(copies[0]!) ?? [])
     for (const copy of copies.slice(1)) {
       const own = new Set(applied.get(copy) ?? [])
