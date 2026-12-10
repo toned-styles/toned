@@ -114,11 +114,13 @@ export function bind<
     target: EventTarget,
     type: string,
     handler: (event: Event) => void,
-    capture = false,
+    options: boolean | AddEventListenerOptions = false,
   ) => {
-    target.addEventListener(type, handler, capture)
-    cleanups.push(() => target.removeEventListener(type, handler, capture))
+    target.addEventListener(type, handler, options)
+    cleanups.push(() => target.removeEventListener(type, handler, options))
   }
+  // A swipe only reads touches, so it never holds back a scroll.
+  const passive = { passive: true }
 
   root.setAttribute('data-behaviour', name)
   const elements = collect(root, name)
@@ -233,21 +235,31 @@ export function bind<
   })
   if (swipes) {
     let start: { x: number; y: number } | undefined
-    listen(root, 'touchstart', (event) => {
-      const touch = (event as TouchEvent).touches[0]
-      start = touch ? { x: touch.clientX, y: touch.clientY } : undefined
-    })
-    listen(root, 'touchend', (event) => {
-      const touch = (event as TouchEvent).changedTouches[0]
-      const from = start
-      start = undefined
-      if (!from || !touch) return
-      const dx = touch.clientX - from.x
-      const dy = touch.clientY - from.y
-      if (Math.abs(dx) <= SWIPE_DISTANCE) return
-      if (Math.abs(dx) <= SWIPE_SLOPE * Math.abs(dy)) return
-      trigger(dx < 0 ? 'swipe-left' : 'swipe-right')(event)
-    })
+    listen(
+      root,
+      'touchstart',
+      (event) => {
+        const touch = (event as TouchEvent).touches[0]
+        start = touch ? { x: touch.clientX, y: touch.clientY } : undefined
+      },
+      passive,
+    )
+    listen(
+      root,
+      'touchend',
+      (event) => {
+        const touch = (event as TouchEvent).changedTouches[0]
+        const from = start
+        start = undefined
+        if (!from || !touch) return
+        const dx = touch.clientX - from.x
+        const dy = touch.clientY - from.y
+        if (Math.abs(dx) <= SWIPE_DISTANCE) return
+        if (Math.abs(dx) <= SWIPE_SLOPE * Math.abs(dy)) return
+        trigger(dx < 0 ? 'swipe-left' : 'swipe-right')(event)
+      },
+      passive,
+    )
   }
   for (const [element, { part, item }] of elements) {
     const on = behaviour.parts[part as P].on ?? {}

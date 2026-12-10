@@ -17,6 +17,7 @@ export {
   type PartEvent,
   type PartSemantics,
   type PartSpec,
+  type PartStatus,
   type Reducer,
 } from './kernel.ts'
 export { behaviourStates, statesOf, type BehaviourStateName } from './states.ts'

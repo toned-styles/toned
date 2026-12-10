@@ -346,6 +346,28 @@ describe('b9 slideshow needs', () => {
     expect(current(root)).toBe(0)
   })
 
+  test('touch listeners are passive, so a swipe never delays a scroll', () => {
+    const root = mount(markup)
+    const added: [string, unknown][] = []
+    const real = root.addEventListener.bind(root)
+    root.addEventListener = ((
+      type: string,
+      handler: EventListener,
+      options?: unknown,
+    ) => {
+      added.push([type, options])
+      real(type, handler, options as AddEventListenerOptions)
+    }) as typeof root.addEventListener
+    attach(slideshow, root, {}, { IntersectionObserver: null })
+    const touches = added.filter(([type]) => type.startsWith('touch'))
+    expect(touches.map(([type]) => type).sort()).toEqual([
+      'touchend',
+      'touchstart',
+    ])
+    for (const [, options] of touches)
+      expect(options).toMatchObject({ passive: true })
+  })
+
   test('reveal shows every part at once under reduced motion', () => {
     const io = fakeIntersection()
     const root = mount(`<main><h2 data-part="reveal.Item">A</h2></main>`)
