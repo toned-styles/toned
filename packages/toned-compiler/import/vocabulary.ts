@@ -15,6 +15,7 @@ import { defineAnimations } from '@toned/core'
 import {
   DEFAULT_TOLERANCE,
   deltaE,
+  parseLength,
   type Rgba,
   type Tolerance,
 } from '@toned/core/nearest'
@@ -458,7 +459,7 @@ function parseFont(value: string): Partial<TypeRole> {
   const parts = words(value)
   const index = parts.findIndex((word) => {
     const [size] = word.split('/')
-    return toPx(size!) !== undefined || measureClamp(size!) !== undefined
+    return sizeKey(size!) !== undefined
   })
   if (index < 0) return {}
   const [fontSize, lineHeight] = parts[index]!.split('/')
@@ -469,8 +470,10 @@ function parseFont(value: string): Partial<TypeRole> {
   }
 }
 
+/** A font size as px, to order and key roles only: an `em` reads as if at
+ * the root, and the role keeps the size as written. */
 const sizeKey = (size: string): number | undefined => {
-  const px = toPx(size)
+  const px = parseLength(size.trim())
   if (px !== undefined) return Math.round(px)
   const fluid = measureClamp(size)
   return fluid ? Math.round(fluid.max) : undefined

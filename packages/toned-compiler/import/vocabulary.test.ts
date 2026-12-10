@@ -476,6 +476,18 @@ test("an em length stays em: it scales with the element's font, not the root", (
   ])
 })
 
+test('an em font size is a type role as written, ordered as if at the root', () => {
+  const page = [decl('fontSize', '.42em', 1), decl('fontSize', '2rem', 2)]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(Object.values(v.type).map((role) => role.fontSize)).toEqual([
+    '2rem',
+    '.42em',
+  ])
+  const roles = rolesByRule(page, v)
+  const o = classify(page[0]!, v, roles)
+  expect(o.kind === 'token' && `${o.prop}=${o.token}`).toBe('typeRole=type-2')
+})
+
 test('a value a script drives extends its site token; a staggered transition is a brand transition', () => {
   const driven = (property: string, value: string, runtime: string[]) => ({
     ...decl(property, value),
