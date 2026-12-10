@@ -38,7 +38,9 @@ export function externalCssVariables(
 const BRIDGE_PARAMETER = /^--toned-b-/
 const parameters = (value: string, id: string, external: ReadonlySet<string>) =>
   outsideStrings(value, (part) =>
-    part.replace(/--[a-zA-Z_][\w-]*/g, (name) =>
+    // A variable name starts a token: `--` inside a class name
+    // (`.toned-scroll-button--hover-opacity`) is part of that name.
+    part.replace(/(?<![\w-])--[a-zA-Z_][\w-]*/g, (name) =>
       external.has(name) || BRIDGE_PARAMETER.test(name)
         ? name
         : `--${id}-${name.slice(2)}`,

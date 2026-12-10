@@ -1,7 +1,7 @@
 import {
-  PSEUDO_ELEMENTS,
   pseudoElementFields,
   pseudoMarker,
+  systemPseudoElements,
 } from '../core/pseudo-elements.ts'
 import {
   resolveAlphaChannels,
@@ -161,6 +161,7 @@ export function generate<const S extends TokenStyleDeclaration>(
     layoutContext: layout,
     externalCssVariables,
     widths,
+    pseudoElements: _pseudoElements,
     ...system
   } = declaration
   const responsive = responsivePairs(declaration)
@@ -633,7 +634,7 @@ export function generate<const S extends TokenStyleDeclaration>(
 
   // Pseudo element fields (core/pseudo-elements.ts): the host carries
   // `--toned-<pseudo>-<field>` and the marker class; this rule draws it.
-  for (const { name, selector } of PSEUDO_ELEMENTS)
+  for (const { name, selector } of systemPseudoElements(declaration))
     for (const field of pseudoElementFields(declaration, !!opts?.id)) {
       if (opts?.subset && !opts.subset.pseudoElements.has(`${name}:${field}`))
         continue

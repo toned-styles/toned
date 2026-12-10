@@ -5,7 +5,10 @@
  */
 import { createCssExecutor } from '../backends/css/execute.ts'
 import { createStylesheet } from '../stylesheet/StyleSheet.ts'
-import type { DefaultSystemKind } from '../types/stylesheet.ts'
+import type {
+  DefaultSystemKind,
+  DrawnPseudoElements,
+} from '../types/stylesheet.ts'
 import {
   type SystemTargets,
   type Target,
@@ -23,6 +26,10 @@ import {
 
 export type { SystemDefinition, SystemOptions } from './definition.ts'
 
+import {
+  PSEUDO_ELEMENT_FAMILIES,
+  type PseudoElementFamily,
+} from '../core/pseudo-elements.ts'
 import type {
   AnimationDefinition,
   AnimationKeyframeOffset,
@@ -390,10 +397,16 @@ export function defineSystem<
   const C extends SystemOptions = {},
   const T extends readonly Target[] = never,
   const E extends readonly string[] = readonly [],
+  const P extends readonly PseudoElementFamily[] = readonly [],
 >(
-  definition: SystemDefinition<S, C, T, E>,
+  definition: SystemDefinition<S, C, T, E, P>,
 ): TokenSystem<
-  S & C & DefaultSystemKind & SystemTargets<T> & NamespacedVariables<E[number]>,
+  S &
+    C &
+    DefaultSystemKind &
+    SystemTargets<T> &
+    NamespacedVariables<E[number]> &
+    DrawnPseudoElements<P[number]>,
   C
 >
 export function defineSystem<
@@ -411,6 +424,9 @@ export function defineSystem<
     ? (fixedConditions({
         ...descriptor.conditions,
         ...(descriptor.layout ? { layoutContext: descriptor.layout } : {}),
+        ...(descriptor.pseudoElements
+          ? { pseudoElements: pseudoElementFamilies(descriptor.pseudoElements) }
+          : {}),
         ...(descriptor.externalCssVariables
           ? {
               externalCssVariables: externalCssVariables(
@@ -447,6 +463,7 @@ export function defineSystem<
         'responsiveTokens',
         'widths',
         'externalCssVariables',
+        'pseudoElements',
       ].includes(key)
     )
       throw new Error(`Toned: reserved token name ${JSON.stringify(key)}`)
@@ -559,4 +576,16 @@ function validateTargets(targets: readonly string[]): readonly Target[] {
     seen.add(target)
   }
   return Object.freeze([...targets]) as readonly Target[]
+}
+
+/** A descriptor's `pseudoElements`, checked against the families core draws. */
+function pseudoElementFamilies(
+  families: readonly string[],
+): readonly PseudoElementFamily[] {
+  for (const family of families)
+    if (!(PSEUDO_ELEMENT_FAMILIES as readonly string[]).includes(family))
+      throw new Error(
+        `Toned: unknown pseudo element family '${family}'; core draws ${PSEUDO_ELEMENT_FAMILIES.map((f) => `'${f}'`).join(', ')}`,
+      )
+  return Object.freeze([...new Set(families)]) as readonly PseudoElementFamily[]
 }

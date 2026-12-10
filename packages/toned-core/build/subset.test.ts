@@ -31,10 +31,13 @@ const card = ui
   .stylesheet({
     Root: { gap: 4, '::after': { content: '""' } },
     Label: { opacity: 1, ':hover': { opacity: 0.5 } },
-  } as never)
-  .variants(($: Variants<{ size: 'small' | 'large' }>) => ({
-    [$.size('large')]: { Root: { gap: 12 } },
-  }))
+  })
+  .variants(
+    ($: Variants<{ size: 'small' | 'large' }>) => ({
+      [$.size('large')]: { Root: { gap: 12 } },
+    }),
+    { defaults: { size: 'small' } },
+  )
 
 describe('a subset build', () => {
   const full = buildStyles(ui)

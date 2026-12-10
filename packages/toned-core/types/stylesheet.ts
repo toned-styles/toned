@@ -252,9 +252,51 @@ export interface ResolvedTokenStyle<S extends TokenStyleDeclaration> {
  * }
  * ```
  */
-/** The pseudo element keys a part takes; `PSEUDO_ELEMENTS` in
+type ScrollDirection =
+  | 'left'
+  | 'right'
+  | 'up'
+  | 'down'
+  | 'inline-start'
+  | 'inline-end'
+  | 'block-start'
+  | 'block-end'
+
+/** The keys each opt-in family adds (`SystemDefinition.pseudoElements`). */
+type FamilyKeys = {
+  'scroll-button': '::scroll-button(*)' | `::scroll-button(${ScrollDirection})`
+  'scroll-marker': '::scroll-marker'
+  'scroll-marker-group': '::scroll-marker-group'
+}
+
+/** Type-only key carrying the pseudo element families a system draws. */
+export declare const PSEUDO_FAMILIES: unique symbol
+
+/** The marker `defineSystem` adds: the families its `pseudoElements` lists
+ *  (`never` when none). Named, so a declaration file can name it (TS4023). */
+export type DrawnPseudoElements<F extends string> = {
+  readonly [PSEUDO_FAMILIES]: F
+}
+
+/** The pseudo element keys a part of `S` takes: `::before`, `::after` and
+ *  the families the system declares. `PSEUDO_ELEMENTS` in
  *  core/pseudo-elements.ts lists the same keys at runtime. */
-export type PseudoElementKey = '::before' | '::after'
+export type PseudoElementKey<S = unknown> =
+  | '::before'
+  | '::after'
+  | (S extends { readonly [PSEUDO_FAMILIES]: infer F }
+      ? F extends keyof FamilyKeys
+        ? FamilyKeys[F]
+        : never
+      : never)
+
+/** The states a pseudo element's block takes as its own
+ *  (`PSEUDO_ELEMENT_STATES`); a direction takes none. */
+type OwnStates<K> = K extends '::scroll-button(*)'
+  ? ':hover' | ':focus' | ':focus-visible' | ':active' | ':disabled'
+  : K extends '::scroll-marker'
+    ? ':hover' | ':focus-visible' | ':target-current'
+    : never
 
 export type ElementStyleNew<
   S extends TokenStyleDeclaration,
@@ -292,12 +334,13 @@ export type ElementStyleNew<
     : ContextInCondition
 } & {
   /**
-   * The part's `::before` / `::after` pseudo element: token fields under the
+   * The part's pseudo element (`::before`, `::after` and the families the
+   * system declares): token fields under the
    * part's own conditions. Web only; native drops the block.
    */
-  [P in PseudoElementKey]?: ElementStyleNew<
+  [P in PseudoElementKey<S>]?: ElementStyleNew<
     S,
-    AvailablePseudo,
+    AvailablePseudo | OwnStates<P>,
     AvailableBreakpoints,
     ET,
     Host,
@@ -864,90 +907,64 @@ type ValidateSpecial<
    */
   Light extends boolean = false,
   Root = unknown,
-> = K extends PseudoElementKey
-  ? K extends ShapeKeys<Shape>
-    ? ValidateDeclaration<
-        Input[K],
-        NonNullable<Shape[K]>,
-        S,
-        Parts,
-        Local,
-        Light,
-        Root
-      >
-    : RejectedKey<K, Shape, S, Parts>
-  : K extends QueryKey
-    ? ValidQueryKey<K, S, Parts, Local> extends true
-      ? K extends ShapeKeys<Shape>
-        ? ValidateDeclaration<
-            Input[K],
-            NonNullable<Shape[K]>,
-            S,
-            Parts,
-            K extends Parts ? true : Local,
-            Light,
-            Root
-          >
-        : RejectedKey<K, Shape, S, Parts>
-      : QueryKeyError<S, Parts, Local>
-    : K extends ConditionExprKey
-      ? [ConditionExprError<K, S>] extends [never]
+> =
+  K extends PseudoElementKey<S>
+    ? K extends ShapeKeys<Shape>
+      ? ValidateDeclaration<
+          Input[K],
+          NonNullable<Shape[K]>,
+          S,
+          Parts,
+          Local,
+          Light,
+          Root
+        >
+      : RejectedKey<K, Shape, S, Parts>
+    : K extends QueryKey
+      ? ValidQueryKey<K, S, Parts, Local> extends true
         ? K extends ShapeKeys<Shape>
           ? ValidateDeclaration<
               Input[K],
               NonNullable<Shape[K]>,
               S,
               Parts,
-              Local,
+              K extends Parts ? true : Local,
               Light,
               Root
             >
           : RejectedKey<K, Shape, S, Parts>
-        : ConditionExprError<K, S>
-      : [
-            typeof CROSS_ELEMENT extends ShapeKeys<Shape> ? true : false,
-            IsCrossElementKey<K, Parts, S>,
-          ] extends [true, true]
-        ? ValidateDeclaration<
-            Input[K],
-            NonNullable<Shape[typeof CROSS_ELEMENT & ShapeKeys<Shape>]>,
-            S,
-            Parts,
-            Local,
-            false,
-            Root
-          >
-        : // Peeled with `infer`, never as `${Parts}${Pseudo}`: building that union
-          // per written key would make each sheet cost parts × pseudos again.
-          K extends `${infer _Part extends Parts}:${infer Rest}`
-          ? `:${Rest}` extends Pseudo | InferStatePseudos<S>
-            ? K extends ShapeKeys<Shape>
-              ? ValidateDeclaration<
-                  Input[K],
-                  NonNullable<Shape[K]>,
-                  S,
-                  Parts,
-                  K extends Parts ? true : Local,
-                  false,
-                  Root
-                >
-              : typeof CROSS_PART extends ShapeKeys<Shape>
-                ? ValidateDeclaration<
-                    Input[K],
-                    NonNullable<Shape[typeof CROSS_PART]>,
-                    S,
-                    never,
-                    Local,
-                    false,
-                    Root
-                  >
-                : RejectedKey<K, Shape, S, Parts>
+        : QueryKeyError<S, Parts, Local>
+      : K extends ConditionExprKey
+        ? [ConditionExprError<K, S>] extends [never]
+          ? K extends ShapeKeys<Shape>
+            ? ValidateDeclaration<
+                Input[K],
+                NonNullable<Shape[K]>,
+                S,
+                Parts,
+                Local,
+                Light,
+                Root
+              >
             : RejectedKey<K, Shape, S, Parts>
-          : K extends `:${string}:${string}`
-            ? ValidCompound<
-                K,
-                Pseudo | InferStatePseudos<S> | InferStateChannels<S>
-              > extends true
+          : ConditionExprError<K, S>
+        : [
+              typeof CROSS_ELEMENT extends ShapeKeys<Shape> ? true : false,
+              IsCrossElementKey<K, Parts, S>,
+            ] extends [true, true]
+          ? ValidateDeclaration<
+              Input[K],
+              NonNullable<Shape[typeof CROSS_ELEMENT & ShapeKeys<Shape>]>,
+              S,
+              Parts,
+              Local,
+              false,
+              Root
+            >
+          : // Peeled with `infer`, never as `${Parts}${Pseudo}`: building that union
+            // per written key would make each sheet cost parts × pseudos again.
+            K extends `${infer _Part extends Parts}:${infer Rest}`
+            ? `:${Rest}` extends Pseudo | InferStatePseudos<S>
               ? K extends ShapeKeys<Shape>
                 ? ValidateDeclaration<
                     Input[K],
@@ -955,14 +972,41 @@ type ValidateSpecial<
                     S,
                     Parts,
                     K extends Parts ? true : Local,
-                    Light,
+                    false,
                     Root
                   >
-                : RejectedKey<K, Shape, S, Parts>
+                : typeof CROSS_PART extends ShapeKeys<Shape>
+                  ? ValidateDeclaration<
+                      Input[K],
+                      NonNullable<Shape[typeof CROSS_PART]>,
+                      S,
+                      never,
+                      Local,
+                      false,
+                      Root
+                    >
+                  : RejectedKey<K, Shape, S, Parts>
               : RejectedKey<K, Shape, S, Parts>
-            : [ChannelNotDeclared<K, S>] extends [never]
-              ? RejectedKey<K, Shape, S, Parts>
-              : ChannelNotDeclared<K, S>
+            : K extends `:${string}:${string}`
+              ? ValidCompound<
+                  K,
+                  Pseudo | InferStatePseudos<S> | InferStateChannels<S>
+                > extends true
+                ? K extends ShapeKeys<Shape>
+                  ? ValidateDeclaration<
+                      Input[K],
+                      NonNullable<Shape[K]>,
+                      S,
+                      Parts,
+                      K extends Parts ? true : Local,
+                      Light,
+                      Root
+                    >
+                  : RejectedKey<K, Shape, S, Parts>
+                : RejectedKey<K, Shape, S, Parts>
+              : [ChannelNotDeclared<K, S>] extends [never]
+                ? RejectedKey<K, Shape, S, Parts>
+                : ChannelNotDeclared<K, S>
 
 /** The condition-expression key shapes (`'@md&!lg'`), whose atoms are
  *  checked against the declared conditions. */

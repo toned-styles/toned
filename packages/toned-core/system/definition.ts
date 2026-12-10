@@ -1,3 +1,4 @@
+import type { PseudoElementFamily } from '../core/pseudo-elements.ts'
 import type { LayoutContext, LogicalLength } from '../core/values.ts'
 import { isLogicalLength } from '../core/values.ts'
 import type {
@@ -57,6 +58,8 @@ export type SystemOptions = {
    */
   widths?: DeclaredWidths
   externalCssVariables?: readonly string[]
+  /** See `SystemDefinition.pseudoElements`. */
+  pseudoElements?: readonly PseudoElementFamily[]
 }
 /** Portable named query thresholds are fixed logical lengths. Legacy systems
  * retain their explicit CSS/string and spacing-step interpretation. */
@@ -155,6 +158,7 @@ export type SystemDefinition<
   C,
   T extends readonly Target[] = readonly Target[],
   E extends readonly string[] = readonly string[],
+  P extends readonly PseudoElementFamily[] = readonly PseudoElementFamily[],
 > = {
   id: string
   /**
@@ -171,6 +175,13 @@ export type SystemDefinition<
    * is a type error, where the value is a literal, and throws in development.
    */
   externalCssVariables?: E
+  /**
+   * The pseudo element families this system draws beyond `::before` and
+   * `::after`: `['scroll-button', 'scroll-marker', 'scroll-marker-group']`
+   * for a CSS carousel. Each adds a rule per field to the build, so a system
+   * declares only what its pages use.
+   */
+  pseudoElements?: P
   layout?: LayoutContext
   tokens: S
   conditions?: C & FixedConditions<C> & NoInfer<NativeAnimationCheck<C, T>>

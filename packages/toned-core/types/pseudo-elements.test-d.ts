@@ -32,3 +32,41 @@ ui.stylesheet({
     '::before': { opacity: 2 },
   },
 })
+
+const carousel = defineSystem({
+  id: 'carousel',
+  tokens: { opacity },
+  pseudoElements: ['scroll-button', 'scroll-marker'],
+})
+
+carousel.stylesheet({
+  Root: {
+    '::scroll-button(*)': { opacity: 0, ':disabled': { opacity: 1 } },
+    '::scroll-button(left)': { opacity: 1 },
+    ':hover': { '::scroll-button(*)': { opacity: 1 } },
+  },
+  Item: {
+    '::scroll-marker': { opacity: 0, ':target-current': { opacity: 1 } },
+  },
+})
+
+carousel.stylesheet({
+  Root: {
+    // @ts-expect-error -- the system does not declare scroll-marker-group
+    '::scroll-marker-group': { opacity: 1 },
+  },
+})
+
+carousel.stylesheet({
+  Root: {
+    // @ts-expect-error -- a scroll marker has no :disabled
+    '::scroll-marker': { ':disabled': { opacity: 1 } },
+  },
+})
+
+ui.stylesheet({
+  Root: {
+    // @ts-expect-error -- a system that declares no family takes no scroll button
+    '::scroll-button(*)': { opacity: 1 },
+  },
+})
