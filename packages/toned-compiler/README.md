@@ -214,7 +214,8 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   `Body` parts on its own `<html>` and `<body>`. A value with no token outcome
   stops the import with its section, part and key.
 - `structural.css`: rules with no toned form, each with the reason and its
-  source line. A rule whose subject a script builds stays structural only when
+  source line. A rule whose subject a script builds, and that is not a built
+  part, stays structural only when
   a built element can match it where the script puts it: the import follows
   each built fragment into the containers the script selects (through
   variables, loops, iteration callbacks, mount functions, selectors held in
@@ -226,8 +227,21 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   and only passes on, to a call or a `return` the import does not follow, may
   go anywhere; one only kept, drawn or given to a constructor, like a
   preloaded image or a canvas made into a texture, never reaches the page.
+- `built.styles.ts` and `built.tsx`: the parts of the elements scripts build.
+  A built element is a part when the import knows where it lands and the
+  script writes its whole class value as a constant (`class="fill"` in markup
+  it builds, or `el.className = 'fill'`), no script selects that class or
+  toggles it as a state, and no head script writes it. Every copy of a value
+  is one part. A copy that matches more rules than the others reads them
+  under a valued context, `@within built-fill=v1`, that the page element
+  holding it provides with `$context: 'built-fill=v1'`; a value whose copies
+  cannot be told apart by where they sit stays in the built layer.
+  `<Built />` renders `<BuiltParts>` from `@toned/react`, which publishes each
+  part's class, and the effects write `tonedBuilt('fill')` where the class
+  value was. A class a rule of the built layer still reads is written beside
+  it.
 - `page.tsx`: the page's sections in body order, inside the page's own
-  `<main>`.
+  `<main>`, after `<Built />` when scripts build parts.
 - `head.ts`: the head as data in a router's head shape: `<html>` and `<body>`
   attributes, the title, meta, links and scripts in document order. An inline
   head script runs before first paint, so it stays a head script, rewritten

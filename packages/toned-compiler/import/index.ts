@@ -29,6 +29,7 @@ import {
   componentSource,
   sheetsSource,
   stylesSource,
+  builtSource,
 } from './emit.ts'
 import { classes, readPage, walk, type HtmlElement } from './html.ts'
 import { mergeSectionPlans } from './merge.ts'
@@ -50,13 +51,18 @@ import {
   hookScriptClasses,
   renameScriptClasses,
   rewriteScript,
+  builtClassValues,
+  scriptSelectedClasses,
+  writeBuiltClasses,
   scriptClassReferences,
   scriptSelectorClasses,
   unplacedClassMentions,
 } from './scripts.ts'
-import { expandIs, parseSelectorList } from './selector.ts'
+import { expandIs, parseSelectorList, type Dynamic } from './selector.ts'
 import {
+  anchoredBuilt,
   buildSections,
+  planBuilt,
   planRules,
   SCRIPT_BUILT,
   UNUSED,
@@ -396,11 +402,13 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
     rootVars,
   )
 
-  // 4. Plan every rule against the sections' markup.
-  const scope = page.sections.flatMap(
+  // 4. Plan every rule against the sections' markup, and the elements
+  // scripts build that can be parts.
+  const markupScope = page.sections.flatMap(
     (section) => section.elements ?? [...walk(section.element)],
   )
-  const carried = new Set(scope.flatMap((element) => classes(element)))
+  const carried = new Set(markupScope.flatMap((element) => classes(element)))
+  const parted = builtParts(page, dynamic, inlineScripts, external)
   // A ring colour under an ancestor is planned as that ancestor's --focus-ring.
   const ringRewrites = focusRingRewrites(rules)
   const ringIds = new Set(
@@ -408,17 +416,33 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
       rule.declarations.map((d) => d.id),
     ),
   )
-  const planned = planRules(
-    rules.map((rule) => ringRewrites.get(rule.id) ?? rule),
-    {
-      ...dynamic,
-      markupStates: new Set(
-        [...dynamic.stateClasses].filter((name) => carried.has(name)),
-      ),
-    },
-    scope,
-    page.root,
-  )
+  const planDynamic = {
+    ...dynamic,
+    markupStates: new Set(
+      [...dynamic.stateClasses].filter((name) => carried.has(name)),
+    ),
+  }
+  const markupSet = new Set(markupScope)
+  let scope: HtmlElement[]
+  let planned: PlannedRule[]
+  let built: ReturnType<typeof planBuilt>['plan']
+  // A key whose copies cannot be told apart by where they sit is refused:
+  // its elements stay in the built elements' layer, and the rules replan.
+  for (;;) {
+    scope = [...markupScope, ...parted.keys()]
+    planned = planRules(
+      rules.map((rule) => ringRewrites.get(rule.id) ?? rule),
+      planDynamic,
+      scope,
+      page.root,
+      new Set(parted.keys()),
+    )
+    const result = planBuilt(planned, parted, markupSet)
+    built = result.plan
+    if (!result.refused.size) break
+    for (const [element, key] of parted)
+      if (result.refused.has(key)) parted.delete(element)
+  }
   const plannedOf = new Map<number, PlannedRule>(
     planned.map((rule) => [rule.rule.id, rule]),
   )
@@ -455,6 +479,7 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
     inline,
     valueOf,
     rootDeclaration,
+    built,
   )
   return {
     structure,
@@ -473,13 +498,61 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
     rootDeclaration,
     scriptText,
     scriptVars,
-    scope,
+    scope: markupScope,
+    parted,
     planned,
     plannedOf,
     valueOf,
     structural,
     uses,
   }
+}
+
+/**
+ * The elements scripts build that become parts, by the class value that
+ * names each: an element the import knows the place of, whose whole class
+ * value an effect writes as a constant it can rewrite. A head script, or an
+ * inline module the effect cannot hold, keeps its classes, and so does a
+ * value with a class a script selects or toggles as a state.
+ */
+function builtParts(
+  page: { root: HtmlElement },
+  dynamic: Dynamic,
+  inlineScripts: readonly { text: string; head?: boolean }[],
+  external: readonly { text?: string }[],
+): Map<HtmlElement, string> {
+  const kept = (script: { text: string; head?: boolean }) =>
+    script.head || /^\s*import\s/m.test(script.text)
+  const rewritable = new Set(
+    [
+      ...inlineScripts.filter((script) => !kept(script)),
+      ...external.filter((script) => script.text !== undefined),
+    ].flatMap((script) => [...builtClassValues(script.text!)]),
+  )
+  const fixed = new Set(
+    inlineScripts
+      .filter(kept)
+      .flatMap((script) => [...builtClassValues(script.text)]),
+  )
+  const read = new Set(
+    [...inlineScripts, ...external].flatMap((script) =>
+      script.text ? [...scriptSelectedClasses(script.text)] : [],
+    ),
+  )
+  const parted = new Map<HtmlElement, string>()
+  for (const element of anchoredBuilt(dynamic, page.root)) {
+    const names = classes(element)
+    const key = names.join(' ')
+    if (
+      !names.length ||
+      !rewritable.has(key) ||
+      fixed.has(key) ||
+      names.some((name) => read.has(name) || dynamic.stateClasses.has(name))
+    )
+      continue
+    parted.set(element, key)
+  }
+  return parted
 }
 
 /** A page's sections, motion, parameters, document layer and plans. */
@@ -558,6 +631,7 @@ export function emitPage(
     rootDeclaration,
     scriptText,
     scope,
+    parted,
     structural,
     uses,
     plannedOf,
@@ -657,7 +731,12 @@ export function emitPage(
             .filter((d) => structural.has(d.id))
             .map((d) => [d.id, structural.get(d.id)!] as const)
         : reason === undefined &&
-            builtCanMatch(rule.selector, dynamic, page.root)
+            builtCanMatch(
+              rule.selector,
+              dynamic,
+              page.root,
+              new Set(parted.keys()),
+            )
           ? rule.declarations
               .filter(
                 (d) => !structural.has(d.id) && !rootDeclaration.has(d.id),
@@ -759,6 +838,25 @@ export function emitPage(
         for (const compound of complex.compounds)
           for (const simple of compound.simples)
             if (simple.kind === 'class') keptClasses.add(simple.name)
+  // A script writes a built part's class as the server publishes it, beside
+  // any class of its value a rule above still reads.
+  const builtKeys = new Set(parted.values())
+  if (builtKeys.size) {
+    const parts = new Map(
+      [...builtKeys].map((key) => [
+        key,
+        key
+          .split(' ')
+          .filter((name) => keptClasses.has(name))
+          .join(' '),
+      ]),
+    )
+    for (const effect of effects)
+      if (effect.code && !effect.skipped)
+        effect.code = writeBuiltClasses(effect.code, parts)
+    for (const [src, code] of externalCode)
+      externalCode.set(src, writeBuiltClasses(code, parts))
+  }
   const references = scriptClassReferences(scriptText)
   const markupClasses = new Set(scope.flatMap((element) => classes(element)))
   // A class no kept rule reads and a script only selects is a hook: the
@@ -839,6 +937,7 @@ export function emitPage(
   for (const section of sections) {
     // The document section is written only when a rule styles html or body.
     if (section.only && !Object.keys(section.styles).length) continue
+    if (section.built) continue
     files[`${section.name}.sketch.tsx`] = sketchSource(section, {
       sketchModule,
       keptClasses,
@@ -921,8 +1020,9 @@ export function emitPage(
         emit.brandModule,
         variants,
       )
+      if (section.built) files[`${section.name}.tsx`] = builtSource(section)
       // The document's parts spread on the app's own <html> and <body>.
-      if (!section.only)
+      else if (!section.only)
         files[`${section.name}.tsx`] = componentSource(section, {
           keptClasses,
           className,
@@ -960,6 +1060,7 @@ export function emitPage(
   files['page.tsx'] = pageSource(
     page.sections.filter((s) => !s.elements),
     page.body,
+    sections.some((section) => section.built) && !options.system,
   )
   const { states, contexts, media } = brand.plans
   if (!options.system && !emit.brandModule) {

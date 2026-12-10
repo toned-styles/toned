@@ -355,6 +355,8 @@ export interface ContextPlan {
    * sibling's state keeps the nearest: the parent holding both is the one.
    */
   providers?: 'any'
+  /** The values a valued context takes: `@within name=value` reads one. */
+  values?: string[]
 }
 
 /** A sibling state the markup must confirm: each `child`'s parent holds one

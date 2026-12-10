@@ -1201,6 +1201,117 @@ export function renameScriptClasses(
   return out + code.slice(at)
 }
 
+/** A statement that sets an element's whole class: `.className = …`, `setAttribute('class', …)`. */
+const WHOLE_CLASS = /\.className\s*=(?!=)|setAttribute\s*\(\s*['"]class['"]\s*,/
+
+type ClassValue = {
+  /** The value's span in the code, inside its literal. */
+  start: number
+  end: number
+  /** The value, its spaces collapsed. */
+  value: string
+  /** The quote of the literal holding it. */
+  quote: string
+}
+
+/**
+ * Each whole class value a script writes as a constant: `class="…"` in markup
+ * it builds, or a literal it sets as `className` or the `class` attribute. A
+ * value with `${…}` in it is not constant, and `classList` calls set single
+ * names, never a whole value.
+ */
+function classValues(code: string, offset = 0): ClassValue[] {
+  const found: ClassValue[] = []
+  const push = (start: number, raw: string, quote: string) => {
+    if (/[${}]/.test(raw) || !raw.trim()) return
+    found.push({
+      start: offset + start,
+      end: offset + start + raw.length,
+      value: raw.trim().replace(/\s+/g, ' '),
+      quote,
+    })
+  }
+  for (const literal of literals(code)) {
+    const quote = code[literal.start - 1]!
+    if (WHOLE_CLASS.test(literal.context)) {
+      push(literal.start, literal.text, quote)
+      continue
+    }
+    // A template's own text is read with its expressions blanked; the
+    // strings inside an expression are read on their own.
+    for (const match of literal.masked.matchAll(MARKUP_CLASS_VALUE)) {
+      const start =
+        literal.start +
+        match.index +
+        match[0].length -
+        match[1]!.length -
+        match[2]!.length
+      push(start, code.slice(start, start + match[2]!.length), quote)
+    }
+    if (quote !== '`') continue
+    for (let i = 0; i < literal.text.length; i++) {
+      if (literal.text[i] !== '$' || literal.text[i + 1] !== '{') continue
+      const end = closing(literal.text, i + 1)
+      if (end < 0) break
+      found.push(
+        ...classValues(
+          literal.text.slice(i + 2, end),
+          offset + literal.start + i + 2,
+        ),
+      )
+      i = end
+    }
+  }
+  return found.sort((a, b) => a.start - b.start)
+}
+
+/** The whole class values a script writes as constants (see {@link classValues}). */
+export const builtClassValues = (code: string): Set<string> =>
+  new Set(classValues(code).map((place) => place.value))
+
+/** The class names a script selects, wherever else it names them. */
+export const scriptSelectedClasses = (code: string): Set<string> =>
+  new Set(
+    classPlaces(code)
+      .filter((place) => place.kind === 'selector')
+      .map((place) => place.name),
+  )
+
+/**
+ * Reads the classes the server publishes for the parts a script builds
+ * (`<BuiltParts>` in `@toned/react`), once, when first asked.
+ */
+const BUILT_READER =
+  "const tonedBuilt = ((map) => (name) => (map ??= Object.assign({}, ...Array.from(document.querySelectorAll('script[data-toned-built]'), (s) => JSON.parse(s.textContent))))[name] ?? '')()\n"
+
+/**
+ * Each whole class value in `parts` written as the class its part compiles
+ * to, read from the page at runtime: `'<span class="fill">'` becomes
+ * `'<span class="' + tonedBuilt('fill') + '">'`. `parts` gives the names of
+ * the value to keep beside it (a class some rule still reads), or ''. The
+ * reader is declared once, at the top, when anything is rewritten.
+ */
+export function writeBuiltClasses(
+  code: string,
+  parts: ReadonlyMap<string, string>,
+): string {
+  let out = ''
+  let at = 0
+  for (const place of classValues(code)) {
+    const kept = parts.get(place.value)
+    if (kept === undefined) continue
+    const read = `tonedBuilt(${JSON.stringify(place.value).replace(/^"|"$/g, "'")})`
+    const value =
+      place.quote === '`'
+        ? `${kept ? `${kept} ` : ''}\${${read}}`
+        : `${kept ? `${kept} ` : ''}${place.quote} + ${read} + ${place.quote}`
+    out += code.slice(at, place.start) + value
+    at = place.end
+  }
+  if (!at) return code
+  return BUILT_READER + out + code.slice(at)
+}
+
 /**
  * Where a script names one of `names` as `.name` in text the import does not
  * read as a selector, such as a stylesheet it builds: a rename would miss it.
