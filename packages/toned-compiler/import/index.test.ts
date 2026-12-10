@@ -1018,3 +1018,23 @@ document.querySelector('#thumbs').innerHTML = '<button type="button"><span class
   expect(hero).toMatch(/\bstage\b/)
   expect(hero).toMatch(/\bthumbs\b/)
 })
+
+test('a variable a script writes into the markup it builds stays a var() read with its fallback', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.scope { position: relative }
+.scope .ann::before { content: ''; height: var(--lead, 18px) }
+</style></head><body>
+<section class="hero"><div class="scope" id="scope"></div></section>
+<script>
+const x = 40
+document.querySelector('#scope').innerHTML = \`<span class="ann" style="left:\${x}%;--lead:14px"></span>\`
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css']!
+  expect(css).toMatch(/height: var\(--lead, 18px\)/)
+  expect(css).not.toMatch(/height: 18px/)
+})

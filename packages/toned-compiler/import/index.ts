@@ -362,11 +362,21 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
     ...external.map((script) => script.text ?? ''),
   ].join('\n')
   const scriptVars = new Set<string>()
-  for (const match of scriptText.matchAll(
-    /setProperty\(\s*(['"`])(--[\w-]+)\1/g,
-  )) {
-    runtimeVars.add(match[2]!)
-    scriptVars.add(match[2]!)
+  // A script assigns a variable through setProperty, or declares it in a
+  // style attribute of the markup it builds.
+  const written = [
+    ...[...scriptText.matchAll(/setProperty\(\s*(['"`])(--[\w-]+)\1/g)].map(
+      (match) => match[2]!,
+    ),
+    ...[...scriptText.matchAll(/style=(['"])([^'"]*)\1/g)].flatMap((match) =>
+      [...match[2]!.matchAll(/(?:^|;)\s*(--[\w-]+)\s*:/g)].map(
+        (declaration) => declaration[1]!,
+      ),
+    ),
+  ]
+  for (const name of written) {
+    runtimeVars.add(name)
+    scriptVars.add(name)
   }
   // A variable the page reassigns is read through var(), so its root value
   // stays a declaration on Html: the base the reassignments override.
