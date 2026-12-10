@@ -72,7 +72,8 @@ const TRANSITIONS = {
 } as const
 type TransitionGroup = keyof typeof TRANSITIONS
 
-const DEFAULT_MEDIA = {
+/** The media queries every site has, by key. */
+export const SITE_MEDIA = {
   sm: '(min-width: 40rem)',
   md: '(min-width: 48rem)',
   lg: '(min-width: 64rem)',
@@ -80,7 +81,8 @@ const DEFAULT_MEDIA = {
   'can-hover': '(hover: hover)',
 } as const
 
-const DEFAULT_STATES = {
+/** The states every site has, by alias. */
+export const SITE_STATES = {
   disabled: ':disabled',
   'enabled-hover': ':enabled:hover',
   'focus-visible': ':focus-visible',
@@ -412,9 +414,8 @@ export function defineSiteSystem<
     tokens,
     conditions: {
       animations: brand.animations.animations as Animations['animations'],
-      media: { ...DEFAULT_MEDIA, ...brand.media } as typeof DEFAULT_MEDIA &
-        Media,
-      states: { ...DEFAULT_STATES, ...brand.states } as typeof DEFAULT_STATES &
+      media: { ...SITE_MEDIA, ...brand.media } as typeof SITE_MEDIA & Media,
+      states: { ...SITE_STATES, ...brand.states } as typeof SITE_STATES &
         States,
       bridges: {
         placeholder: { selector: '::placeholder', properties: ['color'] },

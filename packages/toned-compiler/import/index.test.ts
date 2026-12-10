@@ -105,6 +105,9 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     'vocabulary.ts',
   ])
   const hero = files['hero.sketch.tsx']!
+  expect(hero).toMatch(
+    /defineSketch\(\{\n  name: 'hero',\n(  states,\n)?  media,\n  contexts,\n/,
+  )
   expect(hero).toContain("'@within js': {")
   expect(hero).toContain(
     "export const contexts = {\n  js: {\n    root: '[data-js]',",

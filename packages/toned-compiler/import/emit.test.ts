@@ -56,6 +56,7 @@ export const states = {
 
 export default defineSketch({
   name: 'top',
+  states,
   styles: {
     Root: {
       padding: '16px',

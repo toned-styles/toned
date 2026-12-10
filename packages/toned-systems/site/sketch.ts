@@ -225,3 +225,13 @@ export function sketchToTokens(
   }
   return out
 }
+
+export {
+  contextClass,
+  isCondition,
+  sketchCss,
+  type SketchConditions,
+  type SketchContext,
+  type SketchParts,
+  type SketchRules,
+} from './sketch-css.ts'

@@ -297,6 +297,9 @@ export function sketchSource(
     ...head,
     'export default defineSketch({',
     `  name: ${quote(section.name)},`,
+    ...(['states', 'media', 'contexts'] as const)
+      .filter((key) => Object.keys(section[key]).length)
+      .map((key) => `  ${key},`),
     `  styles: ${literal(section.styles, '  ')},`,
     '  Page: ({ s }) => (',
     sectionJsx(section, options),
