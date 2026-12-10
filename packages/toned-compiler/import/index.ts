@@ -73,6 +73,8 @@ import {
 import {
   buildVocabulary,
   classify,
+  composedRuleName,
+  composedRules,
   composedType,
   declaredProperties,
   roleOf,
@@ -164,12 +166,18 @@ export function pageVocabulary(
   )
   const vocab =
     options.system?.vocabulary ??
-    buildVocabulary(
-      uses,
-      rootVars,
-      options.exact ? EXACT : undefined,
-      pages.flatMap((page) => [...composedTypes(page).values()]),
-    )
+    buildVocabulary(uses, rootVars, options.exact ? EXACT : undefined, {
+      types: pages.flatMap((page) =>
+        [...composedOn(page).values()].flatMap((own) =>
+          own.type ? [own.type] : [],
+        ),
+      ),
+      rules: pages.flatMap((page) =>
+        [...composedOn(page).values()].flatMap((own) =>
+          Object.values(own.rules ?? {}),
+        ),
+      ),
+    })
   const roles = rolesByRule(
     pages.flatMap((page) => page.uses),
     vocab,
@@ -179,12 +187,18 @@ export function pageVocabulary(
 }
 
 /** The type each styled block composes from two or more rules, by block. */
-function composedTypes(
+interface Composed {
+  type?: Partial<TypeRole>
+  rules?: Record<string, string>
+}
+
+/** What several rules compose on each element: its type and border rules. */
+function composedOn(
   analysis: Pick<PageAnalysis, 'structure' | 'uses'>,
-): Map<Rules, Partial<TypeRole>> {
+): Map<Rules, Composed> {
   const { structure, uses } = analysis
   const useById = new Map(uses.map((use) => [use.id, use]))
-  const out = new Map<Rules, Partial<TypeRole>>()
+  const out = new Map<Rules, Composed>()
   const visit = (block: Rules) => {
     const ids = structure.sources.get(block)
     const own = Object.entries(block).flatMap(([key, value]) => {
@@ -195,8 +209,9 @@ function composedTypes(
       const use = useById.get(ids?.get(key) ?? -1)
       return use ? [use] : []
     })
-    const tuple = composedType(own)
-    if (tuple) out.set(block, tuple)
+    const type = composedType(own)
+    const rules = composedRules(own)
+    if (type || rules) out.set(block, { type, rules })
   }
   for (const section of structure.sections)
     for (const block of Object.values(section.styles)) visit(block)
@@ -736,9 +751,14 @@ export function emitPage(
         )
         .map(([name]) => name),
     )
-    const composed = composedTypes(analysis)
-    const typeRoleOf = (block: Rules) => {
-      const tuple = composed.get(block)
+    const composed = composedOn(analysis)
+    const composedOf = (block: Rules, prop: string) => {
+      const own = composed.get(block)
+      if (prop !== 'typeRole') {
+        const value = own?.rules?.[prop]
+        return value === undefined ? undefined : composedRuleName(value)
+      }
+      const tuple = own?.type
       if (!tuple) return undefined
       const role = roleOf(vocab, tuple)
       if (!role)
@@ -758,7 +778,7 @@ export function emitPage(
             (id) => outcomes.get(id),
             numeric,
             `${section.name} ${part} `,
-            typeRoleOf,
+            composedOf,
           ),
         ]),
       )

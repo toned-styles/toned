@@ -503,6 +503,50 @@ export function composedType(
   return typeTuples(typed.map((use) => ({ ...use, rule: 0 }))).get(0)
 }
 
+/** The width longhands each border shorthand sets. */
+const WIDTHS_OF: Record<string, readonly string[]> = {
+  border: ['borderWidth', 'borderTopWidth', 'borderBottomWidth'],
+  borderTop: ['borderTopWidth'],
+  borderBottom: ['borderBottomWidth'],
+}
+
+/**
+ * The border rules one element's declarations compose, by width longhand.
+ * A width alone keeps the style the element has, but a part writes one rule
+ * per side: `border: 4px solid` then `border-width: 3px` on one element is a
+ * 3px solid rule, written whole (`borderWidth: 'px3'`).
+ */
+export function composedRules(
+  uses: readonly Use[],
+): Record<string, string> | undefined {
+  const styles: Record<string, string> = {}
+  const out: Record<string, string> = {}
+  for (const use of uses) {
+    if (use.runtime?.length) continue
+    const widths = WIDTHS_OF[use.property]
+    if (widths) {
+      const { style } = borderParts(use.value)
+      for (const prop of widths) {
+        delete out[prop]
+        if (style) styles[prop] = style
+        else delete styles[prop]
+      }
+      continue
+    }
+    const alone = WIDTHS.has(use.property) && widthRule(use.value)
+    const style = styles[use.property]
+    if (alone && style) out[use.property] = `${alone.width} ${style}`
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/** A composed rule's site name: its width and style, as a shorthand's. */
+export function composedRuleName(value: string): string | undefined {
+  const { width, style } = borderParts(value)
+  const px = toPx(width ?? '')
+  return px === undefined || !style ? undefined : ruleName(px, style)
+}
+
 /** The vocabulary's type role for a tuple, if it has one. */
 export function roleOf(
   vocab: Vocabulary,
@@ -534,8 +578,12 @@ export function buildVocabulary(
   uses: Use[],
   rootVars: ReadonlyMap<string, string>,
   tolerance: Tolerance = T,
-  /** Type tuples several rules compose on one element (`composedType`). */
-  composed: readonly Partial<TypeRole>[] = [],
+  /** What several rules compose on one element: type tuples
+   * (`composedType`) and border rules (`composedRules`). */
+  composed: {
+    types?: readonly Partial<TypeRole>[]
+    rules?: readonly string[]
+  } = {},
 ): Vocabulary {
   const live = uses.filter((use) => !use.runtime?.length)
   const seedsOf = (test: (value: string) => boolean) =>
@@ -721,6 +769,10 @@ export function buildVocabulary(
     const name = ruleName(px, style)
     if (name !== 'thin') rules[name] = `${width} ${style}`
   }
+  for (const value of composed.rules ?? []) {
+    const name = composedRuleName(value)
+    if (name && name !== 'thin') rules[name] = value
+  }
 
   // Transitions no site group fits, named by their properties.
   const transitions: Record<string, BrandTransitionLayer[]> = {}
@@ -749,7 +801,7 @@ export function buildVocabulary(
   ))
     fonts[name] = value
   let fontIndex = 0
-  const tuples = [...typeTuples(live).values(), ...composed]
+  const tuples = [...typeTuples(live).values(), ...(composed.types ?? [])]
   for (const tuple of tuples) {
     if (!tuple.fontFamily) continue
     if (!Object.values(fonts).includes(tuple.fontFamily))

@@ -59,8 +59,10 @@ export function tokenRules(
   /** Parameters typed as numbers, written as numbers. */
   numeric: ReadonlySet<string>,
   where = '',
-  /** The type role a block's rules compose, when more than one sets its type. */
-  typeRoleOf: (block: Rules) => string | undefined = () => undefined,
+  /** The token a block's rules compose for a prop, when more than one sets
+   * it: a type role, or a border rule a width and a shorthand share. */
+  composedOf: (block: Rules, prop: string) => string | undefined = () =>
+    undefined,
 ): TokenRules {
   const out: TokenRules = {}
   for (const [key, value] of Object.entries(rules)) {
@@ -82,7 +84,7 @@ export function tokenRules(
         outcomeOf,
         numeric,
         `${where}${key} `,
-        typeRoleOf,
+        composedOf,
       )
       continue
     }
@@ -99,7 +101,8 @@ export function tokenRules(
         `${where}${key}: ${value} has no token outcome (${outcome ? `${outcome.kind}${'reason' in outcome ? `: ${outcome.reason}` : ''}` : 'no declaration'})`,
       )
     const props = outcome.prop.split(' + ')
-    const composed = outcome.prop === 'typeRole' ? typeRoleOf(rules) : undefined
+    const composed =
+      props.length === 1 ? composedOf(rules, outcome.prop) : undefined
     const tokens =
       props.length > 1 ? words(outcome.token) : [composed ?? outcome.token]
     if (tokens.length !== props.length)

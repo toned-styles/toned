@@ -823,3 +823,19 @@ h1 { font-size: 50px; line-height: .94; letter-spacing: -.048em }
   const note = roles.find(([name]) => name === roleOf('Note'))?.[1]
   expect(note).toBe("fontSize: '48px',")
 })
+
+test("a width after a border on one element is the border's rule at that width, style kept", () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.sizers i { border: 4px dashed #D8CFC2 }
+.ring .sizers i { border-width: 3px }
+</style></head><body>
+<section class="hero"><div class="ring"><div class="sizers"><i></i></div></div></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['brand.ts']).toMatch(/'dashed-px3': '3px dashed'/)
+  expect(files['hero.styles.ts']).toMatch(/borderWidth: 'dashed-px3'/)
+})
