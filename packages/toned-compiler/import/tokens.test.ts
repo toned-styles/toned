@@ -1,0 +1,78 @@
+import { expect, test } from 'vitest'
+
+import type { Rules, Sources } from './structure.ts'
+import { tokenRules } from './tokens.ts'
+import type { Outcome } from './vocabulary.ts'
+
+const tokens = (rules: Rules, outcomes: Record<string, Outcome>) => {
+  const sources: Sources = new WeakMap()
+  const ids = new Map<number, Outcome>()
+  let next = 0
+  const index = (node: Rules) => {
+    const from = new Map<string, number>()
+    for (const [key, value] of Object.entries(node)) {
+      if (typeof value === 'object') index(value)
+      else if (outcomes[key]) {
+        from.set(key, next)
+        ids.set(next++, outcomes[key]!)
+      }
+    }
+    sources.set(node, from)
+  }
+  index(rules)
+  return tokenRules(rules, sources, (id) => ids.get(id), new Set(['--d']))
+}
+
+test('a shorthand outcome is its props in order, a token holding spaces kept whole', () => {
+  expect(
+    tokens(
+      { padding: 'calc(var(--pt) + 4px) 18px 18px 26px' },
+      {
+        padding: {
+          kind: 'token',
+          prop: 'paddingTop + paddingBottom + paddingRight + paddingLeft',
+          token: 'calc(var(--pt) + 4px) 4.5 4.5 6.5',
+        },
+      },
+    ),
+  ).toEqual({
+    paddingTop: 'calc(var(--pt) + 4px)',
+    paddingBottom: '4.5',
+    paddingRight: '4.5',
+    paddingLeft: '6.5',
+  })
+})
+
+test('a shared type role is written once, a number parameter as a number, contexts kept', () => {
+  expect(
+    tokens(
+      {
+        $context: 'hero',
+        fontSize: '48px',
+        lineHeight: '1.1',
+        '--d': '2',
+        ':hover': { color: '#000' },
+      },
+      {
+        fontSize: { kind: 'token', prop: 'typeRole', token: 'type-1' },
+        lineHeight: { kind: 'token', prop: 'typeRole', token: 'type-1' },
+        '--d': { kind: 'token', prop: '--d', token: '2' },
+        color: { kind: 'token', prop: 'textColor', token: 'ink' },
+      },
+    ),
+  ).toEqual({
+    $context: 'hero',
+    typeRole: 'type-1',
+    '--d': 2,
+    ':hover': { textColor: 'ink' },
+  })
+})
+
+test('a value with no token outcome is an error naming where it sits', () => {
+  expect(() =>
+    tokens(
+      { ':hover': { float: 'left' } },
+      { float: { kind: 'structural', reason: 'x' } },
+    ),
+  ).toThrow(':hover float: left has no token outcome (structural)')
+})

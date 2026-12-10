@@ -294,10 +294,15 @@ export interface SketchSection {
   media: Record<string, string>
 }
 
+/** The declaration behind each value of a folded rules tree. */
+export type Sources = WeakMap<Rules, Map<string, number>>
+
 export interface StructureResult {
   sections: SketchSection[]
   /** Outcomes structure decides (pseudo-element text moved into markup). */
   overrides: Map<number, Outcome>
+  /** Each style value's declaration, by the rules node and key holding it. */
+  sources: Sources
   /** Cascade approximations and other notes for the report. */
   notes: string[]
 }
@@ -367,6 +372,7 @@ const normalFieldsIn = (
 function fold(
   contributions: Contribution[],
   valueOf: (declaration: SourceDeclaration) => string,
+  sources: Sources,
   note: (text: string) => void = () => {},
 ): Rules {
   const out: Rules = {}
@@ -381,6 +387,9 @@ function fold(
     const key = propertyKey(contribution.declaration.property)
     delete node[key]
     node[key] = valueOf(contribution.declaration)
+    const from = sources.get(node) ?? new Map<string, number>()
+    from.set(key, contribution.declaration.id)
+    sources.set(node, from)
     const marked = important.get(node) ?? new Set<string>()
     if (contribution.declaration.important) marked.add(key)
     else marked.delete(key)
@@ -434,6 +443,7 @@ export function buildSections(
 ): StructureResult {
   const overrides = new Map<number, Outcome>()
   const notes: string[] = []
+  const sources: Sources = new WeakMap()
   const live = planned.filter((rule) => !rule.reason)
 
   const sections = page.sections.map((section): SketchSection => {
@@ -572,8 +582,12 @@ export function buildSections(
           name,
           contributionsOf.get(element)!,
         )
-        for (const context of providers.get(element) ?? [])
-          sketch.styles[name] = { $context: context, ...sketch.styles[name] }
+        for (const context of providers.get(element) ?? []) {
+          const own = sketch.styles[name]!
+          sketch.styles[name] = { $context: context, ...own }
+          const from = sources.get(own)
+          if (from) sources.set(sketch.styles[name]!, from)
+        }
       }
       sketch.partOf.set(element, name)
     }
@@ -605,6 +619,7 @@ export function buildSections(
             .filter((c) => c.declaration.property !== 'content')
             .map((c) => ({ ...c, path: c.path.slice(0, -1) })),
           valueOf,
+          sources,
         )
         for (const c of group)
           if (c.declaration.property === 'content')
@@ -616,7 +631,9 @@ export function buildSections(
         generated[side] = { part: name, text }
         sketch.generated.set(element, generated)
       }
-      return fold(keep, valueOf, (text) => notes.push(`${part}: ${text}`))
+      return fold(keep, valueOf, sources, (text) =>
+        notes.push(`${part}: ${text}`),
+      )
     }
 
     return sketch
@@ -664,7 +681,7 @@ export function buildSections(
     }
   }
 
-  return { sections, overrides, notes }
+  return { sections, overrides, sources, notes }
 }
 
 /**

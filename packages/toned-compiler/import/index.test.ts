@@ -109,9 +109,14 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   expect(Object.keys(files).sort()).toEqual([
     'brand.ts',
     'document.sketch.tsx',
+    'document.styles.ts',
     'effects.ts',
     'hero.sketch.tsx',
+    'hero.styles.ts',
+    'hero.tsx',
     'menu.sketch.tsx',
+    'menu.styles.ts',
+    'menu.tsx',
     'report.json',
     'report.md',
     'structural.css',
@@ -354,4 +359,57 @@ test('the focus ring is the document layer; a ring colour under a part is its --
   expect(
     report.declarations.find((d) => d.selector === '.viz *')?.outcome,
   ).toEqual({ kind: 'token', prop: 'animation.reducedMotion', token: 'none' })
+})
+
+test('toned: each section is a brand stylesheet of tokens and a component spreading it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+:root { --ink: #1e1b19; --paper: #f6f1ea }
+.hero { padding: 0 28px; background: var(--paper); --d: 2 }
+.hero h1 { font-size: 48px; line-height: 1.1; border: 1px solid var(--ink) }
+.hero h1:hover { color: var(--ink) }
+@media (min-width: 48rem) { .hero { padding: 0 64px } }
+</style></head><body>
+<section class="hero"><h1 class="title">Fish &amp; chips</h1></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['hero.styles.ts']).toBe(`import { brand } from './brand.ts'
+
+export const heroStyles = brand.stylesheet({
+  Root: {
+    paddingY: '0',
+    paddingX: '7',
+    bgColor: 'paper',
+    '--d': 2,
+    '@md': {
+      paddingY: '0',
+      paddingX: '16',
+    },
+  },
+  Title: {
+    typeRole: 'type-1',
+    borderWidth: 'thin',
+    borderColor: 'ink',
+    ':hover': {
+      textColor: 'ink',
+    },
+  },
+})
+`)
+  expect(files['hero.tsx']).toBe(`import { useStyles } from '@toned/react'
+
+import { heroStyles } from './hero.styles.ts'
+
+export function Hero() {
+  const s = useStyles(heroStyles)
+  return (
+    <section {...s.Root} data-toned-import="">
+      <h1 {...s.Title}>{"Fish & chips"}</h1>
+    </section>
+  )
+}
+`)
 })

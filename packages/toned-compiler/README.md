@@ -193,6 +193,13 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
   Media queries become site keys (`@sm` to `@xl`, `@can-hover`) or a raw
   `@media` key. Ancestor state becomes `@within` a context, and classes that
   scripts toggle become `data-*` states.
+- `<section>.styles.ts` and `<section>.tsx` (only with `--system none`): the
+  port. The styles file is the sketch's parts as `brand.stylesheet({...})`,
+  each raw value replaced by the tokens its outcome names, with the same
+  nesting. The component renders the sketch's markup with `useStyles`. The
+  document section writes only its styles; the app spreads its `Html` and
+  `Body` parts on its own `<html>` and `<body>`. A value with no token outcome
+  stops the import with its section, part and key.
 - `structural.css`: rules with no toned form, each with the reason and its
   source line.
 - `effects.ts`: inline scripts, with `classList` toggles rewritten to `data-*`

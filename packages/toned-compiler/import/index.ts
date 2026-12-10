@@ -23,6 +23,8 @@ import {
   structuralCss,
   vocabularySource,
   type EffectScript,
+  componentSource,
+  stylesSource,
 } from './emit.ts'
 import { classes, readPage, walk, type HtmlElement } from './html.ts'
 import { brandParameters } from './parameters.ts'
@@ -42,6 +44,7 @@ import {
   structuralReason,
   type PlannedRule,
 } from './structure.ts'
+import { tokenRules } from './tokens.ts'
 import {
   camel,
   measureClamp,
@@ -265,6 +268,7 @@ export function importPage(options: ImportOptions): ImportResult {
   const {
     sections,
     overrides,
+    sources: valueSources,
     notes: foldNotes,
   } = buildSections(page, planned, inline, valueOf, rootDeclaration)
   notes.push(...foldNotes)
@@ -414,6 +418,37 @@ export function importPage(options: ImportOptions): ImportResult {
       stateClasses: dynamic.stateClasses,
       dropped,
     })
+  }
+  // The port: per section, a brand stylesheet of tokens and a component.
+  if (!options.system) {
+    const numeric = new Set(
+      Object.entries(parameters.parameters)
+        .filter(([, type]) => type === 'number')
+        .map(([name]) => name),
+    )
+    for (const section of sections) {
+      if (section.only && !Object.keys(section.styles).length) continue
+      const tokens = Object.fromEntries(
+        Object.entries(section.styles).map(([part, rules]) => [
+          part,
+          tokenRules(
+            rules,
+            valueSources,
+            (id) => outcomes.get(id),
+            numeric,
+            `${section.name} ${part} `,
+          ),
+        ]),
+      )
+      files[`${section.name}.styles.ts`] = stylesSource(section, tokens)
+      // The document's parts spread on the app's own <html> and <body>.
+      if (!section.only)
+        files[`${section.name}.tsx`] = componentSource(section, {
+          keptClasses,
+          stateClasses: dynamic.stateClasses,
+          dropped: [],
+        })
+    }
   }
   for (const item of dropped)
     unrewritten.push({ origin: options.page, ...item })

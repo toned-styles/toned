@@ -8,6 +8,7 @@ import type { SourceDeclaration, SourceRule } from './css.ts'
 import { attr, classes, type HtmlElement, type HtmlNode } from './html.ts'
 import { parseSelectorList, stateName, type Dynamic } from './selector.ts'
 import { structuralSelector, type SketchSection } from './structure.ts'
+import type { TokenRules } from './tokens.ts'
 import type { Vocabulary } from './vocabulary.ts'
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
@@ -310,6 +311,56 @@ export function sketchSource(
     sectionJsx(section, options),
     '  ),',
     '})',
+    '',
+  ].join('\n')
+}
+
+/** A section's component name: `sec-2` is `Sec2`. */
+export const componentName = (section: string) =>
+  section
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join('')
+    .replace(/^(?=\d)/, 'S')
+
+/** A section's stylesheet name: `sec-2` is `sec2Styles`. */
+export const stylesName = (section: string) => {
+  const name = componentName(section)
+  return `${name[0]!.toLowerCase()}${name.slice(1)}Styles`
+}
+
+/** One section's `*.styles.ts`: its parts as a brand stylesheet of tokens. */
+export function stylesSource(
+  section: SketchSection,
+  tokens: TokenRules | Record<string, TokenRules>,
+  brandModule = './brand.ts',
+): string {
+  return [
+    `import { brand } from ${quote(brandModule)}`,
+    '',
+    `export const ${stylesName(section.name)} = brand.stylesheet(${literal(tokens)})`,
+    '',
+  ].join('\n')
+}
+
+/** One section's component: the sketch's markup, spreading its stylesheet. */
+export function componentSource(
+  section: SketchSection,
+  options: MarkupOptions,
+): string {
+  const styles = stylesName(section.name)
+  return [
+    "import { useStyles } from '@toned/react'",
+    '',
+    `import { ${styles} } from ${quote(`./${section.name}.styles.ts`)}`,
+    '',
+    `export function ${componentName(section.name)}() {`,
+    `  const s = useStyles(${styles})`,
+    '  return (',
+    sectionJsx(section, options),
+    '  )',
+    '}',
     '',
   ].join('\n')
 }
