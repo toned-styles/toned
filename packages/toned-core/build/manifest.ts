@@ -4,6 +4,7 @@ import {
   collectAdHocConditions,
 } from '../utils/conditions.ts'
 import { collectWebRules } from '../web/collect.ts'
+import type { BuildSubset } from './subset.ts'
 
 export type BuildManifest = Readonly<{
   version: 1
@@ -17,6 +18,9 @@ export type BuildManifest = Readonly<{
   conditions: readonly string[]
   fingerprint: string
   extensions?: readonly string[]
+  /** Present for a subset build: the only token values and pseudo element
+   *  fields its CSS writes. The renderer refuses a sheet that needs others. */
+  subset?: BuildSubset
 }>
 
 export type BuildArtifact = Readonly<{ css: string; manifest: BuildManifest }>

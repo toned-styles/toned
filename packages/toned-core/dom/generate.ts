@@ -139,6 +139,14 @@ export function generate<const S extends TokenStyleDeclaration>(
      * declared widths only.
      */
     conditions?: readonly string[]
+    /**
+     * Write only these token values (`gap_4`) and pseudo element fields
+     * (`after:content`); `buildStyles({ subset })` collects them from sheets.
+     */
+    subset?: {
+      readonly atoms: ReadonlySet<string>
+      readonly pseudoElements: ReadonlySet<string>
+    }
   },
 ) {
   const {
@@ -474,6 +482,11 @@ export function generate<const S extends TokenStyleDeclaration>(
         // that cannot be statically generated into CSS
         return
       }
+      if (
+        opts?.subset &&
+        !opts.subset.atoms.has(`${key}_${valueClassName(value)}`)
+      )
+        return
 
       // Static CSS generation is the web target, so a per-platform token
       // resolves its web branch here (its native branch resolves inline under
@@ -592,6 +605,11 @@ export function generate<const S extends TokenStyleDeclaration>(
         // oxlint-disable-next-line typescript/no-explicit-any -- token values are dynamically typed
         token.values.forEach((value: any) => {
           if (value instanceof Number || value instanceof String) return
+          if (
+            opts?.subset &&
+            !opts.subset.atoms.has(`${key}_${valueClassName(value)}`)
+          )
+            return
           const result = resolveConfiguredToken(token, value, tokens, {
             ...layout,
             platform: 'web',
@@ -617,6 +635,8 @@ export function generate<const S extends TokenStyleDeclaration>(
   // `--toned-<pseudo>-<field>` and the marker class; this rule draws it.
   for (const { name, selector } of PSEUDO_ELEMENTS)
     for (const field of pseudoElementFields(declaration, !!opts?.id)) {
+      if (opts?.subset && !opts.subset.pseudoElements.has(`${name}:${field}`))
+        continue
       const marker = pseudoMarker(name, field)
       styles += `${scope}.${marker}${selector}{${camelToKebab(field)}:var(--${marker})}`
     }

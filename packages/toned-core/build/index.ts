@@ -1,3 +1,4 @@
+import { compilePlan } from '../core/plan.ts'
 import { assertThemeSides, generateThemes } from '../dom/themes.ts'
 import { getStylesheetPlan } from '../stylesheet/plans.ts'
 import type { SystemOptions } from '../system/definition.ts'
@@ -12,6 +13,7 @@ import { warnWebRules } from '../web/deprecation.ts'
 import { generateArtifact } from './artifact.ts'
 import type { BuildArtifact } from './manifest.ts'
 import { fingerprint } from './manifest.ts'
+import { collectSubset } from './subset.ts'
 
 export { generate } from '../dom/generate.ts'
 export type { GeneratePaletteOptions } from '../dom/palette.ts'
@@ -20,6 +22,7 @@ export type { GenerateThemesOptions } from '../dom/themes.ts'
 export { generateThemes } from '../dom/themes.ts'
 export type { BuildArtifact, BuildManifest } from './manifest.ts'
 export { assertBuildArtifact, assertManifestConditions } from './manifest.ts'
+export type { BuildSubset } from './subset.ts'
 
 /**
  * Build a system's CSS and manifest from its declaration alone. No stylesheet
@@ -52,6 +55,14 @@ export function buildStyles<S extends TokenStyleDeclaration>(
      * to deliver theme values yourself.
      */
     themes?: false | { default?: string }
+    /**
+     * Write only the token values and pseudo element fields these sheets
+     * use, instead of every one the system declares. The manifest records
+     * the subset, and a renderer bound to it refuses a sheet (or inline
+     * token object) that needs anything else, so a sheet missing from the
+     * list fails loudly instead of rendering unstyled.
+     */
+    subset?: { sheets: readonly object[] }
   } = {},
 ): BuildArtifact {
   if (options.conditions?.length) {
@@ -93,10 +104,24 @@ export function buildStyles<S extends TokenStyleDeclaration>(
     throw new Error(
       'Toned build: systemId must match the runtime system namespace',
     )
+  const subset =
+    options.subset &&
+    collectSubset(
+      system.system,
+      options.subset.sheets.map((sheet) => {
+        if (getStylesheetPlan(sheet).ref !== ownerOf(system))
+          throw new Error(
+            'Toned build: subset stylesheet belongs to a different system',
+          )
+        return compilePlan(system, sheet, 'web')
+      }),
+      !!system.id,
+    )
   const artifact = generateArtifact(system.system, {
     scope: options.scope,
     layer: options.layer,
     systemId: system.id,
+    ...(subset ? { subset } : {}),
   })
   if (options.themes !== false) assertThemeSides(artifact.css, system)
   const extra = [

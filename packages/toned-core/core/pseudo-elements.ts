@@ -90,6 +90,33 @@ const buildTokens = new Proxy(Object.create(null), {
 
 const DYNAMIC_SAMPLES = { number: 0, string: '0' } as const
 
+/** The pseudo element fields one token value resolves to on the web, or
+ * none when its resolver refuses the value. */
+export function pseudoValueFields(
+  declaration: Readonly<Record<string, unknown>>,
+  token: string,
+  value: unknown,
+  canonicalFields: boolean,
+): readonly string[] {
+  const config = declaration[token]
+  if (!config || typeof config !== 'object' || !('resolve' in config)) return []
+  const layout = (declaration as { layoutContext?: object }).layoutContext
+  const sample =
+    value instanceof Number || value instanceof String ? value.valueOf() : value
+  let result: Record<string, unknown> | undefined
+  try {
+    result = resolveConfiguredToken(
+      config as Parameters<typeof resolveConfiguredToken>[0],
+      sample,
+      buildTokens,
+      { ...layout, platform: 'web', canonicalFields },
+    )
+  } catch {
+    return []
+  }
+  return Object.keys(result ?? {}).filter(pseudoElementField)
+}
+
 const fieldSets = [
   new WeakMap<object, ReadonlySet<string>>(),
   new WeakMap<object, ReadonlySet<string>>(),

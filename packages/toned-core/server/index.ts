@@ -12,7 +12,9 @@ import {
   assertManifestConditions,
   systemDefinition,
 } from '../build/manifest.ts'
+import { assertPlanInSubset } from '../build/subset.ts'
 import {
+  type CompiledPlan,
   compilePlan,
   compileRules,
   explain as explainPlan,
@@ -152,6 +154,14 @@ export function createRenderer<S extends TokenStyleDeclaration>(
       ...(sourceManifest.extensions
         ? { extensions: [...sourceManifest.extensions] }
         : {}),
+      ...(sourceManifest.subset
+        ? {
+            subset: {
+              atoms: [...sourceManifest.subset.atoms],
+              pseudoElements: [...sourceManifest.subset.pseudoElements],
+            },
+          }
+        : {}),
     })
   const backend = Object.freeze({
     ...options.backend,
@@ -203,6 +213,16 @@ export function createRenderer<S extends TokenStyleDeclaration>(
     if (lowered.animation && played) played[part] = lowered.animation
     return { ...props, style: lowered.style }
   }
+  const assertSubset = (plan: CompiledPlan) => {
+    if (backend.id === 'css-vars' && manifest?.subset)
+      assertPlanInSubset(
+        manifest.systemId,
+        manifest.subset,
+        system.system,
+        plan,
+        !!system.id,
+      )
+  }
   const validated = new WeakSet<object>()
   const validate = (sheet: object) => {
     if (validated.has(sheet)) return
@@ -220,7 +240,9 @@ export function createRenderer<S extends TokenStyleDeclaration>(
         manifest,
         resolvePlatformKeys(plan.rules, backend.platform),
       )
-    backend.validatePlan?.(compilePlan(system, sheet, backend.platform))
+    const compiled = compilePlan(system, sheet, backend.platform)
+    backend.validatePlan?.(compiled)
+    assertSubset(compiled)
     validated.add(sheet)
   }
   const inputs = (sheet: object, input: RuntimeInput) => ({
@@ -274,6 +296,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
           assertManifestConditions(manifest, rules)
         const plan = compileRules(system, rules, backend.platform)
         backend.validatePlan?.(plan)
+        assertSubset(plan)
         if (backend.id === 'css-vars')
           return resolveCssPlan(plan, system, tokens, {})['Root']!
         const selected =
