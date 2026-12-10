@@ -14,6 +14,8 @@ export type ScriptDynamic = {
   documentClasses: Set<string>
   /** Attributes a script writes: `aria-*`, `data-*`, `hidden` and friends. */
   dynamicAttributes: Set<string>
+  /** The subset written on `<html>` or `<body>`: valued document contexts. */
+  documentAttributes: Set<string>
 }
 
 export type Unrewritten = { line: number; reason: string }
@@ -154,16 +156,27 @@ const classListCalls = (code: string): Call[] => {
   return calls
 }
 
+const DOCUMENT_ALIAS =
+  /\b([A-Za-z_$][\w$]*)\s*=\s*document\s*\.\s*(?:documentElement|body)\b/g
+
 /** What the scripts change at runtime: state classes and dynamic attributes. */
 export const readDynamic = (scripts: string[]): ScriptDynamic => {
   const dynamic: ScriptDynamic = {
     stateClasses: new Set(),
     documentClasses: new Set(),
     dynamicAttributes: new Set(),
+    documentAttributes: new Set(),
   }
   for (const code of scripts) {
+    const aliases = new Set(
+      [...code.matchAll(DOCUMENT_ALIAS)].map((match) => match[1]!),
+    )
+    const isDocument = (receiver: string) => {
+      const text = receiver.trim()
+      return DOCUMENT_RECEIVER.test(text) || aliases.has(text)
+    }
     for (const call of classListCalls(code)) {
-      const documentLevel = DOCUMENT_RECEIVER.test(call.receiver.trim())
+      const documentLevel = isDocument(call.receiver)
       const names = call.method === 'toggle' ? call.args.slice(0, 1) : call.args
       for (const arg of names) {
         const name = literal(arg)
@@ -172,15 +185,17 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
         if (documentLevel) dynamic.documentClasses.add(name)
       }
     }
-    for (const match of code.matchAll(ATTRIBUTE_CALL))
-      dynamic.dynamicAttributes.add(match[2]!)
-    for (const match of code.matchAll(DATASET)) {
-      dynamic.dynamicAttributes.add(
-        `data-${match[1] ? kebab(match[1]) : match[3]}`,
-      )
+    const attribute = (index: number, name: string) => {
+      dynamic.dynamicAttributes.add(name)
+      if (isDocument(code.slice(receiverStart(code, index), index)))
+        dynamic.documentAttributes.add(name)
     }
+    for (const match of code.matchAll(ATTRIBUTE_CALL))
+      attribute(match.index, match[2]!)
+    for (const match of code.matchAll(DATASET))
+      attribute(match.index, `data-${match[1] ? kebab(match[1]) : match[3]}`)
     for (const match of code.matchAll(PROPERTY))
-      dynamic.dynamicAttributes.add(match[1]!)
+      attribute(match.index, match[1]!)
   }
   return dynamic
 }

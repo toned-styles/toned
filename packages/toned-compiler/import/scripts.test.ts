@@ -53,3 +53,11 @@ test('a multi-class call on a receiver with a call in it is listed, not rewritte
   expect(out.code).toBe("$('.x').classList.add('on', 'go')")
   expect(out.unrewritten[0]!.reason).toMatch(/receiver/)
 })
+
+test('a variable holding document.documentElement is the document', () => {
+  const dynamic = readDynamic([
+    "var r=document.documentElement,d='ring';r.classList.add('js');r.dataset.dev=d",
+  ])
+  expect([...dynamic.documentClasses]).toEqual(['js'])
+  expect([...dynamic.documentAttributes]).toEqual(['data-dev'])
+})
