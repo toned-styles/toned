@@ -916,6 +916,24 @@ test('an inline element keeps the space at its edge: "$11.99<small> a month</sma
   expect(sketch).toMatch(/<span[^>]*>first<\/span>/)
 })
 
+test('a rule that matches nothing and that no script builds is left out of the sheet and listed in the report', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.hero { padding: 8px }
+.hero > * { position: relative }
+.hotspot { position: absolute; left: var(--tx) }
+.ptag:hover .card { opacity: 1 }
+</style></head><body>
+<section class="hero"><p>x</p></section>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css']!
+  expect(css).not.toMatch(/hotspot|ptag/)
+  expect(files['report.json']).toMatch(/no script builds it: unused/)
+})
+
 test('an element a script builds gets a contextual rule whose subject is any element', () => {
   const { files } = importPage({
     page: 'index.html',
@@ -933,8 +951,12 @@ document.querySelector('.stage').append(el)
 </body></html>`,
     readAsset: () => undefined,
   })
-  const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(files['structural.css']!)?.[1] ?? ''
-  expect(layer).toMatch(/\.stage:where\([^{]*\) > \* \{[^}]*position: absolute;/)
+  const layer =
+    /@layer toned-built \{([\s\S]*)\n\}/.exec(files['structural.css']!)?.[1] ??
+    ''
+  expect(layer).toMatch(
+    /\.stage:where\([^{]*\) > \* \{[^}]*position: absolute;/,
+  )
 })
 
 test('an element a script builds gets every rule its subject matches, below the parts, with root values substituted', () => {
@@ -965,7 +987,9 @@ document.querySelector('#thumbs').innerHTML = '<button type="button"><span class
   const css = files['structural.css']!
   const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
   // The resets and the contextual rule matched markup too: the built elements get them as well.
-  expect(layer).toMatch(/\bimg:where\([^{]*\{[^}]*display: block;[^}]*max-width: 100%;/)
+  expect(layer).toMatch(
+    /\bimg:where\([^{]*\{[^}]*display: block;[^}]*max-width: 100%;/,
+  )
   expect(layer).toMatch(/\bbutton:where\([^{]*\{[^}]*color: inherit;/)
   expect(layer).toMatch(/\.stage:where\([^{]*\) img \{[^}]*position: absolute;/)
   // A rule only built elements match lives in the same layer, in source order.
@@ -981,7 +1005,9 @@ document.querySelector('#thumbs').innerHTML = '<button type="button"><span class
   // A rule whose subject no script builds stays in its part only.
   expect(css).not.toMatch(/\.hero/)
   // Nothing a script builds is styled outside the layer.
-  expect(css.replace(/@layer toned-built \{[\s\S]*\n\}/, '')).not.toMatch(/\.layer|\.play|\bimg\b|\bbutton\b/)
+  expect(css.replace(/@layer toned-built \{[\s\S]*\n\}/, '')).not.toMatch(
+    /\.layer|\.play|\bimg\b|\bbutton\b/,
+  )
   // The classes the copies read stay on the markup.
   const hero = files['hero.tsx']!
   expect(hero).toMatch(/\bstage\b/)

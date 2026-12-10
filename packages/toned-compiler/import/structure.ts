@@ -131,7 +131,12 @@ export interface PlannedRule {
 }
 
 /** Why a rule that matches no markup element is kept: a script builds its subject. */
-export const SCRIPT_BUILT = 'matches no element in the markup; a script builds it'
+/** A rule nothing on the page can match: the report lists it, the sheet leaves it out. */
+export const UNUSED =
+  'matches no element in the markup, and no script builds it: unused'
+
+export const SCRIPT_BUILT =
+  'matches no element in the markup; a script builds it'
 
 const GLOBAL_REASON: Record<string, string> = {
   keyframes: '@keyframes that no imported animation runs',
@@ -183,7 +188,13 @@ export function scriptBuildsSubject(
       for (const simple of subject.simples) {
         if (simple.kind === 'id') return false
         if (simple.kind === 'type' || simple.kind === 'class') {
-          if (!built.has(simple.kind === 'class' ? `.${simple.name}` : simple.name.toLowerCase()))
+          if (
+            !built.has(
+              simple.kind === 'class'
+                ? `.${simple.name}`
+                : simple.name.toLowerCase(),
+            )
+          )
             return false
           named = true
         }
@@ -256,7 +267,7 @@ export function planRules(
     if (planned.applied.every((applied) => !applied.elements.size))
       planned.reason = builtByScript(rule.selector, dynamic.built)
         ? SCRIPT_BUILT
-        : 'matches no element in the markup, and no script builds it: unused'
+        : UNUSED
     return planned
   })
 }

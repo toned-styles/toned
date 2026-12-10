@@ -56,6 +56,7 @@ import {
   buildSections,
   planRules,
   SCRIPT_BUILT,
+  UNUSED,
   scriptBuildsSubject,
   structuralReason,
   type PlannedRule,
@@ -646,7 +647,9 @@ export function emitPage(
         : reason === undefined &&
             scriptBuildsSubject(rule.selector, dynamic.built)
           ? rule.declarations
-              .filter((d) => !structural.has(d.id) && !rootDeclaration.has(d.id))
+              .filter(
+                (d) => !structural.has(d.id) && !rootDeclaration.has(d.id),
+              )
               .map(
                 (d) =>
                   [
@@ -730,12 +733,15 @@ export function emitPage(
 
   // 7. Markup: classes that structural CSS or scripts still read stay.
   const files: Record<string, string> = {}
+  // The sheet's declarations: a rule nothing can match stays in the report only.
+  const written = new Map(
+    [...structural].filter(([, reason]) => reason !== UNUSED),
+  )
   const keptClasses = new Set<string>()
   for (const rule of rules)
     if (
       rule.kind === 'style' &&
-      (layered.has(rule.id) ||
-        rule.declarations.some((d) => structural.has(d.id)))
+      (layered.has(rule.id) || rule.declarations.some((d) => written.has(d.id)))
     )
       for (const complex of parseSelectorList(rule.selector).flatMap(expandIs))
         for (const compound of complex.compounds)
@@ -867,13 +873,10 @@ export function emitPage(
   }
   for (const item of dropped)
     unrewritten.push({ origin: options.page, ...item })
-  files['structural.css'] = structuralCss(
-    rules,
-    structural,
-    dynamic,
-    className,
-    { value: valueOf, layered },
-  )
+  files['structural.css'] = structuralCss(rules, written, dynamic, className, {
+    value: valueOf,
+    layered,
+  })
   files['effects.js'] = effectsSource(options.page, effects)
   files['head.ts'] = headSource(
     options.page,
