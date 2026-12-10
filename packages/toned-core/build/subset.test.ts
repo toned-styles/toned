@@ -44,9 +44,9 @@ describe('a subset build', () => {
   const subset = buildStyles(ui, { subset: { sheets: [card] } })
 
   it('writes only the token values and pseudo element fields its sheets use', () => {
-    for (const used of ['.sub--toned-after-content::after{'])
-      expect(subset.css).toContain(used)
     for (const unused of [
+      // Root's part draws its '::after' in its own rule.
+      '.sub--toned-after-content::after{',
       '.sub--gap_0{',
       '.sub--gap_8{',
       '.sub--opacity_0{',
@@ -67,7 +67,8 @@ describe('a subset build', () => {
     expect(subset.manifest.subset).toEqual({
       atoms: [],
       carried: ['gap_12', 'gap_4', 'opacity_0.5', 'opacity_1'],
-      pseudoElements: ['after:content'],
+      pseudoElements: [],
+      carriedPseudo: ['after:content'],
       // Label's hover is its part's native rule: nothing reads the toggle.
       states: [],
       carriedStates: ['hover'],
@@ -81,6 +82,8 @@ describe('a subset build', () => {
         expect.stringMatching(/^[0-9a-z]{14}$/),
         expect.stringMatching(/^[0-9a-z]{14}$/),
       ],
+      // Both of Root's parts draw the same '::after': one shared rule.
+      shared: [[0], [], [0]],
     })
     expect(full.manifest.subset).toBeUndefined()
   })
@@ -102,9 +105,14 @@ describe('a subset build', () => {
           ...subset.manifest.subset!.states,
           ...subset.manifest.subset!.carriedStates!,
         ],
+        pseudoElements: [
+          ...subset.manifest.subset!.pseudoElements,
+          ...subset.manifest.subset!.carriedPseudo!,
+        ],
         parts: [],
         carried: [],
         carriedStates: [],
+        carriedPseudo: [],
       },
     }
     for (const variants of [{}, { size: 'large' as const }])

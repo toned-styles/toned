@@ -19,6 +19,10 @@
  */
 import { resolveCssPlan } from '../backends/css/plan.ts'
 import type { CompiledPlan, Predicate } from '../core/plan.ts'
+import {
+  PSEUDO_ELEMENTS,
+  type PseudoElementSpec,
+} from '../core/pseudo-elements.ts'
 import { sharesProperty } from '../core/shorthands.ts'
 import {
   type Contexts,
@@ -34,6 +38,7 @@ import {
 } from '../system/states.ts'
 import type { TokenSystem, Tokens } from '../types/index.ts'
 import type { AnyDeclaration } from '../types/system.ts'
+import { CSS_WIDE_KEYWORDS } from '../utils/css-value.ts'
 import {
   camelToKebab,
   prefixedFirst,
@@ -129,6 +134,51 @@ export function partMarkers(className: string, id?: string): string[] {
   return className
     .split(/\s+/)
     .filter((name) => name && isMarkerClass(name, id))
+}
+
+// Longest first: `scroll-marker--hover-opacity` is the hover state's field,
+// and `scroll-button-left-opacity` the left button's.
+const BY_LENGTH = [...PSEUDO_ELEMENTS].sort(
+  (a, b) => b.name.length - a.name.length,
+)
+
+/**
+ * The pseudo element and property a channel names (`toned-before-opacity`,
+ * core/pseudo-elements.ts), with the keyword a keyword marker writes, or
+ * undefined for any other name. `id` is the system's namespace, if the name
+ * carries it.
+ */
+export function pseudoChannel(
+  name: string,
+  id?: string,
+): { spec: PseudoElementSpec; property: string; keyword?: string } | undefined {
+  const namespace = id ? `${id}--` : ''
+  if (!name.startsWith(`${namespace}toned-`)) return undefined
+  const rest = name.slice(namespace.length + 'toned-'.length)
+  const spec = BY_LENGTH.find((spec) => rest.startsWith(`${spec.name}-`))
+  if (!spec) return undefined
+  let field = rest.slice(spec.name.length + 1)
+  const keyword = [...CSS_WIDE_KEYWORDS].find(
+    (keyword) =>
+      field.endsWith(`--${keyword}`) && field.length > keyword.length + 2,
+  )
+  if (keyword) field = field.slice(0, -keyword.length - 2)
+  if (!field) return undefined
+  const property = field.startsWith('-') ? `-${field}` : field
+  return keyword ? { spec, property, keyword } : { spec, property }
+}
+
+/** The classes a compiled part leaves on its element: all but the pseudo
+ *  element channels its own rules draw (see foldPseudo). */
+export function withoutChannels(className: string, id?: string): string {
+  return className
+    .split(/\s+/)
+    .filter((name) => {
+      if (!name) return false
+      const channel = pseudoChannel(name, id)
+      return !channel || channel.keyword !== undefined
+    })
+    .join(' ')
 }
 
 /** The classes a compiled part may carry: all but the markers. */
@@ -521,8 +571,59 @@ type PartRules = {
     where: string
     /** The provider's branches the part is or sits under (writeParts). */
     within: readonly string[]
+    /** The pseudo element the rule draws, `::before`. */
+    after?: string
     body: string
   }[]
+}
+
+/**
+ * Draws a part's pseudo elements in its own rules. The host set each field
+ * as a parameter, `--toned-before-opacity`, that a generic rule on a marker
+ * class read: here every rule that set one writes the field on the pseudo
+ * element instead, so the element carries neither. A pseudo element's base
+ * rule stands before the part's conditions, and each condition's after it.
+ * A chain left unlowered stays on the host: the pseudo element inherits the
+ * parameters it reads. A field whose chain falls to `initial` writes
+ * nothing, as the guaranteed-invalid value stepped aside.
+ */
+function foldPseudo(rules: PartRules, id?: string): PartRules {
+  const prefix = `--${id ? `${id}-` : ''}`
+  const split = (body: string) => {
+    const host: string[] = []
+    const drawn = new Map<string, string[]>()
+    for (const [name, value] of declarationList(body)) {
+      const channel =
+        name.startsWith(`${prefix}toned-`) &&
+        pseudoChannel(name.slice(prefix.length))
+      if (!channel || channel.keyword) {
+        host.push(`${name}:${value}`)
+        continue
+      }
+      if (value === 'initial') continue
+      const list = drawn.get(channel.spec.selector) ?? []
+      list.push(`${channel.property}:${value}`)
+      drawn.set(channel.spec.selector, list)
+    }
+    return { host: host.join(';'), drawn }
+  }
+  const base = split(rules.body)
+  const conditions: PartRules['conditions'] = [...base.drawn].map(
+    ([after, list]) => ({
+      at: [],
+      where: '',
+      within: [],
+      after,
+      body: list.join(';'),
+    }),
+  )
+  for (const condition of rules.conditions) {
+    const { host, drawn } = split(condition.body)
+    if (host) conditions.push({ ...condition, body: host })
+    for (const [after, list] of drawn)
+      conditions.push({ ...condition, after, body: list.join(';') })
+  }
+  return { body: base.host, conditions }
 }
 
 function partRules(
@@ -684,16 +785,17 @@ function writeParts(
     members: readonly string[],
     where = '',
     within: readonly string[] = [],
+    after = '',
   ) =>
     members
       .flatMap((member) => {
         const self = `${member}${member}${where}`
         return within.length
           ? within.flatMap((branch) => [
-              `${self}:where(${branch})`,
-              `:where(${branch}) ${self}`,
+              `${self}:where(${branch})${after}`,
+              `:where(${branch}) ${self}${after}`,
             ])
-          : [self]
+          : [`${self}${after}`]
       })
       .join(',')
   const bases = new Map<string, string[]>()
@@ -701,6 +803,7 @@ function writeParts(
     at: readonly string[]
     where: string
     within: readonly string[]
+    after?: string
     body: string
     members: string[]
   }
@@ -717,6 +820,7 @@ function writeParts(
         condition.at,
         condition.where,
         condition.within,
+        condition.after,
         condition.body,
       ])
       const found = open.get(key)?.find((at) => at > last)
@@ -736,7 +840,7 @@ function writeParts(
   const shared: number[][] = parts.map(() => [])
   const place = new Map(names.map((name, index) => [name, index]))
   let count = 0
-  const rules = groups.map(({ at, where, within, body, members }) => {
+  const rules = groups.map(({ at, where, within, after, body, members }) => {
     let named = members
     if (members.length > 1) {
       const group = count++
@@ -745,12 +849,14 @@ function writeParts(
     }
     return at.reduceRight(
       (rule, wrap) => `${wrap}{${rule}}`,
-      `${selector(named, where, within)}{${body}}`,
+      `${selector(named, where, within, after)}{${body}}`,
     )
   })
   return {
     css: [
-      ...[...bases].map(([body, members]) => `${selector(members)}{${body}}`),
+      ...[...bases]
+        .filter(([body]) => body)
+        .map(([body, members]) => `${selector(members)}{${body}}`),
       ...rules,
     ].join('\n'),
     shared,
@@ -887,7 +993,7 @@ export function compileParts(
     hashes.map((_, index) => `.${partClass(prefix, index)}`),
     hashes.map((hash) => {
       const { style, body, known } = rules.get(hash)!
-      return partRules(style, toggles, body, known)
+      return foldPseudo(partRules(style, toggles, body, known), system.id)
     }),
     (group) => `.${partClass(shares, group)}`,
   )

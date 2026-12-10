@@ -37,6 +37,10 @@ export interface BuildSubset {
   /** States only compiled parts use, each writing its condition natively:
    * no rule reads their toggles, so the build writes none. */
   readonly carriedStates?: readonly string[]
+  /** Pseudo element fields only compiled parts set (`before:opacity`): their
+   * own rules draw them, so the build writes no generic rule and the element
+   * carries no channel. */
+  readonly carriedPseudo?: readonly string[]
   /** The animations pseudo element blocks play (`animation_spin` for
    *  `'::after': { animation: 'spin' }`): the host's bridge writes the name
    *  as a variable, so no atom names it, yet its keyframes must be written. */
@@ -191,6 +195,7 @@ export interface SubsetSets {
   readonly media: ReadonlySet<string>
   readonly carried: ReadonlySet<string>
   readonly carriedStates: ReadonlySet<string>
+  readonly carriedPseudo: ReadonlySet<string>
   readonly pseudoAnimations: ReadonlySet<string>
 }
 
@@ -208,6 +213,7 @@ export function subsetSets(subset: BuildSubset): SubsetSets {
       media: new Set(subset.media),
       carried: new Set(subset.carried),
       carriedStates: new Set(subset.carriedStates),
+      carriedPseudo: new Set(subset.carriedPseudo),
       pseudoAnimations: new Set(subset.pseudoAnimations),
     }
     known.set(subset, sets)
@@ -246,7 +252,9 @@ export function assertPlanInSubset(
         ? sets.carried
         : use.kind === 'state'
           ? sets.carriedStates
-          : undefined
+          : use.kind === 'pseudo'
+            ? sets.carriedPseudo
+            : undefined
       )?.has(use.key)
     )
       continue

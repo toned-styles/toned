@@ -1,4 +1,5 @@
 import { compilePlan } from '../core/plan.ts'
+import { pseudoMarker } from '../core/pseudo-elements.ts'
 import { assertThemeSides, generateThemes } from '../dom/themes.ts'
 import { getStylesheetPlan } from '../stylesheet/plans.ts'
 import type { SystemOptions } from '../system/definition.ts'
@@ -151,6 +152,26 @@ export function buildStyles<S extends TokenStyleDeclaration>(
     ])
     for (const atom of uses.atoms) if (!loose.has(atom)) carried.add(atom)
   }
+  // A pseudo element field only compiled parts set needs no generic rule:
+  // their own rules draw it, and the element carries no channel for it.
+  const drawn = new Set<string>()
+  if (uses && parts) {
+    const namespace = system.id ? `${system.id}--` : ''
+    const kept = new Set(
+      [...parts.loose].map((name) =>
+        name.startsWith(namespace) ? name.slice(namespace.length) : name,
+      ),
+    )
+    const capped = new Set(
+      collectSubset(system.system, parts.capped, !!system.id).pseudoElements,
+    )
+    for (const entry of uses.pseudoElements) {
+      const [name = '', field = '', keyword] = entry.split(':')
+      if (keyword !== undefined || capped.has(entry)) continue
+      const marker = pseudoMarker(name, field)
+      if (!kept.has(marker)) drawn.add(entry)
+    }
+  }
   // A state toggle no rule reads is a rule every styled element tries:
   // a compiled part writes its condition natively instead.
   const carriedStates = new Set<string>()
@@ -178,6 +199,9 @@ export function buildStyles<S extends TokenStyleDeclaration>(
     Object.freeze({
       ...uses,
       atoms: Object.freeze(uses.atoms.filter((atom) => !carried.has(atom))),
+      pseudoElements: Object.freeze(
+        uses.pseudoElements.filter((entry) => !drawn.has(entry)),
+      ),
       states: Object.freeze(
         uses.states.filter((state) => !carriedStates.has(state)),
       ),
@@ -193,10 +217,13 @@ export function buildStyles<S extends TokenStyleDeclaration>(
       ...(carriedStates.size
         ? { carriedStates: Object.freeze([...carriedStates].sort()) }
         : {}),
+      ...(drawn.size
+        ? { carriedPseudo: Object.freeze([...drawn].sort()) }
+        : {}),
     })
   const artifact = !subset
     ? generated
-    : carried.size || carriedStates.size
+    : carried.size || carriedStates.size || drawn.size
       ? generateArtifact(system.system, {
           scope: options.scope,
           layer: options.layer,

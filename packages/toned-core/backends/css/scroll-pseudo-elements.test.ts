@@ -198,16 +198,24 @@ describe('scroll pseudo elements', () => {
     const { css, manifest } = buildStyles(system, {
       subset: { sheets: [sheet] },
     })
-    expect(manifest.subset?.pseudoElements).toEqual([
+    // The compiled part draws both in its own rules: no generic rule.
+    expect(manifest.subset?.pseudoElements).toEqual([])
+    expect(manifest.subset?.carriedPseudo).toEqual([
       'scroll-button--disabled:opacity',
       'scroll-button:opacity',
     ])
-    expect(css).toContain('::scroll-button(*):disabled{opacity:')
+    expect(css).toContain('::scroll-button(*):disabled{opacity:0.35}')
+    expect(css).not.toContain('toned-scroll-button')
     expect(css).not.toContain('::scroll-marker')
     // Compiled part classes replace inline styles (build/parts.test.ts).
     const atomsOnly = {
       ...manifest,
-      subset: { ...manifest.subset!, parts: [] },
+      subset: {
+        ...manifest.subset!,
+        pseudoElements: manifest.subset!.carriedPseudo!,
+        carriedPseudo: [],
+        parts: [],
+      },
     }
     expect(
       createWebRenderer(system, { manifest: atomsOnly }).resolve(sheet),

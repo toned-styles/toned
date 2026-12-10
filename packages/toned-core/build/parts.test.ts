@@ -286,14 +286,25 @@ describe('a compiled part writes its conditions as native CSS', () => {
     expect(order).toEqual([0, 1, 2, 3, 4, 5])
   })
 
-  it("writes a pseudo element's condition as a rule that sets the host's channel", () => {
+  it('draws its pseudo element itself: the element carries no channel for it, and no rule reads one', () => {
     const mark = part('Mark')
     const self = `.${mark}.${mark}`
     const css = rules(mark)
     expect(css).not.toContain('--nt-toned-rule-')
-    expect(css).toContain(
-      `${self}:where([data-on]){--nt-toned-before-opacity:1}`,
+    expect(css).not.toContain('--nt-toned-before-')
+    let at = -1
+    for (const rule of [
+      `${self}::before{opacity:0}`,
+      `${self}:where([data-on])::before{opacity:1}`,
+    ]) {
+      const next = css.indexOf(rule, at + 1)
+      expect(next, rule).toBeGreaterThan(at)
+      at = next
+    }
+    expect(resolved.Mark.className!.split(' ')).not.toContain(
+      'nt--toned-before-opacity',
     )
+    expect(subset.css).not.toContain('.nt--toned-before-opacity')
   })
 
   it('keeps the chain for a condition CSS cannot select natively: a context value answers to its nearest provider', () => {

@@ -17,6 +17,7 @@ import {
   partClass,
   partHash,
   partMarkers,
+  withoutChannels,
   partPrefix,
   sharePrefix,
 } from '../build/parts.ts'
@@ -29,6 +30,7 @@ import {
   foldOperations,
   resolvePlan,
 } from '../core/plan.ts'
+import { pseudoMarker } from '../core/pseudo-elements.ts'
 import { getStylesheetPlan } from '../stylesheet/plans.ts'
 import {
   lowerNativeAnimation,
@@ -178,6 +180,9 @@ export function createRenderer<S extends TokenStyleDeclaration>(
               ...(sourceManifest.subset.carriedStates
                 ? { carriedStates: [...sourceManifest.subset.carriedStates] }
                 : {}),
+              ...(sourceManifest.subset.carriedPseudo
+                ? { carriedPseudo: [...sourceManifest.subset.carriedPseudo] }
+                : {}),
               ...(sourceManifest.subset.pseudoAnimations
                 ? {
                     pseudoAnimations: [
@@ -267,9 +272,18 @@ export function createRenderer<S extends TokenStyleDeclaration>(
     ].join(' ')
   // An atom only compiled parts carry has no rule of its own: a rendering
   // the build never compiled that needs one would lose its style.
+  // So has a pseudo element field only compiled parts draw.
   const carried =
-    backend.id === 'css-vars' && manifest?.subset?.carried?.length
-      ? new Set(manifest.subset.carried)
+    backend.id === 'css-vars' &&
+    (manifest?.subset?.carried?.length ||
+      manifest?.subset?.carriedPseudo?.length)
+      ? new Set([
+          ...(manifest.subset.carried ?? []),
+          ...(manifest.subset.carriedPseudo ?? []).map((entry) => {
+            const [name = '', field = ''] = entry.split(':')
+            return pseudoMarker(name, field)
+          }),
+        ])
       : undefined
   const namespace = system.id ? `${system.id}--` : ''
   const loose = (props: ResolvedProps): ResolvedProps => {
@@ -293,19 +307,22 @@ export function createRenderer<S extends TokenStyleDeclaration>(
       props.style,
       partAtoms(props.className ?? '', system.id).join(' '),
     )
+    // A compiled part draws its pseudo elements in its own rules: it leaves
+    // their channels off the element.
+    const className = withoutChannels(props.className ?? '', system.id)
     if (carrying && compiledParts!.has(carrying))
       return {
         className: [
-          ...partMarkers(props.className ?? '', system.id),
+          ...partMarkers(className, system.id),
           partClasses(compiledParts!.get(carrying)!),
         ].join(' '),
         style: EMPTY_STYLE,
       }
     if (!compiledParts!.has(hash)) return loose(props)
-    loose(props)
+    loose({ className, style: props.style })
     return {
       className:
-        `${props.className ?? ''} ${partClasses(compiledParts!.get(hash)!)}`.trim(),
+        `${className} ${partClasses(compiledParts!.get(hash)!)}`.trim(),
       style: EMPTY_STYLE,
     }
   }
