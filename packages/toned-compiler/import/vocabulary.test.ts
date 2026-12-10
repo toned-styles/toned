@@ -746,3 +746,33 @@ test('an exact import keeps shadows whose alphas differ apart', () => {
     'elevation=shadow-2',
   )
 })
+
+test('a clamp that scales with its box is never the fluid token that scales with the viewport, whatever its ends', () => {
+  const box = decl('width', 'clamp(260px, 30%, 420px)')
+  const uses = [decl('gap', 'clamp(260px, 30vw, 420px)'), box]
+  for (const tolerance of [undefined, { color: 0, length: 0, duration: 0 }]) {
+    const vocab = buildVocabulary(uses, new Map(), tolerance)
+    expect(Object.values(vocab.fluid).sort()).toEqual([
+      'clamp(260px, 30%, 420px)',
+      'clamp(260px, 30vw, 420px)',
+    ])
+    const outcome = classify(box, vocab, new Map())
+    expect(outcome.kind).toBe('token')
+    expect(vocab.fluid[(outcome as { token: string }).token]).toBe(
+      'clamp(260px, 30%, 420px)',
+    )
+  }
+})
+
+test('an exact import keeps two clamps apart when their preferred values differ', () => {
+  const uses = [
+    decl('gap', 'clamp(16px, 1rem + 2vw, 40px)'),
+    decl('gap', 'clamp(16px, 0.5rem + 3vw, 40px)'),
+  ]
+  const exact = buildVocabulary(uses, new Map(), {
+    color: 0,
+    length: 0,
+    duration: 0,
+  })
+  expect(Object.keys(exact.fluid)).toHaveLength(2)
+})

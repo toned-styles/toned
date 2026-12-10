@@ -32,8 +32,9 @@ test('colours in any syntax measure as RGBA; non-colours do not', () => {
 })
 
 test('clamps, shadows and transitions', () => {
-  expect(measureClamp('clamp(1rem, 0.5rem + 2vw, 40px)')).toEqual({
+  expect(measureClamp('clamp(1rem, 0.5rem  +  2vw, 40px)')).toEqual({
     min: 16,
+    preferred: '0.5rem + 2vw',
     max: 40,
   })
   expect(measureClamp('min(1rem, 2vw)')).toBeUndefined()

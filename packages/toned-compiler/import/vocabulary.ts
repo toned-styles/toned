@@ -27,6 +27,7 @@ import { splitList } from './css.ts'
 import {
   animationDurations,
   measureClamp,
+  sameFluid,
   measureColor,
   measureShadow,
   measureTransition,
@@ -638,9 +639,7 @@ export function buildVocabulary(
   const fluidClusters = cluster(
     tally(clampUses),
     measureClamp,
-    (a, b) =>
-      Math.abs(a.min - b.min) <= tolerance.length &&
-      Math.abs(a.max - b.max) <= tolerance.length,
+    (a, b) => sameFluid(a, b, tolerance.length),
     seedsOf((value) => !!measureClamp(value)),
   )
   const fluid: Record<string, string> = {}
@@ -959,10 +958,13 @@ const nearestSpace = (vocab: Vocabulary, raw: string): Hit | undefined => {
     return { token: value, distance: 0, unit: 'px' }
   const clamp = measureClamp(value)
   if (clamp) {
+    const exact = vocab.tolerance?.length === 0
     let best: Hit | undefined
     for (const [name, own] of Object.entries(vocab.fluid)) {
       const fluid = measureClamp(own)
-      if (!fluid) continue
+      // Ends past tolerance still give a drift hit; a different scaling never
+      // does, and an exact import has a token for each clamp as written.
+      if (!fluid || !sameFluid(fluid, clamp, exact ? 0 : Infinity)) continue
       const distance = Math.max(
         Math.abs(fluid.min - clamp.min),
         Math.abs(fluid.max - clamp.max),

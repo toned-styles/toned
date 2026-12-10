@@ -75,9 +75,10 @@ export function words(value: string): string[] {
   return out
 }
 
-export type Fluid = { min: number; max: number }
+/** A clamp's two ends in px, and the preferred value between them as written. */
+export type Fluid = { min: number; preferred: string; max: number }
 
-/** `clamp(1rem, …, 2rem)` as its two ends in px. */
+/** `clamp(1rem, …, 2rem)` as its two ends in px and its preferred value. */
 export function measureClamp(raw: string): Fluid | undefined {
   const match = /^clamp\((.*)\)$/s.exec(raw.trim())
   if (!match) return undefined
@@ -85,7 +86,30 @@ export function measureClamp(raw: string): Fluid | undefined {
   if (parts.length !== 3) return undefined
   const min = toPx(parts[0]!)
   const max = toPx(parts[2]!)
-  return min === undefined || max === undefined ? undefined : { min, max }
+  const preferred = parts[1]!.trim().replace(/\s+/g, ' ')
+  return min === undefined || max === undefined
+    ? undefined
+    : { min, preferred, max }
+}
+
+/** The units a clamp's preferred value scales with: `1rem + 2vw` is `rem vw`, `30%` is `%`. */
+const scaling = (preferred: string) =>
+  [...new Set(preferred.match(/%|[a-z]+(?=[^a-z(]|$)/gi) ?? [])]
+    .sort()
+    .join(' ')
+
+/**
+ * Whether two clamps can be one fluid token. Their ends may differ by the
+ * length tolerance, but they must scale with the same thing: `30%` follows
+ * the box and `30vw` the viewport, so the two never meet whatever their ends.
+ * An exact import also keeps their preferred values as written.
+ */
+export function sameFluid(a: Fluid, b: Fluid, length: number): boolean {
+  if (Math.abs(a.min - b.min) > length || Math.abs(a.max - b.max) > length)
+    return false
+  return length === 0
+    ? a.preferred === b.preferred
+    : scaling(a.preferred) === scaling(b.preferred)
 }
 
 export type ShadowLayer = { inset: boolean; lengths: number[]; color?: Rgba }
