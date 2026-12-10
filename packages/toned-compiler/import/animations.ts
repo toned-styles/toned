@@ -212,6 +212,8 @@ export function brandAnimations(input: {
 
   const animations: Record<string, BrandAnimation> = {}
   const named = new Map<string, string>()
+  /** The brand animations each page keyframes name becomes. */
+  const becomes = new Map<string, Set<string>>()
   const outcomes = new Map<number, Outcome>()
   for (const use of input.uses) {
     const shorthand = use.property === 'animation'
@@ -251,6 +253,8 @@ export function brandAnimations(input: {
       name = parsed.name
       for (let n = 2; animations[name]; n += 1) name = `${parsed.name}-${n}`
       named.set(key, name)
+      const from = becomes.get(parsed.name) ?? new Set()
+      becomes.set(parsed.name, from.add(name))
       animations[name] = {
         keyframes: frames,
         ...(parsed.duration !== undefined && { duration: parsed.duration }),
@@ -308,5 +312,15 @@ export function brandAnimations(input: {
             reason: `${longhand.property} shapes no brand animation on the elements it applies to`,
           },
     )
+  for (const rule of input.rules) {
+    const names = rule.kind === 'keyframes' && becomes.get(keyframesName(rule)!)
+    if (!names) continue
+    for (const declaration of rule.declarations)
+      outcomes.set(declaration.id, {
+        kind: 'token',
+        prop: 'animation',
+        token: [...names].join(' '),
+      })
+  }
   return { animations, outcomes }
 }

@@ -127,7 +127,7 @@ export interface PlannedRule {
 }
 
 const GLOBAL_REASON: Record<string, string> = {
-  keyframes: '@keyframes is global CSS; a brand declares animations',
+  keyframes: '@keyframes that no imported animation runs',
   'font-face': '@font-face is global CSS; a brand declares fonts',
 }
 

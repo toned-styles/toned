@@ -205,3 +205,32 @@ test('animation longhands join the animation that plays on the same elements: a 
     token: 'dim',
   })
 })
+
+test('a keyframe declaration is carried by the brand animations its keyframes become', () => {
+  const { rules, declarations } = parseStylesheet(
+    `
+    @keyframes rise { from { opacity: 0 } to { opacity: 1 } }
+    @keyframes idle { to { rotate: 1turn } }
+    .a { animation: rise .6s both }
+    .b { animation: rise .9s linear both }
+  `,
+    { origin: 'style:0', line: 1 },
+  )
+  const uses: Use[] = declarations
+    .filter((d) => d.kind === 'style')
+    .map((d) => ({
+      id: d.id,
+      property: d.property,
+      value: d.value,
+      rule: d.ruleId,
+    }))
+  const { outcomes } = brandAnimations({ rules, uses, valueOf: (d) => d.value })
+  const frame = (value: string) =>
+    outcomes.get(declarations.find((d) => d.value === value)!.id)
+  expect(frame('0')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'rise rise-2',
+  })
+  expect(frame('1turn')).toBeUndefined()
+})

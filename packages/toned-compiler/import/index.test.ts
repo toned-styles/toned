@@ -85,7 +85,10 @@ test('outcomes carry tokens, drift distances and reasons', () => {
     reason: ':has has no toned form',
   })
   expect(outcome('.ghost', 'color')?.kind).toBe('structural')
-  expect(outcome('from', 'opacity')?.kind).toBe('structural')
+  expect(outcome('from', 'opacity')).toMatchObject({
+    kind: 'token',
+    prop: 'animation',
+  })
   expect(outcome(':root', '--ink')).toMatchObject({
     kind: 'token',
     token: 'ink',
@@ -148,9 +151,9 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   expect(files['structural.css']).toContain(
     '.menu[data-open]:where([data-toned-import], [data-toned-import] *) {\n  display: block !important;',
   )
-  expect(files['structural.css']).toContain(
-    '@keyframes rise {\n  /* @keyframes is global CSS; a brand declares animations (line 14) */\n  from {\n    opacity: 0;\n  }\n\n  /* @keyframes is global CSS; a brand declares animations (line 14) */\n  to {',
-  )
+  // The brand declares rise, so the structural sheet does not repeat it.
+  expect(files['brand.ts']).toContain('    rise: {')
+  expect(files['structural.css']).not.toContain('@keyframes rise')
   expect(files['effects.ts']).toContain("menu.toggleAttribute('data-open')")
   expect(files['effects.ts']).toContain(
     "document.documentElement.toggleAttribute('data-js', true)",

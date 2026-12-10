@@ -263,8 +263,12 @@ export function importPage(options: ImportOptions): ImportResult {
     scriptVars,
   )
   const outcomes = new Map<number, Outcome>()
-  for (const [id, reason] of structural)
-    outcomes.set(id, { kind: 'structural', reason })
+  for (const [id, reason] of structural) {
+    const carried = motion.outcomes.get(id)
+    // Keyframes the brand declares leave the structural sheet.
+    if (carried) structural.delete(id)
+    outcomes.set(id, carried ?? { kind: 'structural', reason })
+  }
   for (const use of uses) {
     const override = overrides.get(use.id)
     if (override) {
