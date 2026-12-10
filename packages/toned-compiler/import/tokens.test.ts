@@ -76,3 +76,40 @@ test('a value with no token outcome is an error naming where it sits', () => {
     ),
   ).toThrow(':hover float: left has no token outcome (structural)')
 })
+
+test('a vendor pseudo-element is the site bridge that names it, with its raw values', () => {
+  expect(
+    tokens(
+      {
+        overflowX: 'auto',
+        '::-webkit-scrollbar': { display: 'none' },
+        '@max-640': {
+          '::-webkit-details-marker': { display: 'none' },
+          '::placeholder': { color: '#8a8a8a' },
+        },
+      },
+      { overflowX: { kind: 'token', prop: 'overflowX', token: 'auto' } },
+    ),
+  ).toEqual({
+    overflowX: 'auto',
+    $bridge: { scrollbar: { display: 'none' } },
+    '@max-640': {
+      $bridge: {
+        'details-marker': { display: 'none' },
+        placeholder: { color: '#8a8a8a' },
+      },
+    },
+  })
+})
+
+test('a vendor pseudo-element the site declares no bridge for stops the import', () => {
+  expect(() =>
+    tokens({ '::-webkit-search-cancel-button': { display: 'none' } }, {}),
+  ).toThrow(/no site bridge.*placeholder, scrollbar, details-marker/)
+})
+
+test('a bridge property the site does not declare stops the import', () => {
+  expect(() => tokens({ '::-webkit-scrollbar': { width: '0' } }, {})).toThrow(
+    /the scrollbar bridge styles display, not width/,
+  )
+})

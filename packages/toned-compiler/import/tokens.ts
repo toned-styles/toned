@@ -11,11 +11,43 @@
  *
  * @module import/tokens
  */
+import { SITE_BRIDGES } from '@toned/systems/site'
+
 import type { Rules, Sources } from './structure.ts'
 import { words } from './values.ts'
 import type { Outcome } from './vocabulary.ts'
 
 export type TokenRules = { [key: string]: string | number | TokenRules }
+
+const BRIDGE_BY_SELECTOR = new Map(
+  Object.entries(SITE_BRIDGES).map(([name, bridge]) => [
+    bridge.selector as string,
+    { name, properties: bridge.properties as readonly string[] },
+  ]),
+)
+
+/** A vendor pseudo-element block, as the site bridge that styles it. Its
+ * values stay raw CSS: a bridge carries them to the pseudo-element. */
+function bridgeOf(
+  key: string,
+  block: Rules,
+  where: string,
+): [name: string, values: Record<string, string>] {
+  const bridge = BRIDGE_BY_SELECTOR.get(key)
+  if (!bridge)
+    throw new Error(
+      `${where}${key}: no site bridge styles this pseudo-element; the site declares ${Object.keys(SITE_BRIDGES).join(', ')}`,
+    )
+  const values: Record<string, string> = {}
+  for (const [property, value] of Object.entries(block)) {
+    if (typeof value === 'object' || !bridge.properties.includes(property))
+      throw new Error(
+        `${where}${key}: the ${bridge.name} bridge styles ${bridge.properties.join(', ')}, not ${property}`,
+      )
+    values[property] = String(value)
+  }
+  return [bridge.name, values]
+}
 
 export function tokenRules(
   rules: Rules,
@@ -27,6 +59,18 @@ export function tokenRules(
 ): TokenRules {
   const out: TokenRules = {}
   for (const [key, value] of Object.entries(rules)) {
+    if (
+      typeof value === 'object' &&
+      key.startsWith('::') &&
+      key !== '::before' &&
+      key !== '::after'
+    ) {
+      const [name, values] = bridgeOf(key, value, where)
+      const bridges = (out['$bridge'] ?? {}) as TokenRules
+      bridges[name] = values
+      out['$bridge'] = bridges
+      continue
+    }
     if (typeof value === 'object') {
       out[key] = tokenRules(
         value,
