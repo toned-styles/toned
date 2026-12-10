@@ -234,9 +234,24 @@ export function sectionJsx(
   /** Elements rendered by their own component: the name to render instead. */
   extracted: ReadonlyMap<HtmlElement, string> = new Map(),
 ): string {
-  const element = (node: HtmlElement, indent: string): string => {
+  const element = (
+    node: HtmlElement,
+    indent: string,
+    /** Inside the provider that passes its variant values. */
+    provided = false,
+  ): string => {
     const component = node === root ? undefined : extracted.get(node)
     if (component) return `${indent}<${component} />`
+    // An element that takes its parameters from a variant has a provider of
+    // its own, passing its values.
+    const values = section.variantOf.get(node)
+    if (values && options.family && !provided) {
+      const axes = Object.entries(values)
+        .map(([axis, value]) => `${axis}=${attributeValue(value)}`)
+        .join(' ')
+      const inner = element(node, `${indent}  `, true)
+      return `${indent}<${options.family} ${axes}>\n${inner}\n${indent}</${options.family}>`
+    }
     if (node.tag === 'script') {
       if (attr(node, 'src'))
         options.dropped.push({
@@ -272,6 +287,18 @@ export function sectionJsx(
       if (options.stateClasses.has(name))
         props.push(`data-${stateName(name)}=""`)
     if (node === section.root) props.push('data-toned-import=""')
+    // A sketch has no variants: the element sets its parameters as the page did.
+    if (values && !options.family)
+      props.push(
+        `style={${JSON.stringify(
+          Object.fromEntries(
+            Object.entries(values).map(([axis, value]) => [
+              section.variants[axis]!.property,
+              value,
+            ]),
+          ),
+        )}}`,
+      )
     for (const [name, value] of node.attrs) {
       if (name === 'class' || name === 'style') continue
       if (/^on/i.test(name)) {
@@ -429,11 +456,47 @@ export function stylesSource(
   section: SketchSection,
   tokens: TokenRules | Record<string, TokenRules>,
   brandModule = './brand.ts',
+  /** Each variant axis's part and the token rules of each of its values. */
+  variants: Record<
+    string,
+    { part: string; values: Record<string, TokenRules> }
+  > = {},
 ): string {
+  const axes = Object.entries(variants)
+  const sheet = `brand.stylesheet(${literal(tokens)})`
+  if (!axes.length)
+    return [
+      `import { brand } from ${quote(brandModule)}`,
+      '',
+      `export const ${stylesName(section.name)} = ${sheet}`,
+      '',
+    ].join('\n')
+  const schema = axes
+    .map(
+      ([axis, { values }]) =>
+        `${axis}: ${Object.keys(values).map(quote).join(' | ')}`,
+    )
+    .join('; ')
+  const rules = axes.flatMap(([axis, { part, values }]) =>
+    Object.entries(values).map(
+      ([value, rules]) =>
+        `    [$.${axis}(${quote(value)})]: ${literal({ [part]: rules }, '    ')},`,
+    ),
+  )
+  const defaults = axes
+    .map(([axis, { values }]) => `${axis}: ${quote(Object.keys(values)[0]!)}`)
+    .join(', ')
   return [
+    "import type { Variants } from '@toned/core'",
+    '',
     `import { brand } from ${quote(brandModule)}`,
     '',
-    `export const ${stylesName(section.name)} = brand.stylesheet(${literal(tokens)})`,
+    `export const ${stylesName(section.name)} = ${sheet}.variants(`,
+    `  ($: Variants<{ ${schema} }>) => ({`,
+    ...rules,
+    '  }),',
+    `  { defaults: { ${defaults} } },`,
+    ')',
     '',
   ].join('\n')
 }

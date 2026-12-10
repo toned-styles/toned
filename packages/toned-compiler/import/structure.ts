@@ -478,6 +478,17 @@ export interface SketchSection {
   contexts: Record<string, ContextPlan>
   /** Media queries with no site key, by the brand key the sketch uses. */
   media: Record<string, string>
+  /**
+   * Variant axes, by name: elements that differ only by the custom properties
+   * their style attributes set share a part, and each property is an axis of
+   * the section's stylesheet whose values set it on that part.
+   */
+  variants: Record<
+    string,
+    { part: string; property: string; values: Record<string, Rules> }
+  >
+  /** The axis values each such element's own provider passes. */
+  variantOf: Map<HtmlElement, Record<string, string>>
 }
 
 /** The declaration behind each value of a folded rules tree. */
@@ -688,6 +699,49 @@ export function cssString(value: string): string | undefined {
     .replace(/\\(.)/g, '$1')
 }
 
+/** A style attribute's declaration, as the heaviest normal write. */
+const fromAttribute = (declaration: SourceDeclaration): Contribution => ({
+  declaration,
+  path: [],
+  weight: [declaration.important ? 3 : 1, 0, 0, 0],
+  selector: 'style attribute',
+})
+
+/** The variant axis a custom property becomes: `--hue-a` is `hueA`. */
+export const axisName = (property: string) =>
+  property
+    .replace(/^--/, '')
+    .replace(/-+([a-z0-9])/gi, (_, c: string) => c.toUpperCase())
+
+/** Props React keeps for itself, never a provider's variant axis. */
+const RESERVED_AXES = new Set(['children', 'key', 'ref'])
+
+/**
+ * Whether a style attribute sets only parameters an element can take from a
+ * variant: custom properties, none important or also set by a rule (the
+ * attribute beats a rule; a variant's class may not), on an element that
+ * reads no state a section part provides (a provider of its own would not
+ * share it).
+ */
+function parameters(
+  own: readonly SourceDeclaration[],
+  contributions: readonly Contribution[],
+): boolean {
+  return (
+    own.every(
+      (d) =>
+        d.property.startsWith('--') &&
+        !d.important &&
+        /^[a-z_$][\w$]*$/i.test(axisName(d.property)) &&
+        !RESERVED_AXES.has(axisName(d.property)) &&
+        !contributions.some((c) => c.declaration.property === d.property),
+    ) &&
+    !contributions.some((c) =>
+      c.path.some((key) => /^@within [^ ]+:/.test(key)),
+    )
+  )
+}
+
 /** Fold the planned rules and inline styles into one sketch per section. */
 export function buildSections(
   page: Page,
@@ -713,9 +767,13 @@ export function buildSections(
       states: {},
       contexts: {},
       media: {},
+      variants: {},
+      variantOf: new Map(),
     }
     const elements = section.elements ?? [...walk(section.element)]
     const contributionsOf = new Map<HtmlElement, Contribution[]>()
+    /** Style attributes that set only parameters: variant values. */
+    const paramsOf = new Map<HtmlElement, SourceDeclaration[]>()
     const signatureOf = new Map<HtmlElement, string>()
     // Contexts found by position: their provider match and their readers.
     const placed = new Map<
@@ -781,14 +839,13 @@ export function buildSections(
       }
       const own = inline.get(element)
       if (own?.length) {
-        signature.push(`inline/${element.id}`)
-        for (const declaration of own)
-          contributions.push({
-            declaration,
-            path: [],
-            weight: [declaration.important ? 3 : 1, 0, 0, 0],
-            selector: 'style attribute',
-          })
+        if (parameters(own, contributions)) {
+          paramsOf.set(element, own)
+          signature.push(`params/${own.map((d) => d.property).join(',')}`)
+        } else {
+          signature.push(`inline/${element.id}`)
+          contributions.push(...own.map(fromAttribute))
+        }
       }
       contributionsOf.set(element, contributions)
       signatureOf.set(element, signature.join(' '))
@@ -825,6 +882,38 @@ export function buildSections(
           element,
           `${signatureOf.get(element)} context/${name}`.trim(),
         )
+      }
+    }
+
+    // Elements that set parameters share a part only when two or more would,
+    // each axis belongs to one part, and the element provides no context: a
+    // provider of its own would hold the state apart from its readers.
+    const groups = new Map<string, HtmlElement[]>()
+    for (const element of paramsOf.keys()) {
+      const signature = signatureOf.get(element)!
+      groups.set(signature, [...(groups.get(signature) ?? []), element])
+    }
+    const claimed = new Set<string>()
+    for (const group of groups.values()) {
+      const axes = paramsOf.get(group[0]!)!.map((d) => axisName(d.property))
+      if (
+        group.length > 1 &&
+        group.every((element) => !providers.has(element)) &&
+        axes.every((axis) => !claimed.has(axis))
+      ) {
+        for (const axis of axes) claimed.add(axis)
+        continue
+      }
+      for (const element of group) {
+        const own = paramsOf.get(element)!
+        paramsOf.delete(element)
+        signatureOf.set(
+          element,
+          signatureOf
+            .get(element)!
+            .replace(/(^| )params\/\S+/, `$1inline/${element.id}`),
+        )
+        contributionsOf.get(element)!.push(...own.map(fromAttribute))
       }
     }
 
@@ -869,6 +958,26 @@ export function buildSections(
         }
       }
       sketch.partOf.set(element, name)
+      const params = paramsOf.get(element)
+      if (params) {
+        const values: Record<string, string> = {}
+        for (const declaration of params) {
+          const axis = axisName(declaration.property)
+          const value = valueOf(declaration).trim()
+          const variant = (sketch.variants[axis] ??= {
+            part: name,
+            property: declaration.property,
+            values: {},
+          })
+          variant.values[value] ??= fold(
+            [fromAttribute(declaration)],
+            valueOf,
+            sources,
+          )
+          values[axis] = value
+        }
+        sketch.variantOf.set(element, values)
+      }
     }
 
     function partStyles(

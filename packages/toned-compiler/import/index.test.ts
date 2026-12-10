@@ -1120,3 +1120,44 @@ fill(document.querySelector('.menu'), '<button type="button">n</button>')
     ''
   expect(layer).toMatch(/\.menu:where\([^{]*\) button \{[^}]*color: #c00;/)
 })
+
+const frames = (css: string, script = '') =>
+  importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.strip img { display: block; animation-delay: calc(var(--k) * 100ms) }
+${css}
+</style></head><body>
+<section class="strip"><img src="a.png" alt="" style="--k:0"><img src="b.png" alt="" style="--k:1"><img src="c.png" alt="" style="--k:2"></section>
+<script>${script}</script>
+</body></html>`,
+    readAsset: () => undefined,
+  }).files
+
+test('elements that differ only by a custom property their style attribute sets share one part; the value is a variant', () => {
+  const files = frames('')
+  const styles = files['strip.styles.ts']!
+  expect(styles).toMatch(/^ {2}Img: \{/m)
+  expect(styles).not.toMatch(/Img2/)
+  expect(styles).toContain("import type { Variants } from '@toned/core'")
+  expect(styles).toContain(
+    ".variants(\n  ($: Variants<{ k: '0' | '1' | '2' }>) => ({",
+  )
+  expect(styles).toContain(
+    "[$.k('1')]: {\n      Img: {\n        '--k': 1,\n      },\n    },",
+  )
+  expect(styles).toContain("{ defaults: { k: '0' } }")
+  expect(files['strip.tsx']).toContain(
+    '<S k="1">\n          <S.Img as="img" src="b.png" alt="" />\n        </S>',
+  )
+})
+
+test('a part that reads a state its section provides keeps a part per value: a nested provider would not share that state', () => {
+  const files = frames(
+    '.strip.on img { opacity: 1 }',
+    "document.querySelector('.strip').classList.add('on')",
+  )
+  const styles = files['strip.styles.ts']!
+  expect(styles).not.toContain('.variants(')
+  expect(styles).toMatch(/Img3/)
+})

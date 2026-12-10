@@ -857,10 +857,34 @@ export function emitPage(
           ),
         ]),
       )
+      const tokensOf = (part: string, rules: Rules) =>
+        tokenRules(
+          rules,
+          valueSources,
+          (id) => outcomes.get(id),
+          numeric,
+          `${section.name} ${part} `,
+          composedOf,
+        )
+      const variants = Object.fromEntries(
+        Object.entries(section.variants).map(([axis, { part, values }]) => [
+          axis,
+          {
+            part,
+            values: Object.fromEntries(
+              Object.entries(values).map(([value, rules]) => [
+                value,
+                tokensOf(part, rules),
+              ]),
+            ),
+          },
+        ]),
+      )
       files[`${section.name}.styles.ts`] = stylesSource(
         section,
         tokens,
         emit.brandModule,
+        variants,
       )
       // The document's parts spread on the app's own <html> and <body>.
       if (!section.only)

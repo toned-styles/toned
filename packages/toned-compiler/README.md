@@ -199,7 +199,13 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
   nesting. The component renders the sketch's markup as the stylesheet's elements
   (`const S = createElements(heroStyles)`, then `<S.Title as="h1">`); a class
   a script or structural rule still reads is the element's `className`, which
-  toned composes into the part's own. The
+  toned composes into the part's own. Elements that differ only by the custom
+  properties their style attributes set (`style="--k:3"` on each frame of a
+  sequence) share one part: each property is a variant axis of the sheet, and
+  each element has a provider of its own passing its value
+  (`<S k="3"><S.Img as="img" /></S>`). An element that reads a state its
+  section provides keeps a part per value, since a provider of its own would
+  not share that state. The
   document section writes only its styles; the app spreads its `Html` and
   `Body` parts on its own `<html>` and `<body>`. A value with no token outcome
   stops the import with its section, part and key.
