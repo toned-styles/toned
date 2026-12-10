@@ -120,15 +120,15 @@ describe('system namespace', () => {
         paint: defineToken({
           values: ['brand', 'private'],
           resolve: (value) => ({
-            color: value === 'brand' ? 'var(--brand)' : 'var(--private)',
-            backgroundColor: 'var(--private)',
+            color: value === 'brand' ? 'var(--brand)' : 'var(--private, #000)',
+            backgroundColor: 'var(--private, #000)',
           }),
         }),
       },
     })
     const css = generate(system.system, { id: system.id })
     expect(css).toContain('color:var(--brand)')
-    expect(css).toContain('background-color:var(--marketing-private)')
+    expect(css).toContain('background-color:var(--marketing-private,')
     expect(css).not.toContain('var(--marketing-brand)')
     const sheet = system.stylesheet({
       Root: { paint: 'private', ':hover': { paint: 'brand' } },

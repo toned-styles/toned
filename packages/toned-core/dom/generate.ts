@@ -10,6 +10,7 @@ import {
 import { SHORTHANDS } from '../core/shorthands.ts'
 import { animationCss, playedAnimations } from '../system/animations.ts'
 import { type Contexts, contextCss } from '../system/contexts.ts'
+import { assertBuiltCssVariables } from '../system/css-variables.ts'
 import { namespaceCss } from '../system/namespace.ts'
 import { responsivePairs } from '../system/responsive.ts'
 import {
@@ -101,18 +102,22 @@ const PSEUDO_STATES = [
   'active',
 ] as const
 
-const tokens = new Proxy(Object.create(null), {
-  get(_target, prop: string) {
-    return `var(--${prop})`
-  },
-  // Build symbols deliberately represent every theme key; runtime themes
-  // still require a real own property before a themeRef can resolve.
-  getOwnPropertyDescriptor(_target, prop) {
-    return typeof prop === 'string'
-      ? { configurable: true, enumerable: true, value: `var(--${prop})` }
-      : undefined
-  },
-})
+/** The theme a resolver reads at build time: every field is the variable a
+ * theme (or the application) delivers. `reads` records the fields read. */
+const themeVariables = (reads: Set<string>) =>
+  new Proxy(Object.create(null), {
+    get(_target, prop: string) {
+      if (typeof prop === 'string') reads.add(`--${prop}`)
+      return `var(--${prop})`
+    },
+    // Build symbols deliberately represent every theme key; runtime themes
+    // still require a real own property before a themeRef can resolve.
+    getOwnPropertyDescriptor(_target, prop) {
+      if (typeof prop !== 'string') return undefined
+      reads.add(`--${prop}`)
+      return { configurable: true, enumerable: true, value: `var(--${prop})` }
+    },
+  })
 
 /**
  * Generate CSS from a token style declaration.
@@ -170,6 +175,8 @@ export function generate<const S extends TokenStyleDeclaration>(
     pseudoElements: _pseudoElements,
     ...system
   } = declaration
+  const themeReads = new Set<string>()
+  const tokens = themeVariables(themeReads)
   const responsive = responsivePairs(declaration)
   const conditions = [
     ...new Set([...declaredWidthAtoms(widths), ...(opts?.conditions ?? [])]),
@@ -690,7 +697,14 @@ export function generate<const S extends TokenStyleDeclaration>(
   }
   styles += alphaClasses
 
-  return opts?.id
-    ? namespaceCss(styles, opts.id, { scope: opts.scope, externalCssVariables })
-    : styles
+  if (!opts?.id) return styles
+  assertBuiltCssVariables(styles, opts.id, [
+    ...themeReads,
+    ...(externalCssVariables ?? []),
+    ...Object.keys(system).filter((key) => key.startsWith('--')),
+  ])
+  return namespaceCss(styles, opts.id, {
+    scope: opts.scope,
+    externalCssVariables,
+  })
 }
