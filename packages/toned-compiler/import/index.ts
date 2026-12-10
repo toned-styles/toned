@@ -41,6 +41,8 @@ import {
 import {
   readDynamic,
   relativeImports,
+  servedImports,
+  servedImportsAtRuntime,
   renameScriptClasses,
   rewriteScript,
   scriptClassReferences,
@@ -176,6 +178,11 @@ export function importPage(options: ImportOptions): ImportResult {
       src: script.src!,
       text: options.readAsset(script.src!),
     }))
+  // A file an inline script imports at runtime is served like a script tag's.
+  for (const script of inlineScripts)
+    for (const src of servedImports(script.text))
+      if (!external.some((known) => known.src === src))
+        external.push({ src, text: options.readAsset(src) })
   // A module's relative imports run with it: read, rewritten and served too.
   for (let i = 0; i < external.length; i++) {
     const { src, text } = external[i]!
@@ -404,7 +411,7 @@ export function importPage(options: ImportOptions): ImportResult {
       inlineHead.set(script.line, result.code.trim())
       return { line: script.line, code: '' }
     }
-    return { line: script.line, code: result.code }
+    return { line: script.line, code: servedImportsAtRuntime(result.code) }
   })
   // A read external script is rewritten the same way; the page serves the
   // rewrite from public/. Its first line is line 1.

@@ -557,6 +557,25 @@ export function unplacedClassMentions(
 const RELATIVE_IMPORT =
   /(?:\b(?:import|export)\s*(?:[\w$*{},\s]+?\s*from\s*)?|\bimport\s*\(\s*)(['"])(\.\.?\/[^'"]+)\1/g
 
+const SERVED_IMPORT = /\bimport\s*\(\s*(['"])(\/[^/'"][^'"]*)\1\s*\)/g
+
+/** The served files an inline script imports at runtime: `import('/path.js')`. */
+export const servedImports = (code: string): string[] => [
+  ...new Set([...code.matchAll(SERVED_IMPORT)].map((match) => match[2]!)),
+]
+
+/**
+ * An inline script's `import('/path.js')` loaded a file the site serves. Inside
+ * a bundled module the bundler would resolve it instead, so it stays a runtime
+ * load of the same URL.
+ */
+export const servedImportsAtRuntime = (code: string): string =>
+  code.replace(
+    SERVED_IMPORT,
+    (_, quote: string, path: string) =>
+      `import(/* @vite-ignore */ new URL(${quote}${path}${quote}, location.href).href)`,
+  )
+
 /** The relative module specifiers a script imports, statically or dynamically. */
 export const relativeImports = (code: string): string[] => [
   ...new Set([...code.matchAll(RELATIVE_IMPORT)].map((match) => match[2]!)),

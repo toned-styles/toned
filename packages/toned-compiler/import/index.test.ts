@@ -587,6 +587,56 @@ test('a long section is a component of components, each within the line budget',
   expect(source.match(/<p /g)!.length).toBe(180)
 })
 
+test("an inline script's dynamic import of a served file stays a runtime load; the file is read and rewritten", () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.tab { padding: 8px } .tab.on { padding: 4px }</style></head><body>
+<nav><a class="tab">a</a></nav><script>import('/viewer.js').then((v) => v.mount())</script></body></html>`,
+    readAsset: (href) =>
+      href === '/viewer.js'
+        ? "document.querySelector('.tab').classList.add('on')\n"
+        : undefined,
+  })
+  expect(files['effects.js']).toContain(
+    "import(/* @vite-ignore */ new URL('/viewer.js', location.href).href).then((v) => v.mount())",
+  )
+  expect(files['public/viewer.js']).toBe(
+    "document.querySelector('.tab').toggleAttribute('data-on', true)\n",
+  )
+})
+
+test('effects run once per rendered page: a second mount of the same markup skips them', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.a { padding: 2px }</style></head><body>
+<section class="a"><p>x</p></section><script>globalThis.runs.push(1)</script></body></html>`,
+    readAsset: () => undefined,
+  })
+  const source = files['effects.js']!.replace(
+    'export function runEffects',
+    'function runEffects',
+  )
+  const runs: number[] = []
+  let rendered: object = {}
+  const runEffects = new Function(
+    'document',
+    'globalThis',
+    `${source}\nreturn runEffects`,
+  )(
+    {
+      querySelector: (selector: string) =>
+        selector === '[data-toned-import]' ? rendered : null,
+    },
+    { runs },
+  ) as () => void
+  runEffects()
+  runEffects()
+  expect(runs).toEqual([1])
+  rendered = {}
+  runEffects()
+  expect(runs).toEqual([1, 1])
+})
+
 test('the line budget counts tags as the formatter prints them, one attribute per line', () => {
   const src = (i: number) =>
     `/assets/product/ring/ring-dark-silver-${i}-1600.webp`
