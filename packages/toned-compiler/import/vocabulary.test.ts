@@ -519,3 +519,42 @@ test('a border width alone is a width-only brand rule; the part keeps its style'
     'borderTopWidth=width-px1',
   ])
 })
+
+test('animation longhands are read with the animation they shape, never declared; a range is the range token', () => {
+  const page = [
+    decl('animationName', 'hero-out'),
+    decl('animationTimeline', 'scroll(root)'),
+    decl('animationFillMode', 'both'),
+    decl('animationTimingFunction', 'linear'),
+    decl('animationRange', '0 60vh'),
+    decl('animationPlayState', 'paused'),
+  ]
+  const v = buildVocabulary(page, root)
+  const roles = rolesByRule(page, v)
+  const longhand =
+    'raw: an animation longhand, read with the animation it shapes'
+  expect(page.map((u) => nameIn(v)(u.property, u.value))).toEqual([
+    longhand,
+    longhand,
+    longhand,
+    longhand,
+    'range=0 60vh',
+    'raw: no site token for animationPlayState',
+  ])
+  expect(declaredProperties(page, v, roles)).toEqual({
+    animationPlayState: ['paused'],
+  })
+})
+
+test('a range that reads a runtime variable is still the range token: it takes any string', () => {
+  const use = {
+    ...decl('animationRange', 'calc(var(--i) * 1.1svh) 8svh'),
+    runtime: ['--i'],
+  }
+  const outcome = classify(use, buildVocabulary([use], root), new Map())
+  expect(outcome).toEqual({
+    kind: 'token',
+    prop: 'range',
+    token: 'calc(var(--i) * 1.1svh) 8svh',
+  })
+})

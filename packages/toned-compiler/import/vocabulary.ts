@@ -21,6 +21,7 @@ import {
 import { defineSiteSystem, NEGATIVE_STEPS, STEPS } from '@toned/systems/site'
 import { expandPadding } from '@toned/systems/site/sketch'
 
+import { ANIMATION_LONGHANDS } from './animations.ts'
 import { splitList } from './css.ts'
 import {
   animationDurations,
@@ -924,6 +925,7 @@ export function classify(
   const extended = DRIVEN(property)
   if (extended && vocab.values?.[extended]?.includes(value))
     return token(extended, { token: value })
+  if (property === 'animationRange') return token('range', { token: value })
   if (use.runtime?.length) {
     const lengths =
       SPACE[property] ||
@@ -1244,6 +1246,11 @@ export function classify(
     return {
       kind: 'raw',
       reason: 'a custom property the page sets on this element',
+    }
+  if (ANIMATION_LONGHANDS.has(property))
+    return {
+      kind: 'raw',
+      reason: 'an animation longhand, read with the animation it shapes',
     }
   if (SITE_TOKENS.has(property))
     return {

@@ -251,6 +251,12 @@ export function importPage(options: ImportOptions): ImportResult {
     rules,
     uses: uses.filter((use) => !rootDeclaration.has(use.id)),
     valueOf,
+    elementsOf: (ruleId) =>
+      new Set(
+        plannedOf
+          .get(ruleId)
+          ?.applied.flatMap((applied) => [...applied.elements]),
+      ),
   })
   const parameters = brandParameters(
     uses.filter((use) => !rootDeclaration.has(use.id)),

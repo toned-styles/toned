@@ -119,3 +119,89 @@ test('a page that stops every animation under reduced motion gives each one redu
   `)
   expect(result.animations.rise?.reducedMotion).toBe('none')
 })
+
+test('animation longhands join the animation that plays on the same elements: a scroll timeline, its fill and easing', () => {
+  const { rules, declarations } = parseStylesheet(
+    `
+    @keyframes zoom { to { scale: .9 } }
+    @keyframes dim { to { opacity: .5 } }
+    @supports (animation-timeline: scroll()) {
+      @media (prefers-reduced-motion: no-preference) {
+        .a, .b, .c, .e { animation-timing-function: linear; animation-fill-mode: both; animation-timeline: scroll(root) }
+        .a { animation-name: zoom }
+        .c { animation: none }
+        .b { animation: dim linear both; animation-timeline: scroll(root) }
+      }
+    }
+    .d { animation: dim 1s linear both }
+  `,
+    { origin: 'style:0', line: 1 },
+  )
+  const uses: Use[] = declarations.map((d) => ({
+    id: d.id,
+    property: d.property.replace(/-(\w)/g, (_, c: string) => c.toUpperCase()),
+    value: d.value,
+    rule: d.ruleId,
+  }))
+  // Each selector stands for the element it matches.
+  const selectorOf = new Map(rules.map((r) => [r.id, r.selector]))
+  const elementsOf = (rule: number) =>
+    new Set((selectorOf.get(rule) ?? '').split(',').map((s) => s.trim()))
+  const result = brandAnimations({
+    rules,
+    uses,
+    valueOf: (d) => d.value,
+    elementsOf,
+  })
+  expect(result.animations).toEqual({
+    zoom: {
+      keyframes: { to: { scale: '.9' } },
+      easing: 'linear',
+      fillMode: 'both',
+      timeline: 'scroll(root)',
+      reducedMotion: 'none',
+    },
+    dim: {
+      keyframes: { to: { opacity: '.5' } },
+      easing: 'linear',
+      fillMode: 'both',
+      timeline: 'scroll(root)',
+      reducedMotion: 'none',
+    },
+    'dim-2': {
+      keyframes: { to: { opacity: '.5' } },
+      duration: 1000,
+      easing: 'linear',
+      fillMode: 'both',
+      reducedMotion: 'keep',
+    },
+  })
+  const outcome = (selector: string, property: string) =>
+    result.outcomes.get(
+      declarations.find(
+        (d) => d.selector === selector && d.property === property,
+      )!.id,
+    )
+  expect(outcome('.a', 'animation-name')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'zoom',
+  })
+  // The grouped longhands are carried by the animation they shape; .b's
+  // shorthand comes later and sets its own, and .c plays none.
+  expect(outcome('.a, .b, .c, .e', 'animation-timeline')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'zoom',
+  })
+  expect(outcome('.b', 'animation-timeline')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'dim',
+  })
+  expect(outcome('.b', 'animation')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'dim',
+  })
+})
