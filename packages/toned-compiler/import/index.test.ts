@@ -1153,14 +1153,16 @@ $('#finishes').innerHTML = \`<label class="opt"><input type="radio" name="f"></l
   })
   const css = files['structural.css']!
   const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
-  // A built img a constructor makes has no tag to write a class into: the
-  // img rule stays in the built layer. Every other built element is a part.
-  expect(layer).toMatch(/\bimg:where\([^{]*\{[^}]*display: block;/)
+  // The img a constructor makes gets a constant class, so it is the Layer
+  // part and the markup img is the <img> part: every built element is a
+  // part, the img rule lands in both and nothing is left in the built layer.
+  expect(layer).toBe('')
   const built = files['built.styles.ts']!
+  expect(built).toMatch(/Img: \{\s*display: 'block',/)
+  expect(built).toMatch(/Layer: \{\s*display: 'block',\s*opacity: '0',/)
   expect(built).toMatch(/Button: \{\s*width: 10,/)
   expect(built).toMatch(/I: \{\s*width: 1,/)
   expect(built).toMatch(/Input: \{\s*appearance: 'none',/)
-  expect(built).toMatch(/Layer: \{[^}]*opacity: '0',/)
   // A class no rule reads is no part; the script writes it as it did.
   expect(built).not.toMatch(/Play|Opt/)
   const effects = files['effects.js']!
@@ -1322,6 +1324,31 @@ ${extra}
     })
     expect(files['structural.css']).toMatch(/\.calls[^{]* li \{/)
     expect(files['effects.js']).not.toMatch(/tonedBuilt\('<li>'\)/)
+  }
+})
+
+test('an element a constructor or createElement makes and the script then gives a constant class is no classless tag: the tag the markup builds stays a part', () => {
+  for (const make of ['new Image()', "document.createElement('img')"]) {
+    const { files } = importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.thumbs img { width: 100%; object-fit: cover }
+.vis .shot { max-width: 86% }
+</style></head><body>
+<section class="hero"><div class="thumbs" id="thumbs"></div><div class="vis" id="vis"></div></section>
+<script>
+document.querySelector('#thumbs').innerHTML = '<button type="button"><img src="a.webp" alt=""></button>'
+const ni = ${make}
+ni.className = 'shot'
+document.querySelector('#vis').appendChild(ni)
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    })
+    expect(files['structural.css'] ?? '').not.toMatch(/\.thumbs|toned-built/)
+    expect(files['effects.js']).toMatch(
+      /<img class="' \+ tonedBuilt\('<img>'\) \+ '"/,
+    )
   }
 })
 

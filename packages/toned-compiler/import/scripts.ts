@@ -1367,14 +1367,31 @@ export const unsureBuiltTags = (code: string): Set<string> =>
     ...classValues(code)
       .filter((place) => place.tag === 'unsure')
       .map((place) => place.value),
-    // An element made by `createElement` or a constructor has no tag in markup to write.
-    ...[...code.matchAll(CREATE_ELEMENT)].map(
-      (match) => `<${match[2]!.toLowerCase()}>`,
-    ),
-    ...[...code.matchAll(CONSTRUCTOR)].map(
-      (match) => `<${CONSTRUCTED[match[1]!]!}>`,
-    ),
+    // An element made by `createElement` or a constructor has no tag in markup
+    // to write, unless the script then gives it a constant class.
+    ...[...code.matchAll(CREATE_ELEMENT)]
+      .filter((match) => !classedMade(code, match.index))
+      .map((match) => `<${match[2]!.toLowerCase()}>`),
+    ...[...code.matchAll(CONSTRUCTOR)]
+      .filter((match) => !classedMade(code, match.index))
+      .map((match) => `<${CONSTRUCTED[match[1]!]!}>`),
   ])
+
+/**
+ * Whether the element made at `at` is bound to a name the script sets a
+ * constant class on (`el.className = 'layer'`, or the `class` attribute):
+ * it carries that class, so it is no classless tag.
+ */
+const classedMade = (code: string, at: number) => {
+  const name = /([A-Za-z_$][\w$]*)\s*=\s*(?:document\s*\.\s*)?$/.exec(
+    code.slice(Math.max(0, at - 80), at),
+  )?.[1]
+  if (!name) return false
+  const own = name.replace(/\$/g, '\\$')
+  return new RegExp(
+    `(?<![\\w$.])${own}\\s*\\.\\s*(?:className\\s*=\\s*|setAttribute\\s*\\(\\s*(['"])class\\1\\s*,\\s*)(['"])[^'"\${}]*\\S[^'"\${}]*\\2`,
+  ).test(code)
+}
 
 /** The class names a script selects, wherever else it names them. */
 export const scriptSelectedClasses = (code: string): Set<string> =>
