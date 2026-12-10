@@ -925,7 +925,8 @@ const sameLayer = (a: ShadowLayer, b: ShadowLayer, T: Tolerance) =>
   (!a.color || !b.color
     ? a.color === b.color
     : deltaE(a.color, b.color) <= T.color &&
-      Math.abs(a.color.a - b.color.a) <= 0.05)
+      // An exact import keeps every alpha; otherwise they merge in 5% steps.
+      Math.abs(a.color.a - b.color.a) <= (T.color === 0 ? 0 : 0.05))
 
 const sameShadow = (a: ShadowLayer[], b: ShadowLayer[], T: Tolerance) =>
   a.length === b.length && a.every((layer, i) => sameLayer(layer, b[i]!, T))

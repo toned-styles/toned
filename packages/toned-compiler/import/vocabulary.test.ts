@@ -729,3 +729,20 @@ test('a shadow that reads a runtime variable is a shadow token of its own, as wr
     { kind: 'token', prop: 'elevation', token: 'shadow-2' },
   ])
 })
+
+test('an exact import keeps shadows whose alphas differ apart', () => {
+  const page = [
+    decl('boxShadow', 'inset 0 0 0 1px rgba(30,27,25,.16)'),
+    decl('boxShadow', 'inset 0 0 0 1px rgba(30,27,25,.16)'),
+    decl('boxShadow', 'inset 0 0 0 1px rgba(30,27,25,.12)'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(Object.values(v.shadows)).toEqual([
+    'inset 0 0 0 1px rgba(30,27,25,.16)',
+    'inset 0 0 0 1px rgba(30,27,25,.12)',
+  ])
+  const name = nameIn(v)
+  expect(name('boxShadow', 'inset 0 0 0 1px rgba(30,27,25,.12)')).toBe(
+    'elevation=shadow-2',
+  )
+})
