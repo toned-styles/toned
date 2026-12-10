@@ -104,6 +104,14 @@ describe('the native renderer', () => {
     // A part's timing tokens override the animation's own.
     expect(animationOf(moving.Slow)).toMatchObject({ duration: 400, delay: 50 })
   })
+
+  test("animation: 'none' writes no CSS animation fields and plays nothing", () => {
+    const stopped = createNativeRenderer(ui, { tokens: {} }).resolve(
+      ui.stylesheet({ Stopped: { animation: 'none' } }),
+    )
+    expect(stopped.Stopped.style).toEqual({})
+    expect(animationOf(stopped.Stopped)).toBeUndefined()
+  })
 })
 
 /** A native host the test reads back, as motion/native.test.ts builds one. */

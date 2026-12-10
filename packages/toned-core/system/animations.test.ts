@@ -291,6 +291,19 @@ describe('composition in a part', () => {
     )
   })
 
+  test("animation: 'none' resets every longhand, as CSS's animation: none does", () => {
+    const { Root } = web.resolve(
+      ui.stylesheet({
+        Root: { animation: 'pulse', ':open': { animation: 'none' } },
+      }),
+    )
+    const under = (field: string) =>
+      Root.style?.[`--anim-toned-rule-1-${field}`]
+    expect(under('animationDuration')).toBe('var(--anim-toned_open) 0s')
+    expect(under('animationIterationCount')).toBe('var(--anim-toned_open) 1')
+    expect(under('animationPlayState')).toBe('var(--anim-toned_open) running')
+  })
+
   test('a reducedMotion override needs its animation beside it', () => {
     expect(() =>
       ui.stylesheet({

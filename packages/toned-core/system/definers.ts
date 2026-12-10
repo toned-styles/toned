@@ -134,6 +134,24 @@ const EASING_KEYWORDS = [
   'ease-in-out',
 ] as const
 
+/**
+ * `animation: 'none'`: every longhand at its initial value, as CSS's
+ * `animation: none` writes them. Stopping only the name would keep a running
+ * animation's duration, count and play state.
+ */
+const STOPPED = {
+  animationName: 'none',
+  animationDuration: '0s',
+  animationTimingFunction: 'ease',
+  animationDelay: '0s',
+  animationIterationCount: '1',
+  animationDirection: 'normal',
+  animationFillMode: 'none',
+  animationPlayState: 'running',
+  animationTimeline: 'auto',
+  animationRange: 'normal',
+}
+
 /** Every offset any of the animations declares, for the override's type. */
 type AnyOffset<A> = {
   [N in keyof A]: A[N] extends { keyframes: infer K }
@@ -215,7 +233,7 @@ export function defineAnimations<
       | 'none'
     )[],
     resolve: (value) => {
-      if (value === 'none') return { animationName: 'none' }
+      if (value === 'none') return STOPPED
       const [name, slug] = (value as string).split('~') as [string, string?]
       const def = definitions[name]!
       const mode = slug

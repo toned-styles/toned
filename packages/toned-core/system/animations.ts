@@ -502,6 +502,7 @@ const ANIMATION_FIELDS = [
   'animationIterationCount',
   'animationDirection',
   'animationFillMode',
+  'animationPlayState',
   'animationTimeline',
   'animationRange',
 ] as const
