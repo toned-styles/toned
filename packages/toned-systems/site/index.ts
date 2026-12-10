@@ -105,6 +105,14 @@ const TRANSITIONS = {
 } as const
 type TransitionGroup = keyof typeof TRANSITIONS
 
+/** One layer of a brand transition: a property, its ms, optional easing and delay. */
+export interface TransitionLayer {
+  property: string
+  duration: number
+  easing?: string
+  delay?: number
+}
+
 /** The media queries every site has, by key. */
 export const SITE_MEDIA = {
   sm: '(min-width: 40rem)',
@@ -153,6 +161,7 @@ export type SiteBrand<
   Parameters extends DeclaredParameters = {},
   Steps extends readonly number[] = [],
   Backgrounds extends Record<string, string> = {},
+  Transitions extends Record<string, readonly TransitionLayer[]> = {},
 > = {
   id: string
   colors: Colors
@@ -212,6 +221,13 @@ export type SiteBrand<
    * `bgImage` only the image, so each glow is a named brand decision.
    */
   backgrounds?: Backgrounds
+  /**
+   * Named transitions the shared groups lack: a page's own property sets,
+   * mixed durations, delays or easings, each layer exact
+   * (`reveal: [{ property: 'opacity', duration: 600 }, …]`). A layer without
+   * an easing takes the brand ease.
+   */
+  transitions?: Transitions
 }
 
 /** CSS colours every site has beside its brand colours. */
@@ -253,6 +269,7 @@ export function defineSiteSystem<
   const Parameters extends DeclaredParameters = {},
   const Steps extends readonly number[] = [],
   const Backgrounds extends Record<string, string> = {},
+  const Transitions extends Record<string, readonly TransitionLayer[]> = {},
 >(
   brand: SiteBrand<
     Colors,
@@ -273,7 +290,8 @@ export function defineSiteSystem<
     Properties,
     Parameters,
     Steps,
-    Backgrounds
+    Backgrounds,
+    Transitions
   >,
 ) {
   type Color = Colors[number]
@@ -332,11 +350,15 @@ export function defineSiteSystem<
 
   const durationKeys = keysOf(brand.durations) as (keyof Durations & string)[]
   const transitionValues = [
+    'none',
+    ...keysOf(brand.transitions ?? {}),
     ...keysOf(TRANSITIONS),
     ...keysOf(TRANSITIONS).flatMap((group) =>
       durationKeys.map((duration) => `${group}/${duration}`),
     ),
   ] as unknown as readonly (
+    | 'none'
+    | (keyof Transitions & string)
     | TransitionGroup
     | `${TransitionGroup}/${keyof Durations & string}`
   )[]
@@ -508,7 +530,24 @@ export function defineSiteSystem<
     // Motion.
     transition: defineToken({
       values: transitionValues,
-      resolve: (value) => {
+      resolve: (value): CSSProperties => {
+        if (value === 'none')
+          return {
+            transitionProperty: 'none',
+            transitionDuration: '0s',
+            transitionTimingFunction: 'ease',
+            transitionDelay: '0s',
+          }
+        const layers = brand.transitions?.[value as keyof Transitions]
+        if (layers)
+          return {
+            transitionProperty: layers.map((l) => l.property).join(', '),
+            transitionDuration: layers.map((l) => `${l.duration}ms`).join(', '),
+            transitionTimingFunction: layers
+              .map((l) => l.easing ?? brand.ease)
+              .join(', '),
+            transitionDelay: layers.map((l) => `${l.delay ?? 0}ms`).join(', '),
+          }
         const [group, duration] = (value as string).split('/') as [
           TransitionGroup,
           string?,
@@ -518,6 +557,7 @@ export function defineSiteSystem<
           transitionProperty: TRANSITIONS[group],
           transitionDuration: `${ms}ms`,
           transitionTimingFunction: brand.ease,
+          transitionDelay: '0ms',
         }
       },
     }),

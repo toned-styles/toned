@@ -106,7 +106,7 @@ test('every declaration gets a token or a reason', () => {
     'elevation=shadow-1',
     'transition=opacity',
     'transition=opacity',
-    'raw: transition easing ease is not the brand ease',
+    'transition=transform-2',
     'typeRole=type-1',
     'typeRole=type-1',
     'typeRole=type-1',
@@ -271,4 +271,35 @@ test('paint keywords are tokens; gradients and images are named brand background
     'material=none',
   ])
   expect(declaredProperties(page, v, roles)).toEqual({ fill: ['url(#tmpg)'] })
+})
+
+test('a transition no site group fits becomes a named brand transition, exact per layer', () => {
+  const page = [
+    decl(
+      'transition',
+      'opacity .6s cubic-bezier(.2,.7,.1,1), translate .8s ease .1s',
+    ),
+    decl(
+      'transition',
+      'opacity .6s cubic-bezier(.2,.7,.1,1),translate .8s ease .1s',
+    ),
+    decl('transition', 'opacity .3s ease'),
+    decl('transition', 'opacity .4s cubic-bezier(.2,.7,.1,1)'),
+    decl('transition', 'none'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.transitions).toEqual({
+    'opacity-translate': [
+      { property: 'opacity', duration: 600 },
+      { property: 'translate', duration: 800, easing: 'ease', delay: 100 },
+    ],
+    'opacity-2': [{ property: 'opacity', duration: 300, easing: 'ease' }],
+  })
+  expect(page.map((u) => nameIn(v)(u.property, u.value))).toEqual([
+    'transition=opacity-translate',
+    'transition=opacity-translate',
+    'transition=opacity-2',
+    expect.stringMatching(/^transition=opacity(\/.+)?$/),
+    'transition=none',
+  ])
 })

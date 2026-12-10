@@ -22,6 +22,12 @@ const brand = defineSiteSystem({
   properties: { translate: ['0 -4px', '-50% 0'], visibility: ['hidden'] },
   parameters: { '--i': 'number', '--c': ['#46677A', '#8FAABA'] },
   steps: [0.25, 3.5],
+  transitions: {
+    reveal: [
+      { property: 'opacity', duration: 600 },
+      { property: 'translate', duration: 800, easing: 'ease', delay: 100 },
+    ],
+  },
   backgrounds: {
     glow: 'radial-gradient(closest-side, #fff, transparent)',
   },
@@ -122,6 +128,7 @@ describe('defineSiteSystem', () => {
       transitionProperty: 'color, background-color, border-color',
       transitionDuration: '320ms',
       transitionTimingFunction: 'cubic-bezier(0.2, 0.7, 0.1, 1)',
+      transitionDelay: '0ms',
     })
     expect(run({ transition: 'transform/slow' })['transitionDuration']).toBe(
       '640ms',
@@ -319,6 +326,26 @@ describe('paint keywords and backgrounds', () => {
     })
     expect(run({ bgImage: 'glow' })).toEqual({
       backgroundImage: 'radial-gradient(closest-side, #fff, transparent)',
+    })
+  })
+})
+
+describe('brand transitions', () => {
+  test('a named transition sets every layer exactly, the brand ease by default', () => {
+    expect(run({ transition: 'reveal' })).toEqual({
+      transitionProperty: 'opacity, translate',
+      transitionDuration: '600ms, 800ms',
+      transitionTimingFunction: 'cubic-bezier(0.2, 0.7, 0.1, 1), ease',
+      transitionDelay: '0ms, 100ms',
+    })
+  })
+
+  test('none turns transitions off', () => {
+    expect(run({ transition: 'none' })).toEqual({
+      transitionProperty: 'none',
+      transitionDuration: '0s',
+      transitionTimingFunction: 'ease',
+      transitionDelay: '0s',
     })
   })
 })

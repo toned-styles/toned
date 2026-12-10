@@ -72,9 +72,51 @@ export interface Vocabulary {
    * names a `background` shorthand, `bgImage` a `background-image`.
    */
   backgrounds?: Record<string, string>
+  /**
+   * Named transitions no site group fits, each layer exact:
+   * `defineSiteSystem`'s `transitions`.
+   */
+  transitions?: Record<string, BrandTransitionLayer[]>
   /** How far a value may sit from its token; zero keeps every value exact. */
   tolerance?: Tolerance
 }
+
+/** One layer of a brand transition, as `defineSiteSystem` takes it. */
+export interface BrandTransitionLayer {
+  property: string
+  duration: number
+  easing?: string
+  delay?: number
+}
+
+/** A transition's layers, the easing kept only where it is not the brand ease. */
+const brandLayers = (value: string, ease: string): BrandTransitionLayer[] =>
+  measureTransition(value).map((layer) => {
+    const easing = layer.easing ?? 'ease'
+    return {
+      property: layer.property,
+      duration: layer.duration ?? 0,
+      ...(squash(easing) === squash(ease) ? {} : { easing }),
+      ...(layer.delay ? { delay: layer.delay } : {}),
+    }
+  })
+
+/** The site group a transition is, when one duration, no delay and the brand ease fit. */
+const siteGroup = (layers: BrandTransitionLayer[]): string | undefined => {
+  const set = layers
+    .map((layer) => layer.property)
+    .sort()
+    .join(',')
+  const group = Object.keys(TRANSITIONS).find((key) => TRANSITIONS[key] === set)
+  return group &&
+    new Set(layers.map((layer) => layer.duration)).size === 1 &&
+    layers.every((layer) => !layer.delay && !layer.easing)
+    ? group
+    : undefined
+}
+
+const sameLayers = (a: BrandTransitionLayer[], b: BrandTransitionLayer[]) =>
+  JSON.stringify(a) === JSON.stringify(b)
 
 /** The site system's token names: a brand may not declare these as properties. */
 const SITE_TOKENS: ReadonlySet<string> = new Set(
@@ -540,6 +582,26 @@ export function buildVocabulary(
   const rootEase = [...rootVars].find(([name]) => /ease/.test(name))?.[1]
   const ease = rootEase ?? tally(easings)[0]?.[0] ?? 'ease'
 
+  // Transitions no site group fits, named by their properties.
+  const transitions: Record<string, BrandTransitionLayer[]> = {}
+  for (const [raw] of tally(
+    live.flatMap((use) =>
+      use.property === 'transition' && squash(use.value) !== 'none'
+        ? [squash(use.value)]
+        : [],
+    ),
+  )) {
+    const layers = brandLayers(raw, ease)
+    if (siteGroup(layers)) continue
+    if (Object.values(transitions).some((own) => sameLayers(own, layers)))
+      continue
+    const base = layers.map((layer) => layer.property).join('-')
+    let name = base
+    for (let n = 2; name in TRANSITIONS || name in transitions; n++)
+      name = `${base}-${n}`
+    transitions[name] = layers
+  }
+
   // Fonts and type roles.
   const fonts: Record<string, string> = {}
   for (const [name, value] of seedsOf((value) =>
@@ -598,6 +660,7 @@ export function buildVocabulary(
     ...(steps.size ? { steps: [...steps].sort((a, b) => a - b) } : {}),
     ...(tolerance === T ? {} : { tolerance }),
     ...(backgroundIndex ? { backgrounds } : {}),
+    ...(Object.keys(transitions).length ? { transitions } : {}),
     colors,
     alphas,
     fonts,
@@ -949,7 +1012,16 @@ export function classify(
         }
   }
 
+  if (property === 'transition' && value === 'none')
+    return token('transition', { token: 'none' })
   if (property === 'transition') {
+    const own = brandLayers(value, vocab.ease)
+    const named = siteGroup(own)
+      ? undefined
+      : Object.keys(vocab.transitions ?? {}).find((key) =>
+          sameLayers(vocab.transitions![key]!, own),
+        )
+    if (named) return token('transition', { token: named })
     const layers = measureTransition(value)
     const set = layers
       .map((layer) => layer.property)

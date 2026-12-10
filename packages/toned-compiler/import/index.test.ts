@@ -184,6 +184,7 @@ test('a gradient becomes a named brand background the sketch names', () => {
     html: `<!doctype html><html><head><style>
 .glow { background: radial-gradient(closest-side, #fff, transparent) no-repeat }
 .ring circle { fill: none; stroke: currentColor }
+.ring { transition: opacity .3s ease, translate .5s ease .1s }
 </style></head><body><section class="glow"><svg class="ring"><circle r="4"/></svg></section></body></html>`,
     readAsset: () => undefined,
   })
@@ -196,5 +197,13 @@ test('a gradient becomes a named brand background the sketch names', () => {
         ? `${d.outcome.prop}=${d.outcome.token}`
         : 'raw',
     ),
-  ).toEqual(['bg=bg-1', 'svgFill=none', 'svgStroke=currentColor'])
+  ).toEqual([
+    'bg=bg-1',
+    'svgFill=none',
+    'svgStroke=currentColor',
+    'transition=opacity-translate',
+  ])
+  expect(files['brand.ts']).toContain(
+    "  transitions: {\n    'opacity-translate': [{\n      property: 'opacity',\n      duration: 300,\n    }, {\n      property: 'translate',\n      duration: 500,\n      delay: 100,\n    }],\n  },",
+  )
 })
