@@ -30,6 +30,9 @@ export interface BuildSubset {
    *  writes no rule for them; a renderer refuses anything else that needs
    *  one. */
   readonly carried?: readonly string[]
+  /** States only compiled parts use, each writing its condition natively:
+   * no rule reads their toggles, so the build writes none. */
+  readonly carriedStates?: readonly string[]
   /** The animations pseudo element blocks play (`animation_spin` for
    *  `'::after': { animation: 'spin' }`): the host's bridge writes the name
    *  as a variable, so no atom names it, yet its keyframes must be written. */
@@ -183,6 +186,7 @@ export interface SubsetSets {
   readonly alphas: ReadonlySet<string>
   readonly media: ReadonlySet<string>
   readonly carried: ReadonlySet<string>
+  readonly carriedStates: ReadonlySet<string>
   readonly pseudoAnimations: ReadonlySet<string>
 }
 
@@ -199,6 +203,7 @@ export function subsetSets(subset: BuildSubset): SubsetSets {
       alphas: new Set(subset.alphas),
       media: new Set(subset.media),
       carried: new Set(subset.carried),
+      carriedStates: new Set(subset.carriedStates),
       pseudoAnimations: new Set(subset.pseudoAnimations),
     }
     known.set(subset, sets)
@@ -231,7 +236,15 @@ export function assertPlanInSubset(
   }
   for (const use of planUses(declaration, plan, canonicalFields)) {
     if (of[use.kind].has(use.key)) continue
-    if (compiledSheet && use.kind === 'atom' && sets.carried.has(use.key))
+    if (
+      compiledSheet &&
+      (use.kind === 'atom'
+        ? sets.carried
+        : use.kind === 'state'
+          ? sets.carriedStates
+          : undefined
+      )?.has(use.key)
+    )
       continue
     throw new Error(
       `Toned manifest ${systemId}: ${use.part} sets ${use.label}, which the subset build left out; add its sheet to buildStyles({ subset })`,

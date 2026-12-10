@@ -151,18 +151,45 @@ export function buildStyles<S extends TokenStyleDeclaration>(
     ])
     for (const atom of uses.atoms) if (!loose.has(atom)) carried.add(atom)
   }
+  // A state toggle no rule reads is a rule every styled element tries:
+  // a compiled part writes its condition natively instead.
+  const carriedStates = new Set<string>()
+  if (uses && parts) {
+    const kept = new Set(
+      collectSubset(system.system, parts.capped, !!system.id).states,
+    )
+    const prefix = `--${system.id ? `${system.id}-` : ''}toned_`
+    const reads = new Set(
+      [...`${generated.css}\n${parts.css}`.matchAll(/var\((--[\w-]+)/g)].map(
+        ([, name]) => name!,
+      ),
+    )
+    for (const state of uses.states)
+      if (
+        !kept.has(state) &&
+        !reads.has(`${prefix}${state}`) &&
+        !reads.has(`${prefix}${state}-not`)
+      )
+        carriedStates.add(state)
+  }
   const subset =
     uses &&
     parts &&
     Object.freeze({
       ...uses,
       atoms: Object.freeze(uses.atoms.filter((atom) => !carried.has(atom))),
+      states: Object.freeze(
+        uses.states.filter((state) => !carriedStates.has(state)),
+      ),
       parts: Object.freeze(parts.hashes),
       ...(carried.size ? { carried: Object.freeze([...carried].sort()) } : {}),
+      ...(carriedStates.size
+        ? { carriedStates: Object.freeze([...carriedStates].sort()) }
+        : {}),
     })
   const artifact = !subset
     ? generated
-    : carried.size
+    : carried.size || carriedStates.size
       ? generateArtifact(system.system, {
           scope: options.scope,
           layer: options.layer,

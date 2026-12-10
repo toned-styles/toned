@@ -68,7 +68,9 @@ describe('a subset build', () => {
       atoms: [],
       carried: ['gap_12', 'gap_4', 'opacity_0.5', 'opacity_1'],
       pseudoElements: ['after:content'],
-      states: ['hover'],
+      // Label's hover is its part's native rule: nothing reads the toggle.
+      states: [],
+      carriedStates: ['hover'],
       alphas: [],
       media: [],
       // Root's '::after' field (once per size: each carries its own gap
@@ -96,8 +98,13 @@ describe('a subset build', () => {
           ...subset.manifest.subset!.atoms,
           ...subset.manifest.subset!.carried!,
         ],
+        states: [
+          ...subset.manifest.subset!.states,
+          ...subset.manifest.subset!.carriedStates!,
+        ],
         parts: [],
         carried: [],
+        carriedStates: [],
       },
     }
     for (const variants of [{}, { size: 'large' as const }])
@@ -140,6 +147,57 @@ describe('a subset build', () => {
     expect(() => renderer.t({ opacity: 0 } as never).className).toThrow(
       /opacity_0.*left out/,
     )
+  })
+})
+
+describe('a subset build whose states only compiled parts read', () => {
+  const hovering = defineSystem({
+    id: 'tog',
+    tokens: {
+      opacity: defineToken({
+        values: [0.5, 1],
+        resolve: (opacity: number) => ({ opacity }),
+      }),
+    },
+    conditions: { states: { open: '[data-open]', inside: '.menu' } },
+  })
+  const sheet = hovering.stylesheet({
+    Root: { opacity: 1, ':hover': { opacity: 0.5 }, ':open': { opacity: 0.5 } },
+    Item: { opacity: 1, ':inside': { opacity: 0.5 } },
+  })
+  const built = buildStyles(hovering, { subset: { sheets: [sheet] } })
+
+  it('writes no toggle a native rule replaced: every styled element would match it', () => {
+    expect(built.css).toContain(':where(:hover)')
+    expect(built.css).toContain(':where([data-open])')
+    for (const toggle of [
+      '--tog-toned_hover',
+      '--tog-toned_open',
+      '._:hover',
+      '._[data-open]',
+    ])
+      expect(built.css).not.toContain(toggle)
+    expect(built.manifest.subset?.carriedStates).toEqual(['hover', 'open'])
+  })
+
+  it('keeps a toggle a part still reads in its chain', () => {
+    // A descendant state has no native form: the part reads its toggle.
+    expect(built.css).toContain('var(--tog-toned_inside')
+    expect(built.css).toContain('@property --tog-toned_inside')
+    expect(built.manifest.subset?.states).toEqual(['inside'])
+  })
+
+  it('renders the sheet, and refuses an inline object that needs a dropped toggle', () => {
+    const renderer = createWebRenderer(hovering, {
+      manifest: built.manifest,
+      tokens: {},
+    })
+    expect(() => renderer.resolve(sheet)).not.toThrow()
+    expect(
+      () =>
+        renderer.t({ opacity: 1, ':hover': { opacity: 0.5 } } as never)
+          .className,
+    ).toThrow(/hover.*left out/)
   })
 })
 
@@ -255,9 +313,12 @@ describe('a subset build with states', () => {
   const subset = buildStyles(stated, { subset: { sheets: [sheet] } })
 
   it('writes the toggles of only the states its sheets read', () => {
-    for (const used of ['--st-toned_open', '--st-toned_focus-visible'])
-      expect(subset.css).toContain(used)
+    // Both are compiled natively: the subset lists them, toggles carried.
+    expect(subset.css).toContain(':where([data-open])')
+    expect(subset.css).toContain(':where(:focus-visible)')
     for (const unused of [
+      '--st-toned_open',
+      '--st-toned_focus-visible',
       '--st-toned_shut',
       '--st-toned_lit',
       '--st-toned_src-lit',
@@ -269,7 +330,11 @@ describe('a subset build with states', () => {
       expect(full.css).toContain(unused)
       expect(subset.css).not.toContain(unused)
     }
-    expect(subset.manifest.subset?.states).toEqual(['focus-visible', 'open'])
+    expect(subset.manifest.subset?.states).toEqual([])
+    expect(subset.manifest.subset?.carriedStates).toEqual([
+      'focus-visible',
+      'open',
+    ])
   })
 
   it('refuses a sheet that reads a state the subset left out', () => {

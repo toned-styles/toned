@@ -167,6 +167,9 @@ export function createRenderer<S extends TokenStyleDeclaration>(
               ...(sourceManifest.subset.carried
                 ? { carried: [...sourceManifest.subset.carried] }
                 : {}),
+              ...(sourceManifest.subset.carriedStates
+                ? { carriedStates: [...sourceManifest.subset.carriedStates] }
+                : {}),
               ...(sourceManifest.subset.pseudoAnimations
                 ? {
                     pseudoAnimations: [
