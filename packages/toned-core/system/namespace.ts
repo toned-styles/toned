@@ -46,6 +46,23 @@ const parameters = (value: string, id: string, external: ReadonlySet<string>) =>
         : `--${id}-${name.slice(2)}`,
     ),
   )
+/** Renames the variables of declarations and at-rule preludes (`@property
+ * --x`). A rule's selector is left to the class pass: a class may start with
+ * `--` (a token for the parameter `--t` names its classes `--t_<value>`). */
+const declarationParameters = (
+  css: string,
+  id: string,
+  external: ReadonlySet<string>,
+) =>
+  css.replace(/([^{}]*)([{}]|$)/g, (_match, text: string, brace: string) => {
+    if (brace !== '{' || text.trimStart().startsWith('@'))
+      return parameters(text, id, external) + brace
+    // Declarations can precede a nested rule's selector in the same run.
+    const cut = text.lastIndexOf(';') + 1
+    return (
+      parameters(text.slice(0, cut), id, external) + text.slice(cut) + brace
+    )
+  })
 const animations = (value: string, id: string) =>
   value.replace(/(?<![\w-])toned_([\w-]+)/g, `${id}-toned_$1`)
 export function namespaceCss(
@@ -55,7 +72,7 @@ export function namespaceCss(
 ): string {
   validateSystemId(id)
   const external = new Set(externalCssVariables(options?.externalCssVariables))
-  return outsideStrings(parameters(css, id, external), (part) =>
+  return outsideStrings(declarationParameters(css, id, external), (part) =>
     animations(part, id),
   ).replace(/([^{}]+)\{/g, (block, selector: string) => {
     if (selector.trimStart().startsWith('@')) return block
