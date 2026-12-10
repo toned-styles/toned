@@ -1,3 +1,4 @@
+import { pseudoElementKey } from '../core/pseudo-elements.ts'
 import type { BridgeConfig } from '../types/tokens.ts'
 import { fixedQueryWidth } from '../utils/conditions.ts'
 import { bridgeVarName } from '../utils/css.ts'
@@ -262,6 +263,9 @@ export function validateDeclarations(
             )
           }
         }
+      } else if (pseudoElementKey(key)) {
+        // A part's own pseudo element (core/pseudo-elements.ts); its block
+        // is validated below like the part's.
       } else if (key.includes(':') && !key.startsWith('[')) {
         for (const state of key.slice(key.indexOf(':') + 1).split(':')) {
           if (!knownStates.has(state.replace(/^(src|sib)-/, '')))

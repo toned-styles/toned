@@ -7,6 +7,14 @@ import {
   resolvePlan,
 } from '../../core/plan.ts'
 import { evaluatePredicate, FALSE } from '../../core/predicates.ts'
+import {
+  hostPart,
+  type PseudoElement,
+  pseudoElementFields,
+  pseudoMarker,
+  pseudoParameter,
+  splitPseudoPart,
+} from '../../core/pseudo-elements.ts'
 import { resolveAlphaChannels } from '../../core/resolve.ts'
 import { separateShorthands } from '../../core/shorthands.ts'
 import { markerClasses, withinVariable } from '../../system/contexts.ts'
@@ -38,6 +46,7 @@ const EXTENSIONS = [
   '$area',
   '$webRules',
   '$pseudoRules',
+  '$pseudoElements',
   'className',
 ] as const
 const extensionIndexes = new WeakMap<
@@ -87,7 +96,7 @@ function browserPredicate(operation: DeclarationOperation): Predicate {
             op: 'atom',
             fact: {
               kind: 'state',
-              part: operation.origin.part,
+              part: hostPart(operation.origin.part),
               name: `${channel.scope === 'sibling' ? 'sib' : 'src'}-${channel.state}`,
             },
           }
@@ -619,21 +628,43 @@ export function resolveCssPlan(
     )
     return invalid ? FALSE : selected
   }
-  const selected = resolvePlan(plan, system, tokens, facts, {
-    preserveConditions: true,
-    part: options.part,
-    extensions: EXTENSIONS,
-    predicate: selectPredicate,
-  })
-  const output: Record<string, ResolvedProps> = {}
-  for (const [part, operations] of Object.entries(selected))
-    output[part] = lowerCssOperations(
-      operations,
-      system,
+  const resolve = (part: string | undefined) =>
+    resolvePlan(plan, system, tokens, facts, {
+      preserveConditions: true,
       part,
-      options.useClassName,
-      options.namespace,
-    )
+      extensions: EXTENSIONS,
+      predicate: selectPredicate,
+    })
+  // One part's resolution includes its pseudo elements, which fold into it.
+  const selected =
+    options.part === undefined
+      ? resolve(undefined)
+      : Object.assign(
+          {},
+          resolve(options.part),
+          ...plan.parts
+            .filter((part) => splitPseudoPart(part)?.host === options.part)
+            .map(resolve),
+        )
+  const output: Record<string, ResolvedProps> = {}
+  const pseudoElements: Array<[string, PseudoElement, ResolvedProps]> = []
+  for (const [part, operations] of Object.entries(selected)) {
+    const pseudo = splitPseudoPart(part)
+    if (pseudo)
+      pseudoElements.push([
+        pseudo.host,
+        pseudo.pseudo,
+        lowerPseudoElement(operations, system, pseudo.host, pseudo.pseudo),
+      ])
+    else
+      output[part] = lowerCssOperations(
+        operations,
+        system,
+        part,
+        options.useClassName,
+        options.namespace,
+      )
+  }
   const index = extensionIndex(plan)
   if (pseudoCss)
     for (const [name, current] of Object.entries(output)) {
@@ -653,6 +684,11 @@ export function resolveCssPlan(
   // so a variant block replaces the base marker of the same context.
   const markers = new Map<string, Map<string, string>>()
   for (const extension of extensions) {
+    const pseudo = splitPseudoPart(extension.origin.part)
+    if (pseudo)
+      throw new Error(
+        `Toned CSS: ${extension.token} cannot be set inside '::${pseudo.pseudo}' of ${pseudo.host}; a pseudo element takes token fields only`,
+      )
     const part = output[extension.origin.part]
     if (!part) continue
     const predicate = evaluatePredicate(
@@ -732,5 +768,60 @@ export function resolveCssPlan(
         .join(' '),
     }
   }
+  for (const [host, , pseudo] of pseudoElements) {
+    const part = output[host]
+    if (!part) continue
+    const { className, style } =
+      system.id && options.namespace !== false
+        ? namespaceOutput(pseudo, system.id, {
+            externalCssVariables: system.system.externalCssVariables,
+          })
+        : pseudo
+    output[host] = {
+      ...part,
+      className: [
+        ...new Set([
+          ...(part.className ?? '').split(' '),
+          ...(className ?? '').split(' '),
+        ]),
+      ]
+        .filter(Boolean)
+        .join(' '),
+      style: { ...part.style, ...style },
+    }
+  }
   return output
+}
+
+/**
+ * A pseudo element's operations, lowered with no atomic classes (a generated
+ * class styles the host, not its pseudo element), as host parameters: each
+ * field becomes `--toned-<pseudo>-<field>` with its marker class, which the
+ * generated `::<pseudo>` rule reads. The condition parameters keep their
+ * names; the host resolves them, so a condition reads the host's state.
+ */
+function lowerPseudoElement(
+  operations: readonly ResolvedOperation[],
+  system: TokenSystem<AnyDeclaration>,
+  host: string,
+  pseudo: PseudoElement,
+): ResolvedProps {
+  const lowered = lowerCssOperations(operations, system, host, false, false)
+  const generated = pseudoElementFields(system.system, !!system.id)
+  const classes = new Set<string>(['_'])
+  const style: Record<string, unknown> = {}
+  for (const [field, value] of Object.entries(lowered.style)) {
+    if (field.startsWith('--toned-rule-')) {
+      style[field] = value
+      continue
+    }
+    if (!generated.has(field))
+      throw new Error(
+        `Toned CSS: '::${pseudo}' of ${host} sets ${field}, which no token value generates; a pseudo element draws only the fields generate() writes a rule for`,
+      )
+    classes.add(pseudoMarker(pseudo, field))
+    style[pseudoParameter(pseudo, field)] =
+      typeof value === 'string' ? value : serializeCssValue(field, value)
+  }
+  return { className: [...classes].join(' '), style }
 }

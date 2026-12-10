@@ -1,3 +1,9 @@
+import {
+  hostPart,
+  pseudoElementKey,
+  pseudoPart,
+  splitPseudoPart,
+} from '../../core/pseudo-elements.ts'
 import type { QueryPredicate } from '../../system/queries.ts'
 import {
   bindQueryPart,
@@ -352,7 +358,7 @@ export function normalizeRules(
           const savedIdentity = predicateIdentity
           const bound = bindQueryPart(
             queryExpression(occurrence.conditional.predicate),
-            element,
+            hostPart(element),
           )
           const query = options.platform
             ? specializeQuery(bound, options.platform, recordPlatformQuery)
@@ -377,9 +383,19 @@ export function normalizeRules(
       layer = savedLayer
       return
     }
+    // A pseudo element's conditions read its host's element.
+    const host = hostPart(element)
     for (const key in node) {
-      if (isQueryKey(key)) {
-        withQuery(key, element, () =>
+      const pseudo = pseudoElementKey(key)
+      if (pseudo) {
+        const outer = splitPseudoPart(element)
+        if (outer)
+          throw new Error(
+            `Toned: '${key}' inside '::${outer.pseudo}' of ${outer.host}; a pseudo element has no pseudo elements of its own`,
+          )
+        walkElement(conditions, pseudoPart(element, pseudo), node[key], prefix)
+      } else if (isQueryKey(key)) {
+        withQuery(key, host, () =>
           walk(conditions, localMap(element, node[key]), prefix),
         )
       } else if (key[0] === ':' && key.includes('_')) {
@@ -395,10 +411,10 @@ export function normalizeRules(
         } else {
           const facts = new Map<string, string[]>()
           if (pseudo) {
-            interactions[element] ??= {}
+            interactions[host] ??= {}
             for (const state of key.slice(1).split(':')) {
-              interactions[element][`:${state}`] = true
-              facts.set(`${element}:${state}`, ['true'])
+              interactions[host][`:${state}`] = true
+              facts.set(`${host}:${state}`, ['true'])
             }
           } else facts.set(key, ['true'])
           withConditions(conditions, facts, (next) =>

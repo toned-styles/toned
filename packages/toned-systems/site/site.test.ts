@@ -1,5 +1,6 @@
 import { defineAnimations } from '@toned/core'
 import { buildStyles } from '@toned/core/build'
+import { createWebRenderer } from '@toned/core/server'
 import { describe, expect, test } from 'vitest'
 
 import { defineSiteSystem, fluid, glass } from './index.ts'
@@ -750,5 +751,51 @@ describe('motion literals', () => {
     // A parameter is the page's own variable: toned does not namespace it.
     expect(css).toContain('animation-delay:var(--d)')
     expect(css).toContain('animation-delay:.12s')
+  })
+})
+
+describe('pseudo elements', () => {
+  test("a part's ::before block draws through the host, and the build emits its rules", () => {
+    const site = defineSiteSystem({
+      ...bare,
+      id: 'pseudo',
+      colors: ['ink'],
+      properties: { content: ['""'] },
+    })
+    const sheet = site.stylesheet({
+      Card: {
+        position: 'relative',
+        '::before': {
+          content: '""',
+          position: 'absolute',
+          inset: 0,
+          bgColor: 'ink',
+          opacity: 0,
+        },
+        ':hover': { '::before': { opacity: 1 } },
+      },
+    })
+    const { css, manifest } = buildStyles(site, { sheets: [sheet] })
+    const card = createWebRenderer(site, { manifest }).resolve(sheet).Card
+    const markers = card.className!.split(' ')
+    // inset writes its four sides.
+    for (const field of [
+      'content',
+      'position',
+      'top',
+      'left',
+      'background-color',
+      'opacity',
+    ]) {
+      expect(markers).toContain(`pseudo--toned-before-${field}`)
+      expect(css).toContain(
+        `.pseudo--toned-before-${field}::before{${field}:var(--pseudo-toned-before-${field})}`,
+      )
+    }
+    expect(card.style['--pseudo-toned-before-content']).toBe('""')
+    expect(card.style['--pseudo-toned-before-background-color']).toContain(
+      'var(--color-ink)',
+    )
+    expect(card.style['opacity']).toBeUndefined()
   })
 })

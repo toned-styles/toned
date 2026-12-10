@@ -1,4 +1,9 @@
 import {
+  PSEUDO_ELEMENTS,
+  pseudoElementFields,
+  pseudoMarker,
+} from '../core/pseudo-elements.ts'
+import {
   resolveAlphaChannels,
   resolveConfiguredToken,
 } from '../core/resolve.ts'
@@ -607,6 +612,14 @@ export function generate<const S extends TokenStyleDeclaration>(
       if (block) styles += `${conditionRule(condition)} {${block}}`
     }
   }
+
+  // Pseudo element fields (core/pseudo-elements.ts): the host carries
+  // `--toned-<pseudo>-<field>` and the marker class; this rule draws it.
+  for (const { name, selector } of PSEUDO_ELEMENTS)
+    for (const field of pseudoElementFields(declaration, !!opts?.id)) {
+      const marker = pseudoMarker(name, field)
+      styles += `${scope}.${marker}${selector}{${camelToKebab(field)}:var(--${marker})}`
+    }
 
   // `inherits: false` is load-bearing: an unregistered custom property
   // inherits, and a parent's wash would cascade onto every descendant's colour.

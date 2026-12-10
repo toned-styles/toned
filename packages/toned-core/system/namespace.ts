@@ -14,7 +14,9 @@ export const outsideStrings = (
 ) =>
   value
     .split(
-      /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\/|url\([^)]*\))/g,
+      // A quoted url ends at its closing quote, not at a `)` inside it
+      // (a data URL svg carries `url(%23id)`).
+      /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\/|url\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^)'"]*)\s*\))/g,
     )
     .map((piece, i) => (i % 2 ? piece : transform(piece)))
     .join('')
