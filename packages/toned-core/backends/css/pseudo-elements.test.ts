@@ -83,6 +83,26 @@ describe('pseudo-element blocks', () => {
     ).toBe(true)
   })
 
+  it("a field set only under a condition falls back to no value, not to the parent's", () => {
+    // A custom property set to revert-layer with no layer under it inherits:
+    // the pseudo element would take the parent's ::after value instead of
+    // its own initial one. The guaranteed-invalid value steps aside instead.
+    const output = resolveCssPlan(
+      compilePlan(
+        system,
+        system.stylesheet({
+          Root: { ':hover': { '::after': { opacity: 1 } } },
+        } as never),
+        'web',
+      ),
+      system,
+      {},
+    )
+    expect(String(output['Root']!.style['--pe-toned-after-opacity'])).toMatch(
+      /^var\(--pe-toned-rule-\d+-opacity, initial\)$/,
+    )
+  })
+
   it('a compound condition keeps its predicate parameters on the host', () => {
     const output = resolveCssPlan(
       compilePlan(

@@ -906,8 +906,14 @@ function lowerPseudoElement(
       continue
     }
     classes.add(pseudoMarker(pseudo, field))
+    // A chain with no value falls back to `revert-layer`: on the host's
+    // custom property, with no layer under it, that inherits the parent's
+    // value for the same pseudo element. The guaranteed-invalid value
+    // leaves the pseudo element's own rule to step aside instead.
     style[pseudoParameter(pseudo, field)] =
-      typeof value === 'string' ? value : serializeCssValue(field, value)
+      typeof value === 'string'
+        ? value.replaceAll(', revert-layer)', ', initial)')
+        : serializeCssValue(field, value)
   }
   return { className: [...classes].join(' '), style }
 }
