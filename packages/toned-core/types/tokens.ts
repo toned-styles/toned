@@ -249,6 +249,16 @@ export type AnimationDefinition<K = AnimationKeyframes> = {
   direction?: 'normal' | 'reverse' | 'alternate' | 'alternate-reverse'
   /** animation-fill-mode. */
   fillMode?: 'none' | 'forwards' | 'backwards' | 'both'
+  /**
+   * animation-timeline: `'scroll(root)'`, `'view()'` or a named timeline.
+   * An animation on a scroll or view timeline plays as the page scrolls; its
+   * keyframes are emitted only under `@supports (animation-timeline:
+   * scroll())`, so a browser without scroll timelines shows the element still
+   * rather than at its last frame.
+   */
+  timeline?: string
+  /** animation-range, for an animation with a timeline: `'0 70svh'`. */
+  range?: string
   /** What reduced motion does with it; required. See {@link ReducedMotion}. */
   reducedMotion: ReducedMotion<NoInfer<K>>
 }

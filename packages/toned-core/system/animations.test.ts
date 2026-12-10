@@ -308,3 +308,92 @@ describe('composition in a part', () => {
     )
   })
 })
+
+describe('scroll timelines', () => {
+  const scrolled = defineAnimations({
+    shrink: {
+      keyframes: { to: { transform: 'scale(.93)' } },
+      easing: 'linear',
+      fillMode: 'both',
+      timeline: 'scroll(root)',
+      range: '0 70svh',
+      reducedMotion: 'none',
+    },
+    lift: {
+      keyframes: { to: { opacity: 0 } },
+      timeline: 'scroll(root)',
+      reducedMotion: 'end',
+    },
+    blink: {
+      keyframes: { to: { opacity: 0 } },
+      duration: 300,
+      reducedMotion: 'none',
+    },
+  })
+  const page = defineSystem({
+    id: 'scr',
+    tokens: { ...scrolled.tokens },
+    conditions: { animations: scrolled.animations },
+  })
+  const built = buildStyles(page)
+  const SUPPORTS = '@supports (animation-timeline: scroll()) {'
+  const view = createWebRenderer(page, { manifest: built.manifest })
+
+  test('an animation on a scroll timeline carries its timeline and range in its class', () => {
+    const { Root } = view.resolve(
+      page.stylesheet({ Root: { animation: 'shrink' } }),
+    )
+    expect(Root.className).toContain('scr--animation_shrink')
+    expect(built.css).toMatch(
+      /\.scr--animation_shrink\{[^}]*animation-timeline:scroll\(root\);[^}]*animation-range:0 70svh;/,
+    )
+  })
+
+  test('its keyframes exist only where scroll timelines do, so an older browser shows the element still', () => {
+    const gated = built.css.slice(built.css.indexOf(SUPPORTS))
+    expect(built.css.indexOf(SUPPORTS)).toBeGreaterThan(-1)
+    expect(gated).toContain(
+      '@keyframes scr-toned_shrink {to {transform:scale(.93);}}',
+    )
+    expect(gated).toContain('@keyframes scr-toned_lift ')
+    const outside = built.css.slice(0, built.css.indexOf(SUPPORTS))
+    expect(outside).not.toContain('scr-toned_shrink')
+    expect(outside).not.toContain('scr-toned_lift')
+    // A time-based animation is not gated.
+    expect(outside).toContain('@keyframes scr-toned_blink ')
+    // Reduced motion redefines a timeline animation inside the same gate.
+    const reducedGate = gated.slice(gated.indexOf(REDUCED))
+    expect(gated.indexOf(REDUCED)).toBeGreaterThan(-1)
+    expect(reducedGate).toContain('@keyframes scr-toned_shrink {}')
+    expect(reducedGate).toContain(
+      '@keyframes scr-toned_lift {0%, 100% {opacity:0;}}',
+    )
+  })
+
+  test('a part sets its own range, with a value read from a (namespaced) variable', () => {
+    const { Root } = view.resolve(
+      page.stylesheet({
+        Root: {
+          animation: 'lift',
+          range: 'calc(var(--i) * 1.1svh) calc(8svh + var(--i) * 1.1svh)',
+        },
+      }),
+    )
+    expect(Root.style).toMatchObject({
+      animationRange:
+        'calc(var(--scr-i) * 1.1svh) calc(8svh + var(--scr-i) * 1.1svh)',
+    })
+  })
+
+  test('a range without a timeline is refused', () => {
+    expect(() =>
+      defineAnimations({
+        drift: {
+          keyframes: { to: { opacity: 0 } },
+          range: '0 10svh',
+          reducedMotion: 'none',
+        } as never,
+      }),
+    ).toThrow("Toned: animation 'drift' has a range but no timeline")
+  })
+})

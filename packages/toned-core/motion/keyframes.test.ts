@@ -248,3 +248,32 @@ describe('the motion player', () => {
     )
   })
 })
+
+describe('a scroll timeline on native', () => {
+  test('native has no scroll timelines, so the part rests still, as a browser without them shows it', () => {
+    const scrolled = defineAnimations({
+      shrink: {
+        keyframes: { to: { opacity: 0.5 } },
+        timeline: 'scroll(root)',
+        range: '0 70svh',
+        reducedMotion: 'none',
+      },
+    })
+    const page = defineSystem({
+      id: 'scr-native',
+      targets: ['web', 'native'],
+      tokens: { ...scrolled.tokens },
+      conditions: { animations: scrolled.animations },
+    })
+    const { Root, Ranged } = createNativeRenderer(page, { tokens: {} }).resolve(
+      page.stylesheet({
+        Root: { animation: 'shrink' },
+        Ranged: { animation: 'shrink', range: '10svh 20svh' },
+      }),
+    )
+    expect(Root.style ?? {}).toEqual({})
+    expect(Ranged.style ?? {}).toEqual({})
+    expect(animationOf(Root)).toBeUndefined()
+    expect(animationOf(Ranged)).toBeUndefined()
+  })
+})

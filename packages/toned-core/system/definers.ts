@@ -156,7 +156,9 @@ type CheckedAnimations<A> = {
  * - `reducedMotion`: a part's override of the animation's mode, written in the
  *   same block as `animation`;
  * - `duration` and `delay`: a named duration (`durations`) or milliseconds;
- * - `easing`: a named easing (`easings`) or a CSS easing keyword.
+ * - `easing`: a named easing (`easings`) or a CSS easing keyword;
+ * - `range`: the scroll range a timeline animation plays over, written per
+ *   part (`'calc(var(--i) * 1svh) calc(8svh + var(--i) * 1svh)'`).
  *
  * A part composes them, later fields overriding the animation's own timing:
  * `{ animation: 'fade', duration: 'slow', easing: 'emphasized', delay: 120 }`.
@@ -234,6 +236,10 @@ export function defineAnimations<
         ...(def.fillMode !== undefined && {
           animationFillMode: def.fillMode,
         }),
+        ...(def.timeline !== undefined && {
+          animationTimeline: def.timeline,
+        }),
+        ...(def.range !== undefined && { animationRange: def.range }),
       }
     },
   })
@@ -284,6 +290,11 @@ export function defineAnimations<
       animationTimingFunction: easings[value] ?? value,
     }),
   })
+  const range = defineToken({
+    values: [] as unknown as readonly string[],
+    dynamic: 'string',
+    resolve: (value) => ({ animationRange: value }),
+  })
   const role = (token: object, animationRole: AnimationRole) =>
     Object.assign(token, { animationRole })
   role(animation, 'animation')
@@ -295,8 +306,9 @@ export function defineAnimations<
     duration,
     delay,
     easing,
+    range,
     /** Every animation token, to spread into a system's `tokens`. */
-    tokens: { animation, reducedMotion, duration, delay, easing },
+    tokens: { animation, reducedMotion, duration, delay, easing, range },
   }
 }
 

@@ -1299,8 +1299,8 @@ const ui = defineSystem({
 })
 ```
 
-`motion.tokens` holds `animation`, `reducedMotion`, `duration`, `delay` and
-`easing`. A part composes them like a local stylesheet, later fields overriding
+`motion.tokens` holds `animation`, `reducedMotion`, `duration`, `delay`,
+`easing` and `range`. A part composes them like a local stylesheet, later fields overriding
 the animation's own timing, and can override the mode:
 
 ```ts
@@ -1324,6 +1324,14 @@ iteration count. An override is written in the same block as its `animation`.
 `duration` and `delay` take a named duration or milliseconds; `easing` a named
 easing or a CSS keyword. New keyframes belong in the system, or a library's
 system extension, never in a part.
+
+An animation may play on a scroll or view timeline instead of the clock:
+`timeline: 'scroll(root)'` with `range: '0 70svh'` beside it. Its keyframes
+are emitted only under `@supports (animation-timeline: scroll())`, together
+with its reduced-motion redefinition, so a browser without scroll timelines
+shows the element still instead of at its last frame. A part sets its own
+range with the `range` token (`range: 'calc(var(--i) * 1svh) 40svh'`). Native
+has no scroll timelines: the part rests still there, as in such a browser.
 
 In a system that declares animations, a raw `animationName` or `animation`
 shorthand in `$style` is a type error naming the token. Timing longhands such
