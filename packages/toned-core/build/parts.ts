@@ -300,7 +300,10 @@ function partRules(
   const base: Record<string, unknown> = { ...style }
   const links: Link[] = []
   for (const [field, value] of Object.entries(style)) {
-    if (field.startsWith('--') || typeof value !== 'string') continue
+    // A custom property is a field too: a pseudo element reads its fields
+    // through the host's `--<id>-toned-before-*` channels, which inherit.
+    if (RULE.test(field) || PREDICATE.test(field) || typeof value !== 'string')
+      continue
     const chain = lowerChain(value, field, style, toggles)
     if (!chain) continue
     base[field] = chain.base

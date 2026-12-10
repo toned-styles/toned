@@ -111,11 +111,12 @@ describe('a compiled part writes its conditions as native CSS', () => {
       '@within card': { gap: 0 },
     },
     Faq: { gap: 4, '@within prose=faq': { gap: 12 } },
+    Mark: { '::before': { opacity: 0, ':on': { opacity: 1 } } },
   })
   const subset = buildStyles(nt, { subset: { sheets: [sheet] } })
   const renderer = createWebRenderer(nt, { manifest: subset.manifest })
   const resolved = renderer.resolve(sheet)
-  const part = (name: 'Root' | 'Faq') =>
+  const part = (name: 'Root' | 'Faq' | 'Mark') =>
     resolved[name].className!.split(' ').find((c) => c.startsWith('nt--p_'))!
   const rules = (name: string) =>
     subset.css
@@ -143,6 +144,16 @@ describe('a compiled part writes its conditions as native CSS', () => {
       expect(next, rule).toBeGreaterThan(at)
       at = next
     }
+  })
+
+  it("writes a pseudo element's condition as a rule that sets the host's channel", () => {
+    const mark = part('Mark')
+    const self = `.${mark}.${mark}`
+    const css = rules(mark)
+    expect(css).not.toContain('--nt-toned-rule-')
+    expect(css).toContain(
+      `${self}:where([data-on]){--nt-toned-before-opacity:1}`,
+    )
   })
 
   it('keeps the chain for a condition CSS cannot select natively: a context value answers to its nearest provider', () => {
