@@ -3,7 +3,12 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { proposeValueEdit } from './edits.ts'
-import { IMPORT_USAGE, parseImportArgs, runImport } from './import/command.ts'
+import {
+  IMPORT_USAGE,
+  importSummary,
+  parseImportArgs,
+  runImport,
+} from './import/command.ts'
 import { DesignProject } from './project.ts'
 import { parseEditRequest, parseQuery } from './requests.ts'
 import { loadWorkspace } from './workspace.ts'
@@ -15,11 +20,16 @@ if (command === 'help' || command === '--help') {
     `toned inspect <directory> [kind] [name] [--offset=N] [--limit=N]\ntoned propose <directory> <JSON scoped edit request>\n${IMPORT_USAGE}\n\nInspect returns a bounded page of source declarations. Propose returns a revision-bound source patch without writing files. Import turns an HTML page and its CSS into toned sketches, a vocabulary and a report. Start the editor server with toned-lsp --stdio.\n`,
   )
 } else if (command === 'import') {
-  const { report } = await runImport(parseImportArgs(args.slice(1)))
-  const { counts } = report
+  const result = await runImport(parseImportArgs(args.slice(1)))
+  const { counts, sketches } = importSummary(result)
   process.stdout.write(
-    `${counts.declarations} declarations: ${counts.token} token, ${counts.raw} raw, ${counts.structural} structural; ${report.sections.length} sketches\n`,
+    `${counts.declarations} declarations: ${counts.token} token, ${counts.raw} raw, ${counts.structural} structural; ${sketches} sketches\n`,
   )
+  if ('conflicts' in result.report)
+    for (const conflict of result.report.conflicts)
+      process.stdout.write(
+        `${conflict.kind} ${conflict.name}: ${conflict.pages.join(' and ')} differ; ${conflict.resolution}\n`,
+      )
 } else {
   const directory = args[1]
   if (!directory || !['inspect', 'propose'].includes(command))

@@ -119,7 +119,47 @@ const SCRIPT_TYPES = /^(|text\/javascript|application\/javascript|module)$/i
 const EXACT = { color: 0, length: 0, duration: 0 }
 const ROOT_SELECTOR = /^\s*(:root|html)\s*$/
 
+/** Where a page's declaration and rule ids start: after the pages before it. */
+export interface FirstIds {
+  firstId: number
+  firstRuleId: number
+}
+
+/** A page read and planned: everything its vocabulary is built from. */
+export type PageAnalysis = ReturnType<typeof analysePage>
+
+/** A page's part of the brand, against a vocabulary. */
+export type PageBrand = ReturnType<typeof planBrand>
+
 export function importPage(input: ImportOptions): ImportResult {
+  const analysis = analysePage(input)
+  const vocab = pageVocabulary([analysis], analysis.rootVars, input)
+  const brand = planBrand(analysis, vocab)
+  return emitPage(analysis, brand, vocab)
+}
+
+/** The vocabulary of one or more analysed pages: the system's, or their own. */
+export function pageVocabulary(
+  pages: readonly PageAnalysis[],
+  rootVars: ReadonlyMap<string, string>,
+  options: Pick<ImportOptions, 'system' | 'exact'>,
+): Vocabulary {
+  const uses = pages.flatMap((page) =>
+    page.uses.filter((use) => !page.rootDeclaration.has(use.id)),
+  )
+  const vocab =
+    options.system?.vocabulary ??
+    buildVocabulary(uses, rootVars, options.exact ? EXACT : undefined)
+  const roles = rolesByRule(
+    pages.flatMap((page) => page.uses),
+    vocab,
+  )
+  if (!options.system) vocab.properties = declaredProperties(uses, vocab, roles)
+  return vocab
+}
+
+/** Read a page: its rules, scripts, markup plan and every declaration's use. */
+export function analysePage(input: ImportOptions, ids?: FirstIds) {
   const routes = input.routes ?? {}
   const options: ImportOptions = {
     ...input,
@@ -138,8 +178,8 @@ export function importPage(input: ImportOptions): ImportResult {
   // 1. Stylesheets in document order, then style attributes.
   const rules: SourceRule[] = []
   const declarations: SourceDeclaration[] = []
-  let firstId = 0
-  let firstRuleId = 0
+  let firstId = ids?.firstId ?? 0
+  let firstRuleId = ids?.firstRuleId ?? 0
   const sources = [
     ...page.styles.map((style, index) => ({
       line: style.line,
@@ -321,27 +361,51 @@ export function importPage(input: ImportOptions): ImportResult {
       ...(value.runtime.length ? { runtime: value.runtime } : {}),
     })
   }
-  const vocab =
-    options.system?.vocabulary ??
-    buildVocabulary(
-      uses.filter((use) => !rootDeclaration.has(use.id)),
-      rootVars,
-      options.exact ? EXACT : undefined,
-    )
+  return {
+    options,
+    page,
+    notes,
+    unreadStylesheets,
+    rules,
+    declarations,
+    next: { firstId, firstRuleId } as FirstIds,
+    inline,
+    inlineScripts,
+    external,
+    dynamic,
+    rootVars,
+    rootDeclaration,
+    scriptText,
+    scriptVars,
+    scope,
+    planned,
+    plannedOf,
+    valueOf,
+    structural,
+    uses,
+  }
+}
+
+/** A page's sections, motion, parameters, document layer and plans. */
+export function planBrand(analysis: PageAnalysis, vocab: Vocabulary) {
+  const {
+    page,
+    planned,
+    plannedOf,
+    inline,
+    valueOf,
+    rootDeclaration,
+    rules,
+    uses,
+    scriptVars,
+  } = analysis
   const roles = rolesByRule(uses, vocab)
-  if (!options.system)
-    vocab.properties = declaredProperties(
-      uses.filter((use) => !rootDeclaration.has(use.id)),
-      vocab,
-      roles,
-    )
   const {
     sections,
     overrides,
     sources: valueSources,
     notes: foldNotes,
   } = buildSections(page, planned, inline, valueOf, rootDeclaration)
-  notes.push(...foldNotes)
 
   const motion = brandAnimations({
     rules,
@@ -359,6 +423,60 @@ export function importPage(input: ImportOptions): ImportResult {
     scriptVars,
   )
   const document = documentLayer(rules, valueOf)
+  return {
+    roles,
+    sections,
+    overrides,
+    valueSources,
+    foldNotes,
+    motion,
+    parameters,
+    document,
+    plans: mergeSectionPlans(sections),
+    /** The variables the page's values read at runtime, sorted. */
+    runtime: [...new Set(uses.flatMap((use) => use.runtime ?? []))].sort(),
+  }
+}
+
+export interface EmitOptions {
+  /** Where styles import the brand from; the brand is written beside the page without it. */
+  brandModule?: string
+}
+
+/** A page's files and report, against a vocabulary and its brand plan. */
+export function emitPage(
+  analysis: PageAnalysis,
+  brand: PageBrand,
+  vocab: Vocabulary,
+  emit: EmitOptions = {},
+): ImportResult {
+  const {
+    options,
+    page,
+    notes,
+    unreadStylesheets,
+    rules,
+    declarations,
+    inlineScripts,
+    external,
+    dynamic,
+    rootDeclaration,
+    scriptText,
+    scope,
+    structural,
+    uses,
+  } = analysis
+  const {
+    roles,
+    sections,
+    overrides,
+    valueSources,
+    foldNotes,
+    motion,
+    parameters,
+    document,
+  } = brand
+  notes.push(...foldNotes)
   // A reduced-motion stop is carried when every animation it can reach
   // already stops under reduced motion.
   const allStop = Object.values(motion.animations).every(
@@ -558,7 +676,11 @@ export function importPage(input: ImportOptions): ImportResult {
           ),
         ]),
       )
-      files[`${section.name}.styles.ts`] = stylesSource(section, tokens)
+      files[`${section.name}.styles.ts`] = stylesSource(
+        section,
+        tokens,
+        emit.brandModule,
+      )
       // The document's parts spread on the app's own <html> and <body>.
       if (!section.only)
         files[`${section.name}.tsx`] = componentSource(section, {
@@ -583,8 +705,8 @@ export function importPage(input: ImportOptions): ImportResult {
     page.sections.filter((s) => !s.elements),
     page.body,
   )
-  const { states, contexts, media } = mergeSectionPlans(sections)
-  if (!options.system) {
+  const { states, contexts, media } = brand.plans
+  if (!options.system && !emit.brandModule) {
     files['vocabulary.ts'] = vocabularySource(vocab)
     files['brand.ts'] = brandSource(
       vocab,
@@ -592,9 +714,7 @@ export function importPage(input: ImportOptions): ImportResult {
       contexts,
       states,
       media,
-      [...new Set(uses.flatMap((use) => use.runtime ?? []))]
-        .filter((name) => !(name in parameters.parameters))
-        .sort(),
+      brand.runtime.filter((name) => !(name in parameters.parameters)),
       motion.animations,
       parameters.parameters,
       document.document,

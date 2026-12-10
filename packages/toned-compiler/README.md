@@ -220,6 +220,32 @@ or structural (with a reason). If the number of outcomes differs from the
 number of declarations, the import throws. `--system <module>` matches values
 against that module's exported `vocabulary` instead of clustering a new one.
 
+### Several pages, one brand
+
+`toned import a.html b.html --out <dir>` imports the pages of one site. All
+flags, `--route` among them, apply to every page. Each page gets its own folder,
+named by its path under the pages' common folder. The common folder's
+`index.html` is `home`, and `order/index.html` is `order`. One `brand.ts` and
+one `vocabulary.ts` sit at `<dir>`. Each page's styles import `../brand.ts`, and
+a relative `--sketch-module` gains one `../`.
+
+The vocabulary is built over every page's values. A colour that two pages
+share is one token. The brand's parts merge across the pages. An entry that
+two pages declare alike becomes one entry. An entry they declare differently
+is a conflict:
+
+- The import made the name of a brand animation, and of a token named after a
+  root variable. When two pages differ on one of these, the later page uses the
+  name with its page as a suffix (`spin3d-order`).
+- The pages wrote the names of states, media queries, contexts, parameters,
+  the document layer and served `public/` files. A difference in any of these
+  stops the import, and the error lists every difference. A parameter that is
+  a list on both pages offers both lists' values.
+
+The top-level `report.json` and `report.md` list each page's counts and every
+rename. They also list the sections whose files are identical on several pages
+as candidates to share. The import does not merge these sections.
+
 The importer does not run the page. It approximates the cascade within each
 part. Where the nesting changes which rule wins, the report adds a note.
 Module scripts and external scripts are listed in the report rather than
