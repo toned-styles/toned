@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
 import { expect, test } from 'vitest'
 
 import { importPage } from './index.ts'
@@ -582,6 +585,34 @@ test('a long section is a component of components, each within the line budget',
     expect(source).toContain(`<${name} />`)
   }
   expect(source.match(/<p /g)!.length).toBe(180)
+})
+
+test('the line budget counts tags as the formatter prints them, one attribute per line', () => {
+  const src = (i: number) =>
+    `/assets/product/ring/ring-dark-silver-${i}-1600.webp`
+  const imgs = (n: number) =>
+    Array.from(
+      { length: n },
+      (_, i) =>
+        `<img class="pic" src="${src(i)}" srcset="${src(i)} 800w, ${src(i)} 1600w" sizes="(min-width: 1280px) 1280px, 100vw" alt="Ring ${i}" loading="lazy">`,
+    ).join('\n')
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.pic { padding: 2px } .col { padding: 4px }</style></head><body>
+<section class="long"><div class="col">${imgs(20)}</div><div class="col">${imgs(20)}</div><aside class="col">${imgs(20)}</aside></section>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const printed = execFileSync(
+    fileURLToPath(new URL('../../../node_modules/.bin/oxfmt', import.meta.url)),
+    ['--stdin-filepath=long.tsx'],
+    { input: files['long.tsx']!, encoding: 'utf8' },
+  )
+  const functions = printed.split(/\n(?=(?:export )?function )/).slice(1)
+  expect(functions.length).toBeGreaterThan(1)
+  for (const body of functions)
+    expect(body.trimEnd().split('\n').length).toBeLessThanOrEqual(150)
+  expect(printed.match(/<img/g)!.length).toBe(60)
 })
 
 test('a read external script is rewritten like an inline one and served from public/', () => {

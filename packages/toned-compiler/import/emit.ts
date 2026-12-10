@@ -398,8 +398,53 @@ export function componentSource(
   ].join('\n')
 }
 
-/** JSX lines one component renders, before formatting widens them. */
+/** JSX lines one component renders, as the formatter prints them. */
 export const COMPONENT_LINES = 100
+
+/** The formatter's line width. */
+const PRINT_WIDTH = 100
+
+/**
+ * The lines one emitted JSX line takes once formatted: a tag wider than the
+ * print width breaks one attribute per line, between its opening and closing
+ * lines, and text wraps at the width.
+ */
+export function printedLines(line: string): number {
+  if (line.length <= PRINT_WIDTH) return 1
+  const tag = /^\s*<([A-Za-z][\w.]*)/.exec(line)
+  if (!tag) return Math.ceil(line.length / PRINT_WIDTH)
+  let attributes = 0
+  let depth = 0
+  let quote = ''
+  let inWord = false
+  let i = tag[0].length
+  for (; i < line.length; i++) {
+    const c = line[i]!
+    if (quote) {
+      if (c === quote) quote = ''
+      continue
+    }
+    if (depth > 0) {
+      if (c === '{') depth++
+      else if (c === '}') depth--
+      else if (c === '"' || c === "'" || c === '`') quote = c
+      continue
+    }
+    if (c === '>' || (c === '/' && line[i + 1] === '>')) break
+    if (c === '"' || c === "'") quote = c
+    else if (c === '{') {
+      depth++
+      if (!inWord) attributes++
+      inWord = true
+    } else if (/\s/.test(c)) inWord = false
+    else if (!inWord) {
+      attributes++
+      inWord = true
+    }
+  }
+  const rest = line.slice(i).replace(/^\/?>/, '')
+  return attributes + 2 + (rest.trim() ? 2 : 0)
+}
 
 /**
  * The parts of a long section that become components of their own, in
@@ -415,7 +460,9 @@ function componentsOf(
   const extracted = new Map<HtmlElement, string>()
   const names = new Set([main])
   const size = (root: HtmlElement) =>
-    sectionJsx(section, options, root, extracted).split('\n').length
+    sectionJsx(section, options, root, extracted)
+      .split('\n')
+      .reduce((sum, line) => sum + printedLines(line), 0)
   const below = (root: HtmlElement): HtmlElement[] =>
     root.children.flatMap((child) =>
       child.type !== 'element' || child.tag === 'script' || extracted.has(child)
