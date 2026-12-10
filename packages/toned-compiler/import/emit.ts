@@ -309,7 +309,9 @@ export function structuralCss(
   reasons: ReadonlyMap<number, string>,
   dynamic: Dynamic,
 ): string {
-  const blocks: string[] = []
+  const lines: string[] = []
+  const open: string[] = []
+  const pad = (depth: number) => '  '.repeat(depth)
   for (const rule of rules) {
     const declarations = rule.declarations.filter((d) => reasons.has(d.id))
     if (!declarations.length) continue
@@ -320,17 +322,35 @@ export function structuralCss(
             .join(', ')
         : rule.selector
     const why = [...new Set(declarations.map((d) => reasons.get(d.id)!))]
-    let block = `/* ${why.join('; ')} (line ${rule.line}) */\n${selector} {\n${declarations
-      .map(
+    // Consecutive rules share their at-rule blocks: keyframes stay whole.
+    let common = 0
+    while (common < open.length && open[common] === rule.atRules[common])
+      common++
+    while (open.length > common) {
+      open.pop()
+      lines.push(`${pad(open.length)}}`)
+    }
+    if (lines.length) lines.push('')
+    for (const at of rule.atRules.slice(common)) {
+      lines.push(`${pad(open.length)}${at} {`)
+      open.push(at)
+    }
+    const indent = pad(open.length)
+    lines.push(
+      `${indent}/* ${why.join('; ')} (line ${rule.line}) */`,
+      `${indent}${selector} {`,
+      ...declarations.map(
         (d: SourceDeclaration) =>
-          `  ${d.property}: ${d.value}${d.important ? ' !important' : ''};`,
-      )
-      .join('\n')}\n}`
-    for (const at of [...rule.atRules].reverse())
-      block = `${at} {\n${block.replace(/^/gm, '  ')}\n}`
-    blocks.push(block)
+          `${indent}  ${d.property}: ${d.value}${d.important ? ' !important' : ''};`,
+      ),
+      `${indent}}`,
+    )
   }
-  return `${blocks.join('\n\n')}\n`
+  while (open.length) {
+    open.pop()
+    lines.push(`${pad(open.length)}}`)
+  }
+  return `${lines.join('\n')}\n`
 }
 
 export type EffectScript = {
