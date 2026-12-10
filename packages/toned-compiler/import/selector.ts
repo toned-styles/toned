@@ -57,6 +57,80 @@ export function parseSelectorList(text: string): ComplexSelector[] {
   return splitList(text).map(parseComplex)
 }
 
+const LIST_PSEUDOS = new Set(['is', 'where', 'matches'])
+
+const compoundText = (simples: readonly Simple[]) =>
+  simples.map((simple) => simple.text).join('')
+
+/**
+ * A selector whose compound holds `:is(…)` or `:where(…)` of a list, as one
+ * selector per branch (every list, outermost first, multiplied out). A
+ * branch with a combinator sits in place only when the pseudo-class is its
+ * compound's first simple, followed at most by a pseudo-element; a branch
+ * with a type or `*` only when nothing precedes it. Otherwise the selector
+ * stays whole. Branch specificity differs from the `:is()` form's (which
+ * takes the highest), so a caller ranks every branch by the original's.
+ */
+export function expandIs(selector: ComplexSelector): ComplexSelector[] {
+  const { compounds } = selector
+  for (const [at, compound] of compounds.entries()) {
+    const index = compound.simples.findIndex(
+      (simple) =>
+        simple.kind === 'pseudo-class' &&
+        LIST_PSEUDOS.has(simple.name) &&
+        simple.arg !== undefined,
+    )
+    if (index < 0) continue
+    const before = compound.simples.slice(0, index)
+    const after = compound.simples.slice(index + 1)
+    const leads =
+      !before.length &&
+      after.every((simple) => simple.kind === 'pseudo-element')
+    const head = compounds
+      .slice(0, at)
+      .map(
+        (c, i) =>
+          (i ? (c.combinator === ' ' ? ' ' : ` ${c.combinator} `) : '') +
+          compoundText(c.simples),
+      )
+      .join('')
+    const join =
+      at === 0
+        ? ''
+        : compound.combinator === ' '
+          ? ' '
+          : ` ${compound.combinator} `
+    const tail = compounds
+      .slice(at + 1)
+      .map(
+        (c) =>
+          (c.combinator === ' ' ? ' ' : ` ${c.combinator} `) +
+          compoundText(c.simples),
+      )
+      .join('')
+    const expanded: ComplexSelector[] = []
+    for (const branch of parseSelectorList(compound.simples[index]!.arg!)) {
+      const first = branch.compounds[0]?.simples[0]
+      if (branch.compounds.length !== 1 && !leads) return [selector]
+      if (
+        before.length &&
+        (first?.kind === 'type' || first?.kind === 'universal')
+      )
+        return [selector]
+      const text =
+        head +
+        join +
+        compoundText(before) +
+        branch.text.trim() +
+        compoundText(after) +
+        tail
+      expanded.push(...expandIs(parseComplex(text)))
+    }
+    return expanded
+  }
+  return [selector]
+}
+
 function parseComplex(text: string): ComplexSelector {
   const compounds: Compound[] = []
   let current: Compound = { combinator: null, simples: [] }
@@ -269,6 +343,11 @@ export interface SelectorPlan {
   /** Local states the conditions need, by alias. */
   states: Record<string, string>
   contexts: Record<string, ContextPlan>
+  /**
+   * Set when a universal subject was kept because the rule only sets what
+   * an animation reads: it applies to the matched elements that animate.
+   */
+  animatedOnly?: boolean
 }
 
 /** The site system's built-in attribute states, by their one selector. */
@@ -353,6 +432,15 @@ export function isDynamicAttribute(simple: Simple, dynamic: Dynamic) {
 export function planSelector(
   selector: ComplexSelector,
   dynamic: Dynamic,
+  options: {
+    /**
+     * The rule sets only what an animation reads (`animation-play-state`),
+     * which does nothing on an element with no animation. A universal
+     * subject under a named ancestor then stands for the descendants that
+     * animate, which the markup and the stylesheet name.
+     */
+    animatedOnly?: boolean
+  } = {},
 ): SelectorPlan {
   const plan: SelectorPlan = {
     selector,
@@ -447,6 +535,16 @@ export function planSelector(
             plan.conditions.push(condition)
           }
           matchParts.push({ combinator: '>', text: staticText })
+          continue
+        }
+        if (
+          options.animatedOnly &&
+          index > 0 &&
+          !dynamicSimples.length &&
+          statics.every((s) => s.kind === 'universal')
+        ) {
+          plan.animatedOnly = true
+          matchParts.push({ combinator: compound.combinator, text: '*' })
           continue
         }
         const placedClass = dynamicSimples.find((s) => s.kind === 'class')

@@ -317,3 +317,43 @@ test('a context found by position is provided by the elements that hold its read
   const parts = [...hero!.partOf.entries()].map(([el, part]) => [el.tag, part])
   expect(parts.filter(([tag]) => tag === 'span')).toEqual([])
 })
+
+test('a play state under a universal subject reaches only the elements that animate', () => {
+  const sheet = `.spin { animation: turn 1s infinite }
+.glow::after { content: ''; animation: pulse 2s infinite }
+.strip.zz * , .strip.zz *::after { animation-play-state: paused !important }`
+  const page = `<!doctype html><html><body>
+<section class="strip"><i class="spin"></i><b>still</b><span class="glow"></span></section>
+<script>document.querySelector('.strip').classList.toggle('zz', true)</script>
+</body></html>`
+  const { planned, result } = setup(sheet, page)
+  const [strip] = result.sections
+  expect(planned[2]!.reason).toBeUndefined()
+  const within = Object.keys(strip!.styles.Spin!).find((key) =>
+    key.startsWith('@within'),
+  )!
+  expect(strip!.styles.Spin![within]).toEqual({ animationPlayState: 'paused' })
+  expect(strip!.styles.Glow![within]).toEqual({
+    '::after': { animationPlayState: 'paused' },
+  })
+  expect(strip!.styles.B).toBeUndefined()
+})
+
+test('a rule naming its subjects in :is() styles each branch, ranked as written', () => {
+  const sheet = `.spin, .ring i { animation: turn 1s infinite }
+.ring i { animation-play-state: running }
+.hero.zz :is(.spin, .ring i) { animation-play-state: paused !important }`
+  const page = `<!doctype html><html><body>
+<section class="hero"><i class="spin"></i><b class="ring"><i></i></b></section>
+<script>document.querySelector('.hero').classList.toggle('zz', true)</script>
+</body></html>`
+  const { planned, result } = setup(sheet, page)
+  expect(planned[2]!.reason).toBeUndefined()
+  const [hero] = result.sections
+  const paused = (part: string) =>
+    Object.entries(hero!.styles[part]!).find(([key]) =>
+      key.startsWith('@within'),
+    )?.[1]
+  expect(paused('Spin')).toEqual({ animationPlayState: 'paused' })
+  expect(paused('I')).toEqual({ animationPlayState: 'paused' })
+})

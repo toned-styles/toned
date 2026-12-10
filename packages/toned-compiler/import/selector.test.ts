@@ -1,6 +1,11 @@
 import { expect, test } from 'vitest'
 
-import { parseSelectorList, planSelector, specificity } from './selector.ts'
+import {
+  expandIs,
+  parseSelectorList,
+  planSelector,
+  specificity,
+} from './selector.ts'
 
 const dynamic = {
   stateClasses: new Set(['on', 'scrolled', 'js', 'in']),
@@ -256,4 +261,30 @@ test('a subject only a script gives its class to is reported as the script placi
     'no markup carries .on; only a script adds it, so no part says which element it styles',
   )
   expect(plan('.on::after').structural).toMatch(/^no markup carries \.on;/)
+})
+
+test('a list inside :is() or :where() is one selector per branch', () => {
+  const texts = (text: string) =>
+    expandIs(parseSelectorList(text)[0]!).map((selector) => selector.text)
+  expect(texts('.hero.zz :is(.pic, .dots i)')).toEqual([
+    '.hero.zz .pic',
+    '.hero.zz .dots i',
+  ])
+  expect(texts('.hero :is(.pill, .hs)::before')).toEqual([
+    '.hero .pill::before',
+    '.hero .hs::before',
+  ])
+  expect(texts('.x:where(.a, [open]) > b')).toEqual([
+    '.x.a > b',
+    '.x[open] > b',
+  ])
+  expect(texts(':is(.a, .b) :is(i, u)')).toEqual([
+    '.a i',
+    '.a u',
+    '.b i',
+    '.b u',
+  ])
+  // A branch that cannot sit in place keeps the selector whole.
+  expect(texts('.x:is(.a b)')).toEqual(['.x:is(.a b)'])
+  expect(texts('.x:is(div)')).toEqual(['.x:is(div)'])
 })

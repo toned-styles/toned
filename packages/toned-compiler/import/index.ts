@@ -35,7 +35,7 @@ import {
   type Report,
 } from './report.ts'
 import { readDynamic, rewriteScript } from './scripts.ts'
-import { parseSelectorList } from './selector.ts'
+import { expandIs, parseSelectorList } from './selector.ts'
 import {
   buildSections,
   planRules,
@@ -390,7 +390,7 @@ export function importPage(options: ImportOptions): ImportResult {
       rule.kind === 'style' &&
       rule.declarations.some((d) => structural.has(d.id))
     )
-      for (const complex of parseSelectorList(rule.selector))
+      for (const complex of parseSelectorList(rule.selector).flatMap(expandIs))
         for (const compound of complex.compounds)
           for (const simple of compound.simples)
             if (simple.kind === 'class') keptClasses.add(simple.name)
