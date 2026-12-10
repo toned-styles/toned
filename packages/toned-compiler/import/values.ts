@@ -161,7 +161,40 @@ export function animationDurations(raw: string): number[] {
   })
 }
 
-const VAR = /var\(\s*(--[\w-]+)\s*(?:,([^()]*(?:\([^()]*\)[^()]*)*))?\)/g
+const VAR_HEAD = /var\(\s*(--[\w-]+)\s*/g
+
+/**
+ * Replace each outermost `var()` in a value, with its name and its fallback
+ * read to the matching parenthesis, however deeply the fallback nests.
+ */
+function replaceVars(
+  value: string,
+  replace: (whole: string, name: string, fallback?: string) => string,
+): string {
+  let out = ''
+  let from = 0
+  VAR_HEAD.lastIndex = 0
+  for (let head = VAR_HEAD.exec(value); head; head = VAR_HEAD.exec(value)) {
+    let depth = 1
+    let comma = -1
+    let at = head.index + head[0].length
+    for (; at < value.length && depth; at++) {
+      const char = value[at]
+      if (char === '(') depth++
+      else if (char === ')') depth--
+      else if (char === ',' && depth === 1 && comma < 0) comma = at
+    }
+    // An unclosed var() is left as written.
+    if (depth) break
+    const whole = value.slice(head.index, at)
+    const name = head[1]!
+    const fallback = comma < 0 ? undefined : value.slice(comma + 1, at - 1)
+    out += value.slice(from, head.index) + replace(whole, name, fallback)
+    from = at
+    VAR_HEAD.lastIndex = at
+  }
+  return out + value.slice(from)
+}
 
 /**
  * Substitute root variables. A variable the page changes elsewhere (or one it
@@ -176,7 +209,7 @@ export function resolveVars(
   let out = value
   for (let depth = 0; depth < 8 && out.includes('var('); depth++) {
     let changed = false
-    out = out.replace(VAR, (whole, name: string, fallback?: string) => {
+    out = replaceVars(out, (whole, name, fallback) => {
       if (runtime.has(name)) {
         kept.push(name)
         if (fallback === undefined) return whole

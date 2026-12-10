@@ -79,6 +79,27 @@ test('root variables are substituted; runtime ones are kept', () => {
   })
 })
 
+test('a runtime variable is kept however deeply its fallback nests', () => {
+  const root = new Map([['--nav', '72px']])
+  expect(
+    resolveVars(
+      'var(--side-top, calc(var(--nav) + clamp(18px, 3.4vh, 40px)))',
+      root,
+      new Set(['--side-top']),
+    ),
+  ).toEqual({
+    value: 'var(--side-top, calc(72px + clamp(18px, 3.4vh, 40px)))',
+    runtime: ['--side-top'],
+  })
+  expect(
+    resolveVars(
+      'var(--gone, min(calc(var(--nav) * 2), max(1px, 2px)))',
+      root,
+      new Set(),
+    ).value,
+  ).toBe('min(calc(72px * 2), max(1px, 2px))')
+})
+
 test('property names to camelCase', () => {
   expect(camel('background-color')).toBe('backgroundColor')
   expect(camel('-webkit-backdrop-filter')).toBe('WebkitBackdropFilter')
