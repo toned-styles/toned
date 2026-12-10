@@ -605,6 +605,7 @@ export function importPage(input: ImportOptions): ImportResult {
       token: count('token'),
       raw: count('raw'),
       structural: count('structural'),
+      carried: count('carried'),
     },
     vocabulary: {
       colors: Object.keys(vocab.colors).length,

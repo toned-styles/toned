@@ -87,6 +87,8 @@ export function tokenRules(
     }
     const id = sources.get(rules)?.get(key)
     const outcome = id === undefined ? undefined : outcomeOf(id)
+    // A brand definition carries it: the part writes nothing.
+    if (outcome?.kind === 'carried') continue
     if (outcome?.kind !== 'token')
       throw new Error(
         `${where}${key}: ${value} has no token outcome (${outcome?.kind ?? 'no declaration'})`,

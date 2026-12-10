@@ -185,6 +185,8 @@ export type Outcome =
     }
   | { kind: 'raw'; reason: string }
   | { kind: 'structural'; reason: string }
+  /** Written into a brand definition (an animation's timing); no key. */
+  | { kind: 'carried'; reason: string }
 
 const T = DEFAULT_TOLERANCE
 
