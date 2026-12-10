@@ -204,13 +204,16 @@ export function planRules(
   })
 }
 
-/** Why a declaration goes to the structural stylesheet, if it does. */
+/**
+ * Why a declaration goes to the structural stylesheet, if it does. An
+ * `!important` one folds into its part like any other, above every normal
+ * declaration (and an important inline style above it): toned has no
+ * importance, so the cascade is settled here.
+ */
 export const structuralReason = (
-  declaration: SourceDeclaration,
+  _declaration: SourceDeclaration,
   planned: PlannedRule | undefined,
-) =>
-  planned?.reason ??
-  (declaration.important ? '!important has no toned form' : undefined)
+) => planned?.reason
 
 export type Rules = { [key: string]: string | Rules }
 
@@ -245,7 +248,8 @@ export interface StructureResult {
 type Contribution = {
   declaration: SourceDeclaration
   path: string[]
-  /** inline, ids, classes, types. */
+  /** Importance and origin (0 normal, 1 inline, 2 important, 3 important
+   * inline), then ids, classes, types. */
   weight: [number, number, number, number]
   selector: string
 }
@@ -352,11 +356,10 @@ export function buildSections(
             ...(pseudo ? [pseudo] : []),
           ]
           for (const declaration of rule.rule.declarations) {
-            if (declaration.important) continue
             contributions.push({
               declaration,
               path,
-              weight: [0, ...applied.specificity],
+              weight: [declaration.important ? 2 : 0, ...applied.specificity],
               selector: plan.selector.text,
             })
           }
@@ -369,7 +372,7 @@ export function buildSections(
           contributions.push({
             declaration,
             path: [],
-            weight: [1, 0, 0, 0],
+            weight: [declaration.important ? 3 : 1, 0, 0, 0],
             selector: 'style attribute',
           })
       }

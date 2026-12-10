@@ -358,6 +358,23 @@ export function planSelector(
         !statics.length ||
         (statics.length === 1 && statics[0]!.kind === 'universal')
       ) {
+        // A child of a part is each child the markup gives that part: few,
+        // and known. A descendant at any depth is not.
+        const parent = matchParts[matchParts.length - 1]
+        if (
+          compound.combinator === '>' &&
+          parent?.text &&
+          parent.text !== '*' &&
+          !DOCUMENT_TAGS.has(parent.text)
+        ) {
+          for (const simple of dynamicSimples) {
+            const condition = subjectCondition(simple, dynamic, plan)
+            if (typeof condition === 'object') return fail(condition.reason)
+            plan.conditions.push(condition)
+          }
+          matchParts.push({ combinator: '>', text: '*' })
+          continue
+        }
         if (compounds.length === 1 || documentLevel)
           return fail(
             statics.length || !dynamicSimples.length

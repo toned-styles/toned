@@ -95,6 +95,24 @@ test('descendant state selectors become parent conditions', () => {
   })
 })
 
+test('a child with no class of its own is each child the parent holds, under its conditions', () => {
+  expect(plan('.copy > :nth-child(2)')).toMatchObject({
+    match: '.copy > *',
+    conditions: [':nth-child(2)'],
+  })
+  expect(plan('.copy > *')).toMatchObject({
+    match: '.copy > *',
+    conditions: [],
+  })
+  expect(plan('.copy > :nth-child(2)').structural).toBeUndefined()
+  // A descendant could be any element at any depth: it stays structural.
+  expect(plan('.copy :nth-child(2)').structural).toMatch(
+    /no element of its own/,
+  )
+  expect(plan('.on > :first-child').structural).toBeDefined()
+  expect(plan('body > *').structural).toMatch(/document/)
+})
+
 test('what toned cannot express is structural, with a reason', () => {
   expect(plan('.a + .b').structural).toMatch(/sibling/)
   expect(plan('.a ~ .b').structural).toMatch(/sibling/)

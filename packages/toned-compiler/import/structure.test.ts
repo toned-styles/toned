@@ -229,3 +229,31 @@ const c = document.createElement('i'); c.className = 'chip'; c.classList.toggle(
     'matches no element in the markup, and no script builds it: unused',
   )
 })
+
+test('an !important declaration takes part in the cascade above every normal one, inline styles too', () => {
+  const { result, planned } = setup(`
+.btn { color: red !important }
+.hero .btn { color: green }
+.btn:hover { color: blue }
+.hero > :nth-child(2) { opacity: .5 !important }
+.hero > * { opacity: 1 }
+`)
+  expect(
+    planned.find((rule) => rule.rule.selector === '.btn')?.reason,
+  ).toBeUndefined()
+  const { styles } = result.sections[0]!
+  expect(styles.Btn).toEqual({
+    color: 'red',
+    ':hover': { color: 'blue' },
+    opacity: '1',
+    ':nth-child(2)': { opacity: '.5' },
+  })
+  expect(styles.Badge).toEqual({
+    color: 'green',
+    opacity: '1',
+    ':nth-child(2)': { opacity: '.5' },
+  })
+  expect(result.notes.join('\n')).toMatch(
+    /Btn: `.btn:hover` color is overridden in the source by `.btn`/,
+  )
+})

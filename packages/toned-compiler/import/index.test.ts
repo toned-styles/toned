@@ -76,10 +76,8 @@ test('outcomes carry tokens, drift distances and reasons', () => {
     kind: 'token',
     token: 'ink/60',
   })
-  expect(outcome('.menu.open', 'display')).toEqual({
-    kind: 'structural',
-    reason: '!important has no toned form',
-  })
+  // Importance is settled in the cascade the importer folds: a token.
+  expect(outcome('.menu.open', 'display')?.kind).toBe('token')
   expect(outcome('.card:has(img)', 'gap')).toEqual({
     kind: 'structural',
     reason: ':has has no toned form',
@@ -148,9 +146,8 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     "media: {\n    'reduced-motion': '(prefers-reduced-motion: reduce)',",
   )
   expect(files['menu.sketch.tsx']).toContain('<div className="card">')
-  expect(files['structural.css']).toContain(
-    '.menu[data-open]:where([data-toned-import], [data-toned-import] *) {\n  display: block !important;',
-  )
+  expect(files['structural.css']).not.toContain('.menu[data-open]')
+  expect(files['menu.sketch.tsx']).toMatch(/':open': \{\s+display: 'block'/)
   // The brand declares rise, so the structural sheet does not repeat it.
   expect(files['brand.ts']).toContain('    rise: {')
   expect(files['structural.css']).not.toContain('@keyframes rise')
