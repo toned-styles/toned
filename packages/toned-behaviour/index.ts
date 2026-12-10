@@ -19,3 +19,4 @@ export {
   type PartSpec,
   type Reducer,
 } from './kernel.ts'
+export { behaviourStates, statesOf, type BehaviourStateName } from './states.ts'

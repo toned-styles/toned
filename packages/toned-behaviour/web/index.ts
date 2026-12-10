@@ -67,6 +67,29 @@ export function attach<
   options: InstanceOptions<O> = {},
   environment: WebEnvironment = {},
 ): Attached<S, I, P, H> {
+  const instance = createBehaviour(behaviour, {
+    id: root.id || undefined,
+    ...options,
+  })
+  return bind(instance, root, environment)
+}
+
+/**
+ * Binds an instance that already exists to markup, as `attach` does. The
+ * React hook renders from the instance on the server and binds it on mount,
+ * so both write the same attributes.
+ */
+export function bind<
+  S,
+  I extends string,
+  P extends string,
+  H extends HoldReason,
+>(
+  instance: BehaviourInstance<S, I, P, H>,
+  root: HTMLElement,
+  environment: WebEnvironment = {},
+): Attached<S, I, P, H> {
+  const behaviour = instance.behaviour
   const name = behaviour.name
   const view = root.ownerDocument.defaultView
   const Observer =
@@ -77,10 +100,6 @@ export function attach<
     environment.matchMedia === undefined
       ? (view?.matchMedia?.bind(view) ?? null)
       : environment.matchMedia
-  const instance = createBehaviour(behaviour, {
-    id: root.id || undefined,
-    ...options,
-  })
   const holds = new Set<string>(behaviour.holds ?? [])
   const cleanups: (() => void)[] = []
   const listen = (

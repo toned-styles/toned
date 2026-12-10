@@ -54,9 +54,6 @@
     "react": ">=18"
   },
   "peerDependenciesMeta": {
-    "@toned/core": {
-      "optional": true
-    },
     "react": {
       "optional": true
     }
