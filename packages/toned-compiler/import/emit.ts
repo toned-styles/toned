@@ -207,7 +207,10 @@ export function sectionJsx(
           : `${prop}=${attributeValue(value)}`,
       )
     }
-    const open = `<${node.tag}${props.length ? ` ${props.join(' ')}` : ''}`
+    // The document's <html> and <body> preview as divs: a sketch renders
+    // inside the studio's page, and the site spreads the parts onto its own.
+    const tag = section.only ? 'div' : node.tag
+    const open = `<${tag}${props.length ? ` ${props.join(' ')}` : ''}`
     if (VOID.has(node.tag)) return `${indent}${open} />`
     const generated = section.generated.get(node)
     const inner = `${indent}  `
@@ -223,14 +226,16 @@ export function sectionJsx(
       )
     if (!children.length) return `${indent}${open} />`
     if (children.length === 1 && !children[0]!.trimStart().startsWith('<'))
-      return `${indent}${open}>${children[0]!.trim()}</${node.tag}>`
-    return `${indent}${open}>\n${children.join('\n')}\n${indent}</${node.tag}>`
+      return `${indent}${open}>${children[0]!.trim()}</${tag}>`
+    return `${indent}${open}>\n${children.join('\n')}\n${indent}</${tag}>`
   }
 
   const childLines = (node: HtmlElement, indent: string): string[] => {
     const nodes = node.children.filter(
       (child): child is Exclude<HtmlNode, { type: 'comment' }> =>
-        child.type !== 'comment',
+        child.type !== 'comment' &&
+        (!section.only ||
+          (child.type === 'element' && section.only.has(child))),
     )
     const lines: string[] = []
     nodes.forEach((child, index) => {

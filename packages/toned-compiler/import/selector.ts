@@ -408,7 +408,9 @@ export function planSelector(
           `${selector.text} has no element of its own (universal subject)`,
         )
       }
-      if (documentLevel)
+      // `html`, `body` and `:root` are the document sketch's own parts; only
+      // a universal subject (`*`) stays the whole document.
+      if (documentLevel && statics.some((s) => s.kind === 'universal'))
         return fail('document-level rule (*, html, body or :root) has no part')
       for (const simple of dynamicSimples) {
         const condition = subjectCondition(simple, dynamic, plan)

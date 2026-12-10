@@ -101,6 +101,7 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   const { files, report } = run()
   expect(Object.keys(files).sort()).toEqual([
     'brand.ts',
+    'document.sketch.tsx',
     'effects.ts',
     'hero.sketch.tsx',
     'menu.sketch.tsx',
@@ -121,7 +122,7 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   expect(hero).toContain("'@reduced-motion': {")
   expect(hero).toContain("'reduced-motion': '(prefers-reduced-motion: reduce)'")
   expect(files['brand.ts']).toContain(
-    "  properties: {\n    float: ['left'],\n    translate: ['0 calc(var(--p) * -4px)'],\n  },",
+    "  properties: {\n    colorScheme: ['light'],\n    float: ['left'],\n    translate: ['0 calc(var(--p) * -4px)'],\n  },",
   )
   expect(files['brand.ts']).toContain(
     "  values: {\n    delay: ['calc(var(--d) * 100ms)'],\n  },",
@@ -280,4 +281,39 @@ if (document.querySelector('.phone').classList.contains('ios')) go()
   expect(sketch).toContain('data-run=""')
   expect(sketch).toContain('phone ios')
   expect(files['effects.ts']).toContain("classList.contains('ios')")
+})
+
+test('html and body are the parts of a document sketch; * stays the document', () => {
+  const { files, report } = importPage({
+    page: 'doc.html',
+    html: `<!doctype html><html lang="en"><head><style>
+:root { --ink: #111 }
+* { box-sizing: border-box }
+html { scroll-padding-top: 88px }
+body { margin: 0; opacity: .9 }
+html.menu-open { overflow: hidden }
+.hero { opacity: 1 }
+</style></head><body><section class="hero"></section>
+<script>document.documentElement.classList.toggle('menu-open')</script></body></html>`,
+    readAsset: () => undefined,
+  })
+  const outcome = (selector: string) =>
+    report.declarations
+      .filter((d) => d.selector === selector)
+      .map((d) => d.outcome.kind)
+  expect(outcome('*')).toEqual(['structural'])
+  expect(outcome('body')).not.toContain('structural')
+  expect(outcome('html.menu-open')).toEqual(['token'])
+  const sketch = files['document.sketch.tsx']!
+  expect(sketch).toMatch(/Html: \{/)
+  expect(sketch).toMatch(/Body: \{/)
+  expect(sketch).toMatch(/':menu-open': \{\s+overflow: 'hidden'/)
+  // The studio previews the document as nested divs; the page spreads the
+  // same parts onto <html> and <body>.
+  expect(sketch).toContain('<div {...s.Html}')
+  expect(sketch).toContain('<div {...s.Body}')
+  expect(sketch).not.toContain('hero')
+  // A root variable is substituted where the page reads it, not set on Html.
+  expect(sketch).not.toContain('--ink')
+  expect(files['hero.sketch.tsx']).not.toContain('s.Body')
 })

@@ -122,7 +122,6 @@ test('what toned cannot express is structural, with a reason', () => {
     /no element of its own/,
   )
   expect(plan('*').structural).toMatch(/document/)
-  expect(plan('body').structural).toMatch(/document/)
   expect(plan('.a.on.in .b').structural).toMatch(/one state/)
 })
 
@@ -171,4 +170,13 @@ test('html:not(.js) is a document context the root provides while it matches', (
     within: ['@within not-data-js'],
     contexts: { 'not-data-js': { root: ':not([data-js])' } },
   })
+})
+
+test('html, body and :root as the subject are their own element; * is still the document', () => {
+  expect(plan('body')).toMatchObject({ match: 'body', conditions: [] })
+  expect(plan(':root')).toMatchObject({ match: 'html' })
+  expect(plan('html.on')).toMatchObject({ match: 'html', conditions: [':on'] })
+  expect(plan('body').structural).toBeUndefined()
+  expect(plan('*').structural).toMatch(/document/)
+  expect(plan('html *').structural).toMatch(/document/)
 })

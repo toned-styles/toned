@@ -222,6 +222,8 @@ export type Rules = { [key: string]: string | Rules }
 export interface SketchSection {
   name: string
   root: HtmlElement
+  /** Set for the document section: the only elements it renders. */
+  only?: ReadonlySet<HtmlElement>
   /** The part each styled element spreads. */
   partOf: Map<HtmlElement, string>
   styles: Record<string, Rules>
@@ -374,6 +376,8 @@ export function buildSections(
   planned: PlannedRule[],
   inline: Map<HtmlElement, SourceDeclaration[]>,
   valueOf: (declaration: SourceDeclaration) => string,
+  /** Root variables: substituted where the page reads them, never set. */
+  rootDeclarations: ReadonlySet<number> = new Set(),
 ): StructureResult {
   const overrides = new Map<number, Outcome>()
   const notes: string[] = []
@@ -383,6 +387,7 @@ export function buildSections(
     const sketch: SketchSection = {
       name: section.name,
       root: section.element,
+      ...(section.elements && { only: new Set(section.elements) }),
       partOf: new Map(),
       styles: {},
       generated: new Map(),
@@ -390,7 +395,7 @@ export function buildSections(
       contexts: {},
       media: {},
     }
-    const elements = [...walk(section.element)]
+    const elements = section.elements ?? [...walk(section.element)]
     const contributionsOf = new Map<HtmlElement, Contribution[]>()
     const signatureOf = new Map<HtmlElement, string>()
 
@@ -422,6 +427,7 @@ export function buildSections(
             ...(pseudo ? [pseudo] : []),
           ]
           for (const declaration of rule.rule.declarations) {
+            if (rootDeclarations.has(declaration.id)) continue
             contributions.push({
               declaration,
               path,
@@ -474,11 +480,15 @@ export function buildSections(
       const signature = signatureOf.get(element)!
       const root = element === section.element
       if (!signature && !root) continue
-      const key = root ? `root ${signature}` : signature
+      const key = root && !section.elements ? `root ${signature}` : signature
       let name = nameOf.get(key)
       if (!name) {
         name = unique(
-          root ? 'Root' : pascal(classes(element)[0] ?? element.tag),
+          section.elements
+            ? pascal(element.tag)
+            : root
+              ? 'Root'
+              : pascal(classes(element)[0] ?? element.tag),
         )
         nameOf.set(key, name)
         sketch.styles[name] = {}

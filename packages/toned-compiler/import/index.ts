@@ -196,7 +196,9 @@ export function importPage(options: ImportOptions): ImportResult {
   for (const name of runtimeVars) rootVars.delete(name)
 
   // 4. Plan every rule against the sections' markup.
-  const scope = page.sections.flatMap((section) => [...walk(section.element)])
+  const scope = page.sections.flatMap(
+    (section) => section.elements ?? [...walk(section.element)],
+  )
   const carried = new Set(scope.flatMap((element) => classes(element)))
   const planned = planRules(
     rules,
@@ -254,7 +256,7 @@ export function importPage(options: ImportOptions): ImportResult {
     sections,
     overrides,
     notes: foldNotes,
-  } = buildSections(page, planned, inline, valueOf)
+  } = buildSections(page, planned, inline, valueOf, rootDeclaration)
   notes.push(...foldNotes)
 
   const motion = brandAnimations({
@@ -368,13 +370,16 @@ export function importPage(options: ImportOptions): ImportResult {
   const files: Record<string, string> = {}
   const dropped: { line: number; reason: string }[] = []
   const sketchModule = options.sketchModule ?? '../define.ts'
-  for (const section of sections)
+  for (const section of sections) {
+    // The document section is written only when a rule styles html or body.
+    if (section.only && !Object.keys(section.styles).length) continue
     files[`${section.name}.sketch.tsx`] = sketchSource(section, {
       sketchModule,
       keptClasses,
       stateClasses: dynamic.stateClasses,
       dropped,
     })
+  }
   for (const item of dropped)
     unrewritten.push({ origin: options.page, ...item })
   files['structural.css'] = structuralCss(rules, structural, dynamic)

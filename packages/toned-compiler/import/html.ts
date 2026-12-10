@@ -27,7 +27,15 @@ export type ScriptBlock = {
   src?: string
   type?: string
 }
-export type Section = { name: string; element: HtmlElement }
+export type Section = {
+  name: string
+  element: HtmlElement
+  /**
+   * The elements the section styles, when not every one under `element`: the
+   * document section is `<html>` and `<body>` alone.
+   */
+  elements?: HtmlElement[]
+}
 
 export type Page = {
   root: HtmlElement
@@ -155,6 +163,7 @@ export const readPage = (html: string): Page => {
     } else top.push(node)
   }
   const used = new Map<string, number>()
+  used.set('document', 1)
   for (const element of top) {
     const base =
       kebab(attr(element, 'id') ?? '') ||
@@ -168,6 +177,13 @@ export const readPage = (html: string): Page => {
       element,
     })
   }
+  // Last, so each content section keeps its place in the page.
+  if (body)
+    page.sections.push({
+      name: 'document',
+      element: page.root,
+      elements: [page.root, body],
+    })
   return page
 }
 
