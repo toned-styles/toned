@@ -145,6 +145,15 @@ for (const [shorthand, longhands] of Object.entries(TABLE))
 export const shorthandsOf = (longhand: string): readonly string[] =>
   OWNERS.get(longhand) ?? []
 
+/** Whether two fields, either of them maybe a shorthand, set any property
+ * in common. */
+export function sharesProperty(a: string, b: string): boolean {
+  if (a === b) return true
+  if (TABLE[a]) return overlaps(a, b)
+  if (TABLE[b]) return overlaps(b, a)
+  return false
+}
+
 /** Whether two fields set any property in common. */
 function overlaps(shorthand: string, field: string): boolean {
   if (field === shorthand) return false

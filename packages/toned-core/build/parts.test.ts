@@ -303,3 +303,35 @@ describe('the atoms a part can carry', () => {
     expect(atoms.get('a')!.order).toBeLessThan(atoms.get('pad_0.5')!.order)
   })
 })
+
+describe('a part whose style overrides a shorthand atom', () => {
+  const flex = defineSystem({
+    id: 'pl',
+    tokens: {
+      display: defineToken({
+        values: ['flex'],
+        resolve: (display: string) => ({ display }),
+      }),
+      alignItems: defineToken({
+        values: ['end', 'center'],
+        resolve: (alignItems: string) => ({ alignItems }),
+      }),
+      placeItems: defineToken({
+        values: ['center'],
+        resolve: (placeItems: string) => ({ placeItems }),
+      }),
+    },
+  })
+  const sheet = flex.stylesheet({
+    Root: { placeItems: 'center', display: 'flex', alignItems: 'end' },
+  } as never)
+
+  it('writes the longhand after the shorthand atom the CSS orders later', () => {
+    const subset = buildStyles(flex, { subset: { sheets: [sheet] } })
+    const rule = /\.pl--_p\w+\.pl--_p\w+\{([^}]*)\}/.exec(subset.css)![1]!
+    const last = (property: string) =>
+      rule.split(';').findLastIndex((d) => d.startsWith(`${property}:`))
+    expect(last('align-items')).toBeGreaterThan(last('place-items'))
+    expect(rule.split(';')[last('align-items')]).toBe('align-items:end')
+  })
+})

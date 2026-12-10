@@ -19,6 +19,7 @@
  */
 import { resolveCssPlan } from '../backends/css/plan.ts'
 import type { CompiledPlan, Predicate } from '../core/plan.ts'
+import { sharesProperty } from '../core/shorthands.ts'
 import {
   type Contexts,
   stateSuffix,
@@ -36,6 +37,9 @@ import { camelToKebab, withCssUnit } from '../utils/css.ts'
 import { conditionRule, isMediaCondition } from '../utils/media-query.ts'
 import { plainKey } from '../utils/plain-key.ts'
 import { SYMBOL_DEFAULTS } from '../utils/symbols.ts'
+
+const kebabToCamel = (name: string) =>
+  name.replace(/-([a-z])/g, (_, char: string) => char.toUpperCase())
 
 type Style = Readonly<Record<string, unknown>>
 
@@ -554,13 +558,25 @@ function partRules(
       .map(([name, value]) => `${name}:${value}`)
       .join(';')
   }
-  const atoms = new Map(declarationList(body))
+  // A field its atom already writes needs no second write, unless a later
+  // atom (a shorthand, in the CSS's order) overrides that property: then the
+  // field must still stand after it, as the inline style did.
+  const atoms = declarationList(body)
   for (const [field, value] of Object.entries(base)) {
-    const atom = atoms.get(cssName(field))
-    if (
-      atom !== undefined &&
-      (value === 'revert-layer' ||
-        String(withCssUnit(field, value as string)).trim() === atom)
+    const at = atoms.findLastIndex(([name]) => name === cssName(field))
+    if (at < 0) continue
+    const atom = atoms[at]![1]
+    const overridden = atoms
+      .slice(at + 1)
+      .some(
+        ([name]) =>
+          !name.startsWith('--') && sharesProperty(kebabToCamel(name), field),
+      )
+    if (overridden) {
+      if (value === 'revert-layer') base[field] = atom
+    } else if (
+      value === 'revert-layer' ||
+      String(withCssUnit(field, value as string)).trim() === atom
     )
       delete base[field]
   }
