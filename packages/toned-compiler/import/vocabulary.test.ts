@@ -192,3 +192,53 @@ test('a property with no site token is declared with the values the page uses', 
     reason: 'no site token for translate',
   })
 })
+
+const nameIn = (v: typeof vocab) => (property: string, value: string) => {
+  const o = classify(decl(property, value), v, new Map())
+  return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+}
+
+test('exact: zero tolerance keeps every value, adding the steps the scale lacks', () => {
+  const page = [
+    decl('gap', '14px'),
+    decl('gap', '16px'),
+    decl('width', '1px'),
+    decl('marginLeft', '-15px'),
+    decl('padding', '0 0 54px'),
+    decl('color', '#1e1b19'),
+    decl('color', '#1f1c1a'),
+  ]
+  const exact = buildVocabulary(page, root, {
+    color: 0,
+    length: 0,
+    duration: 0,
+  })
+  expect(exact.steps).toEqual([-3.75, 0.25, 3.5, 13.5])
+  const name = nameIn(exact)
+  expect(name('gap', '14px')).toBe('gap=3.5')
+  expect(name('gap', '16px')).toBe('gap=4')
+  expect(name('width', '1px')).toBe('width=0.25')
+  expect(name('marginLeft', '-15px')).toBe('marginLeft=-3.75')
+  expect(name('padding', '0 0 54px')).toBe(
+    'paddingTop + paddingBottom + paddingX=0 13.5 0',
+  )
+  expect(name('color', '#1e1b19')).toBe('textColor=ink')
+  expect(name('color', '#1f1c1a')).toMatch(/^textColor=tone-\d+$/)
+  expect(name('gap', '15px')).toMatch(/^raw: length 15px is outside tolerance/)
+})
+
+test('a length no step is near becomes a brand step at the default tolerance', () => {
+  const v = buildVocabulary([decl('gap', '52px'), decl('gap', '14px')], root)
+  expect(v.steps).toEqual([13])
+  expect(nameIn(v)('gap', '52px')).toBe('gap=13')
+  expect(nameIn(v)('gap', '14px')).toMatch(/^gap=(3|4)$/)
+})
+
+test('exact: values a rounding would merge keep their own names', () => {
+  const v = buildVocabulary(
+    [decl('borderRadius', '2px'), decl('borderRadius', '2.5px')],
+    root,
+    { color: 0, length: 0, duration: 0 },
+  )
+  expect(v.radii).toEqual({ r2: '2px', 'r2.5': '2.5px' })
+})

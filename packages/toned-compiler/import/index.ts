@@ -70,6 +70,12 @@ export interface ImportOptions {
   system?: { name: string; vocabulary: Vocabulary }
   /** Where sketches import `defineSketch` from. */
   sketchModule?: string
+  /**
+   * Zero tolerance: each distinct colour, length and duration keeps its own
+   * token, and lengths off the shared scale become brand steps. For a port
+   * that must render exactly as the page did; without it, near values merge.
+   */
+  exact?: boolean
 }
 
 export interface ImportResult {
@@ -79,6 +85,7 @@ export interface ImportResult {
 }
 
 const SCRIPT_TYPES = /^(|text\/javascript|application\/javascript|module)$/i
+const EXACT = { color: 0, length: 0, duration: 0 }
 const ROOT_SELECTOR = /^\s*(:root|html)\s*$/
 
 export function importPage(options: ImportOptions): ImportResult {
@@ -224,6 +231,7 @@ export function importPage(options: ImportOptions): ImportResult {
     buildVocabulary(
       uses.filter((use) => !rootDeclaration.has(use.id)),
       rootVars,
+      options.exact ? EXACT : undefined,
     )
   const roles = rolesByRule(uses, vocab)
   if (!options.system)

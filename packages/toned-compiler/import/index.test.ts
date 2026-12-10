@@ -19,7 +19,7 @@ body { margin: 0; font: 16px/1.5 system-ui }
 .ghost { color: red }
 .lift { translate: 0 calc(var(--p) * -4px) }
 .note { animation: rise .6s var(--ease) both }
-.lift { --d: 2 }
+.lift { --d: 2; padding: 13px }
 .note { animation-delay: calc(var(--d) * 100ms) }
 `
 
@@ -157,4 +157,23 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     'external script, not read',
     'inline handler onclick on <button>',
   ])
+})
+
+test('exact: no token sits any distance from its value, and the brand carries the steps', () => {
+  const { files, report } = importPage({
+    page: 'index.html',
+    html,
+    readAsset: (href) => (href === 'site.css' ? sheet : undefined),
+    exact: true,
+  })
+  const drifted = report.declarations.filter(
+    (d) => d.outcome.kind === 'token' && (d.outcome.distance ?? 0) > 0,
+  )
+  expect(drifted).toEqual([])
+  expect(
+    report.declarations.find(
+      (d) => d.selector === '.btn' && d.property === 'color',
+    )?.outcome,
+  ).toMatchObject({ kind: 'token', prop: 'textColor' })
+  expect(files['brand.ts']).toMatch(/\n  steps: \[[^\]]+\],/)
 })

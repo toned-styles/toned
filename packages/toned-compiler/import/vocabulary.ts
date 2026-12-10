@@ -12,7 +12,12 @@ import { defineAnimations } from '@toned/core'
  *
  * @module import/vocabulary
  */
-import { DEFAULT_TOLERANCE, deltaE, type Rgba } from '@toned/core/nearest'
+import {
+  DEFAULT_TOLERANCE,
+  deltaE,
+  type Rgba,
+  type Tolerance,
+} from '@toned/core/nearest'
 import { defineSiteSystem, NEGATIVE_STEPS, STEPS } from '@toned/systems/site'
 import { expandPadding } from '@toned/systems/site/sketch'
 
@@ -57,6 +62,13 @@ export interface Vocabulary {
    * allows: `defineSiteSystem`'s `properties`.
    */
   properties?: Record<string, string[]>
+  /**
+   * Space steps the shared scale lacks, for lengths no step is within
+   * tolerance of: `defineSiteSystem`'s `steps`. Negative ones are margins.
+   */
+  steps?: number[]
+  /** How far a value may sit from its token; zero keeps every value exact. */
+  tolerance?: Tolerance
 }
 
 /** The site system's token names: a brand may not declare these as properties. */
@@ -342,10 +354,14 @@ const roleKey = (tuple: Partial<TypeRole>) => {
   ].join('|')
 }
 
+/** A measured value as a name: whole when it is, else to two decimals. */
+const measuredName = (n: number) => String(Math.round(n * 100) / 100)
+
 /** Build the vocabulary that covers these uses. */
 export function buildVocabulary(
   uses: Use[],
   rootVars: ReadonlyMap<string, string>,
+  tolerance: Tolerance = T,
 ): Vocabulary {
   const live = uses.filter((use) => !use.runtime?.length)
   const seedsOf = (test: (value: string) => boolean) =>
@@ -366,7 +382,7 @@ export function buildVocabulary(
   const colorClusters = cluster(
     tally(colorUses),
     opaque,
-    (a, b) => deltaE(a, b) <= T.color,
+    (a, b) => deltaE(a, b) <= tolerance.color,
     seedsOf((value) => {
       const color = measureColor(value)
       return !!color && color.a === 1
@@ -393,8 +409,8 @@ export function buildVocabulary(
     tally(clampUses),
     measureClamp,
     (a, b) =>
-      Math.abs(a.min - b.min) <= T.length &&
-      Math.abs(a.max - b.max) <= T.length,
+      Math.abs(a.min - b.min) <= tolerance.length &&
+      Math.abs(a.max - b.max) <= tolerance.length,
     seedsOf((value) => !!measureClamp(value)),
   )
   const fluid: Record<string, string> = {}
@@ -406,19 +422,21 @@ export function buildVocabulary(
   const widthUses = live.flatMap((use) => {
     if (use.property !== 'maxWidth') return []
     const px = toPx(use.value)
-    return px !== undefined && px > STEPS.at(-1)! * 4 + T.length
+    return px !== undefined && px > STEPS.at(-1)! * 4 + tolerance.length
       ? [use.value]
       : []
   })
   const widthClusters = cluster(
     tally(widthUses),
     toPx,
-    (a, b) => Math.abs(a - b) <= T.length,
-    seedsOf((value) => (toPx(value) ?? 0) > STEPS.at(-1)! * 4 + T.length),
+    (a, b) => Math.abs(a - b) <= tolerance.length,
+    seedsOf(
+      (value) => (toPx(value) ?? 0) > STEPS.at(-1)! * 4 + tolerance.length,
+    ),
   )
   const widths: Record<string, string> = {}
   for (const c of widthClusters)
-    widths[c.name ?? `w${Math.round(c.measured)}`] = c.seed
+    widths[c.name ?? `w${measuredName(c.measured)}`] = c.seed
 
   // Radii.
   const radiusUses = live.flatMap((use) =>
@@ -430,9 +448,9 @@ export function buildVocabulary(
   for (const c of cluster(
     tally(radiusUses.filter((raw) => !isFull(raw))),
     toPx,
-    (a, b) => Math.abs(a - b) <= T.length,
+    (a, b) => Math.abs(a - b) <= tolerance.length,
   ))
-    if (c.measured > 0) radii[`r${Math.round(c.measured)}`] = c.seed
+    if (c.measured > 0) radii[`r${measuredName(c.measured)}`] = c.seed
 
   // Shadows.
   const shadowUses = live.flatMap((use) =>
@@ -440,7 +458,9 @@ export function buildVocabulary(
   )
   const shadows: Record<string, string> = {}
   let shadowIndex = 0
-  for (const c of cluster(tally(shadowUses), measureShadow, sameShadow))
+  for (const c of cluster(tally(shadowUses), measureShadow, (a, b) =>
+    sameShadow(a, b, tolerance),
+  ))
     shadows[`shadow-${++shadowIndex}`] = c.seed
 
   // Materials.
@@ -474,9 +494,10 @@ export function buildVocabulary(
   for (const [index, c] of cluster(
     tally(durationUses),
     toMs,
-    (a, b) => Math.abs(a - b) <= T.duration,
+    (a, b) => Math.abs(a - b) <= tolerance.duration,
   ).entries())
-    durations[index === 0 ? 'base' : `d${Math.round(c.measured)}`] = c.measured
+    durations[index === 0 ? 'base' : `d${measuredName(c.measured)}`] =
+      c.measured
   if (!('base' in durations)) durations.base = 300
 
   // Ease: the root's, else the most used cubic-bezier.
@@ -528,7 +549,27 @@ export function buildVocabulary(
     }
   }
 
+  // Steps: lengths no step of the shared scale is within tolerance of.
+  const steps = new Set<number>()
+  for (const use of live)
+    for (const part of spaceParts(use.property, use.value)) {
+      const px = toPx(part)
+      if (px === undefined || measureClamp(part)) continue
+      if (
+        use.property === 'maxWidth' &&
+        px > STEPS.at(-1)! * 4 + tolerance.length
+      )
+        continue
+      const scale = px < 0 ? NEGATIVE_STEPS : STEPS
+      const near = scale.some(
+        (step) => Math.abs(step * 4 - px) <= tolerance.length,
+      )
+      if (!near) steps.add(px / 4)
+    }
+
   return {
+    ...(steps.size ? { steps: [...steps].sort((a, b) => a - b) } : {}),
+    ...(tolerance === T ? {} : { tolerance }),
     colors,
     alphas,
     fonts,
@@ -548,7 +589,7 @@ const isFull = (raw: string) => {
   return raw.trim() === '50%' || (px !== undefined && px >= 999)
 }
 
-const sameLayer = (a: ShadowLayer, b: ShadowLayer) =>
+const sameLayer = (a: ShadowLayer, b: ShadowLayer, T: Tolerance) =>
   a.inset === b.inset &&
   a.lengths.length === b.lengths.length &&
   a.lengths.every((n, i) => Math.abs(n - b.lengths[i]!) <= T.length) &&
@@ -557,8 +598,8 @@ const sameLayer = (a: ShadowLayer, b: ShadowLayer) =>
     : deltaE(a.color, b.color) <= T.color &&
       Math.abs(a.color.a - b.color.a) <= 0.05)
 
-const sameShadow = (a: ShadowLayer[], b: ShadowLayer[]) =>
-  a.length === b.length && a.every((layer, i) => sameLayer(layer, b[i]!))
+const sameShadow = (a: ShadowLayer[], b: ShadowLayer[], T: Tolerance) =>
+  a.length === b.length && a.every((layer, i) => sameLayer(layer, b[i]!, T))
 
 type Hit = { token: string; distance: number; unit: 'ΔE' | 'px' | 'ms' }
 
@@ -604,7 +645,7 @@ const nearestSpace = (vocab: Vocabulary, raw: string): Hit | undefined => {
   const px = toPx(value)
   if (px === undefined) return undefined
   let best: Hit | undefined
-  for (const step of STEPS) {
+  for (const step of [...STEPS, ...(vocab.steps ?? []).filter((n) => n >= 0)]) {
     const distance = Math.abs(step * 4 - px)
     if (!best || distance < best.distance)
       best = { token: String(step), distance, unit: 'px' }
@@ -643,7 +684,10 @@ const nearestOffset = (vocab: Vocabulary, raw: string): Hit | undefined => {
   const px = toPx(value.slice(1))
   if (px === undefined) return undefined
   let best: Hit | undefined
-  for (const step of NEGATIVE_STEPS) {
+  for (const step of [
+    ...NEGATIVE_STEPS,
+    ...(vocab.steps ?? []).filter((n) => n < 0),
+  ]) {
     const distance = Math.abs(step * 4 + px)
     if (!best || distance < best.distance)
       best = { token: String(step), distance, unit: 'px' }
@@ -651,9 +695,15 @@ const nearestOffset = (vocab: Vocabulary, raw: string): Hit | undefined => {
   return best
 }
 
-const within = (hit: Hit) =>
+const withinOf = (T: Tolerance) => (hit: Hit) =>
   hit.distance <=
   (hit.unit === 'ΔE' ? T.color : hit.unit === 'ms' ? T.duration : T.length)
+
+/** The lengths a space, margin or offset declaration sets, side by side. */
+const spaceParts = (property: string, value: string): string[] =>
+  SPACE[property] || MARGIN[property] || OFFSETS.has(property)
+    ? words(value).filter((part) => part !== '0')
+    : []
 
 /** The outcome of one declaration against a vocabulary. */
 export function classify(
@@ -663,6 +713,8 @@ export function classify(
 ): Outcome {
   const { property } = use
   const value = squash(use.value)
+  const T = vocab.tolerance ?? DEFAULT_TOLERANCE
+  const within = withinOf(T)
   const token = (prop: string, hit: Hit | { token: string }): Outcome => ({
     kind: 'token',
     prop,
@@ -815,7 +867,7 @@ export function classify(
     if (!layers) return { kind: 'raw', reason: 'shadow is not measurable' }
     const name = Object.keys(vocab.shadows).find((key) => {
       const own = measureShadow(vocab.shadows[key]!)
-      return own && sameShadow(own, layers)
+      return own && sameShadow(own, layers, T)
     })
     return name
       ? token('elevation', { token: name })
