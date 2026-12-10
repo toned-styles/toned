@@ -19,6 +19,7 @@ import { documentLayer, focusRingRewrites } from './document.ts'
 import {
   brandSource,
   effectsSource,
+  externalScripts,
   headSource,
   pageSource,
   sketchSource,
@@ -877,7 +878,11 @@ export function emitPage(
     value: valueOf,
     layered,
   })
-  files['effects.js'] = effectsSource(options.page, effects)
+  files['effects.js'] = effectsSource(
+    options.page,
+    effects,
+    externalScripts(page),
+  )
   files['head.ts'] = headSource(
     options.page,
     page,

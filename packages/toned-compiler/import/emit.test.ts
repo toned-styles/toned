@@ -194,3 +194,26 @@ test('<noscript> markup is styled and written as elements, not a string', () => 
   )
   expect(source).not.toContain('"<span')
 })
+
+test('effects load the external scripts after the inline ones, in document order: a module by import, a classic script by element', () => {
+  const source = effectsSource(
+    'index.html',
+    [{ line: 3, code: 'go()' }],
+    [
+      { src: '/a.js', module: true },
+      { src: '/b.js', module: false },
+    ],
+  )
+  expect(source.indexOf('go()')).toBeLessThan(source.indexOf("'/a.js'"))
+  expect(source).toContain(
+    "for (const [src, module] of [\n      ['/a.js', true],\n      ['/b.js', false],\n    ])",
+  )
+  expect(source).toContain('import(/* @vite-ignore */ src)')
+  expect(source).toContain("document.createElement('script')")
+})
+
+test('effects with no external script load none', () => {
+  expect(
+    effectsSource('index.html', [{ line: 3, code: 'go()' }]),
+  ).not.toContain('import(')
+})

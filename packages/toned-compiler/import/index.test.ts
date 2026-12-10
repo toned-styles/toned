@@ -563,22 +563,27 @@ export const head = {
       imageSizes: '100vw',
       media: '(min-width: 641px)',
     },
+    {
+      rel: 'modulepreload',
+      href: '/orb.js',
+    },
+    {
+      rel: 'modulepreload',
+      href: '/grain.js',
+    },
   ],
   scripts: [
     {
       children: 'document.documentElement.toggleAttribute(\\'data-js\\', true)',
     },
-    {
-      type: 'module',
-      src: '/orb.js',
-    },
-    {
-      type: 'module',
-      src: '/grain.js',
-    },
   ],
 }
 `)
+  // A module script runs once the markup is parsed and may change it, so it
+  // runs after hydration, in document order, after the inline scripts.
+  expect(files['effects.js']).toContain(
+    "    ['/orb.js', true],\n      ['/grain.js', true],\n",
+  )
   expect(files['effects.js']).toContain(
     "document.querySelector('.nav').toggleAttribute('data-open')",
   )

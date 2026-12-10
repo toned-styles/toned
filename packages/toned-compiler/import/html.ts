@@ -28,6 +28,8 @@ export type ScriptBlock = {
   type?: string
   /** In `<head>`: it runs before the body is parsed, so before first paint. */
   head: boolean
+  /** A module, `defer` or `async`: it runs once the markup is parsed, or whenever it loads, not where it stands. */
+  deferred: boolean
 }
 export type Section = {
   name: string
@@ -132,6 +134,10 @@ export const readPage = (html: string): Page => {
         src,
         type: attr(element, 'type'),
         head: inHead(parent),
+        deferred:
+          attr(element, 'type') === 'module' ||
+          attr(element, 'defer') !== undefined ||
+          attr(element, 'async') !== undefined,
       })
     } else if (node.tagName === 'link') {
       const rel = (attr(element, 'rel') ?? '').split(/\s+/)

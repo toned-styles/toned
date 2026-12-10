@@ -643,8 +643,11 @@ export function pageSource(
  * The page's head as data, in the shape a router's head takes: the title,
  * meta and links in document order, and the scripts. An inline head script
  * runs before first paint, so it stays a head script, rewritten like the
- * effects; an external script keeps its place in the list. A stylesheet the
- * import read is left out: its rules are the brand and the structural CSS.
+ * effects, and so does an external one that blocks parsing in the head. Any
+ * other external script ran once the markup was parsed and may change it, so
+ * the effects load it after hydration and the head only preloads it. A
+ * stylesheet the import read is left out: its rules are the brand and the
+ * structural CSS.
  */
 export function headSource(
   pageName: string,
@@ -672,11 +675,17 @@ export function headSource(
     }
   }
   for (const script of page.scripts) {
-    if (script.src)
+    if (script.src && script.head && !script.deferred)
       head.scripts.push({
         ...(script.type ? { type: script.type } : {}),
         src: script.src,
       })
+    else if (script.src)
+      head.links.push(
+        script.type === 'module'
+          ? { rel: 'modulepreload', href: script.src }
+          : { rel: 'preload', as: 'script', href: script.src },
+      )
     else if (inlineHead.has(script.line))
       head.scripts.push({ children: inlineHead.get(script.line)! })
   }
@@ -782,8 +791,57 @@ export type EffectScript = {
   skipped?: string
 }
 
-/** The inline scripts as one effect, state class toggles rewritten. */
-export function effectsSource(page: string, scripts: EffectScript[]): string {
+/** An external script the effects load, by its address as the page wrote it. */
+export type ExternalScript = { src: string; module: boolean }
+
+/** The external scripts the effects load: all but those that block parsing in the head. */
+export const externalScripts = (page: Page): ExternalScript[] =>
+  page.scripts
+    .filter((script) => script.src && !(script.head && !script.deferred))
+    .map((script) => ({
+      src: script.src!,
+      module: script.type === 'module',
+    }))
+
+/**
+ * Loads the external scripts in document order, a module by `import()` and a
+ * classic script by a script element, and logs one that fails as the browser
+ * would, going on to the next.
+ */
+const loadSource = (external: ExternalScript[]): string[] =>
+  external.length
+    ? [
+        '  // The external scripts, in document order, after the inline ones. Each',
+        '  // ran once the markup was parsed and may change it; before hydration a',
+        '  // change makes React render the page again without it. The head',
+        '  // preloads each one.',
+        '  void (async () => {',
+        '    for (const [src, module] of [',
+        ...external.map(
+          (script) => `      [${literal(script.src)}, ${script.module}],`,
+        ),
+        '    ])',
+        '      await (',
+        '        module',
+        '          ? import(/* @vite-ignore */ src)',
+        '          : new Promise((resolve, reject) => {',
+        "              const script = document.createElement('script')",
+        '              script.src = src',
+        '              script.onload = resolve',
+        '              script.onerror = reject',
+        '              document.body.append(script)',
+        '            })',
+        '      ).catch((error) => console.error(error))',
+        '  })()',
+      ]
+    : []
+
+/** The inline scripts as one effect, state class toggles rewritten, then the external scripts. */
+export function effectsSource(
+  page: string,
+  scripts: EffectScript[],
+  external: ExternalScript[] = [],
+): string {
   const body = scripts
     .filter((script) => !script.skipped && script.code.trim())
     .map(
@@ -809,6 +867,7 @@ export function effectsSource(page: string, scripts: EffectScript[]): string {
     '    ran.add(page)',
     '  }',
     ...body,
+    ...loadSource(external),
     '}',
     '',
   ].join('\n')
