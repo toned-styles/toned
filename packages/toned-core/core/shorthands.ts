@@ -474,10 +474,143 @@ export function expandShorthand(
         'border-box',
       ])
     }
+    case 'textDecoration': {
+      const lines: string[] = []
+      let style: string | undefined
+      let color: string | undefined
+      let thickness: string | undefined
+      for (const token of tokens) {
+        const lower = token.toLowerCase()
+        if (DECORATION_LINES.has(lower) && !lines.includes('none'))
+          lines.push(token)
+        else if (lower === 'none' && !lines.length) lines.push(token)
+        else if (!style && DECORATION_STYLES.has(lower)) style = token
+        else if (
+          !thickness &&
+          (isLength(token) || lower === 'auto' || lower === 'from-font')
+        )
+          thickness = token
+        else if (
+          !color &&
+          !DECORATION_STYLES.has(lower) &&
+          !DECORATION_LINES.has(lower) &&
+          isColor(token)
+        )
+          color = token
+        else return undefined
+      }
+      return zip(longhands, [
+        lines.length ? lines.join(' ') : 'none',
+        style ?? 'solid',
+        color ?? 'currentcolor',
+        thickness ?? 'auto',
+      ])
+    }
+    case 'backgroundPosition': {
+      if (split(value, ',').length !== 1) return undefined
+      const position = backgroundPosition(tokens)
+      return position && zip(longhands, position)
+    }
+    case 'listStyle': {
+      let type: string | undefined
+      let position: string | undefined
+      let image: string | undefined
+      let nones = 0
+      for (const token of tokens) {
+        const lower = token.toLowerCase()
+        if (lower === 'none') nones++
+        else if (!position && (lower === 'inside' || lower === 'outside'))
+          position = token
+        else if (!image && IMAGE.test(token)) image = token
+        else if (!type && /^(-?[a-z_][\w-]*|"[^"]*"|'[^']*')$/i.test(token))
+          type = token
+        else return undefined
+      }
+      if (nones > Number(!type) + Number(!image)) return undefined
+      return zip(longhands, [
+        type ?? 'none',
+        position ?? 'outside',
+        image ?? 'none',
+      ])
+    }
+    case 'gridRow':
+    case 'gridColumn': {
+      const lines = gridLines(value, 2)
+      if (!lines) return undefined
+      const [start] = lines as [string]
+      return zip(longhands, [start, lines[1] ?? fromIdent(start)])
+    }
+    case 'gridArea': {
+      const lines = gridLines(value, 4)
+      if (!lines) return undefined
+      const [rowStart] = lines as [string]
+      const columnStart = lines[1] ?? fromIdent(rowStart)
+      return zip(longhands, [
+        rowStart,
+        columnStart,
+        lines[2] ?? fromIdent(rowStart),
+        lines[3] ?? fromIdent(columnStart),
+      ])
+    }
     default:
       return undefined
   }
 }
+
+const DECORATION_LINES = new Set([
+  'underline',
+  'overline',
+  'line-through',
+  'blink',
+])
+const DECORATION_STYLES = new Set([
+  'solid',
+  'double',
+  'dotted',
+  'dashed',
+  'wavy',
+])
+const HORIZONTAL = new Set(['left', 'right'])
+const VERTICAL = new Set(['top', 'bottom'])
+
+/** One or two position components as [x, y]; edge offsets stay unsplit. */
+function backgroundPosition(
+  tokens: readonly string[],
+): readonly string[] | undefined {
+  const lower = tokens.map((token) => token.toLowerCase())
+  const valid = (token: string) =>
+    isLength(token) ||
+    ['center', ...HORIZONTAL, ...VERTICAL].includes(token.toLowerCase())
+  if (!tokens.length || tokens.length > 2 || !tokens.every(valid))
+    return undefined
+  if (tokens.length === 1)
+    return VERTICAL.has(lower[0]!)
+      ? ['center', tokens[0]!]
+      : [tokens[0]!, 'center']
+  const [first, second] = lower as [string, string]
+  if (VERTICAL.has(first) || HORIZONTAL.has(second)) {
+    // `top left`, `center left`: swapped keywords. A length next to a
+    // swapped keyword (`top 10%`) is invalid CSS.
+    if (isLength(tokens[0]!) || isLength(tokens[1]!)) return undefined
+    if (HORIZONTAL.has(first) || VERTICAL.has(second)) return undefined
+    return [tokens[1]!, tokens[0]!]
+  }
+  return [tokens[0]!, tokens[1]!]
+}
+
+/** The `/`-separated lines of a grid placement shorthand, at most `max`. */
+function gridLines(value: string, max: number): string[] | undefined {
+  const lines = split(value, '/').map((line) => line.trim())
+  if (lines.length > max || lines.some((line) => !line)) return undefined
+  return lines
+}
+
+/** An omitted grid line copies a custom ident and is otherwise `auto`. */
+const fromIdent = (line: string) =>
+  /^-?[a-z_][\w-]*$/i.test(line) &&
+  !['auto', 'span'].includes(line.toLowerCase())
+    ? line
+    : 'auto'
 
 type FieldOperation = {
   readonly field: string

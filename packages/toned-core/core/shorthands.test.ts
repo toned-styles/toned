@@ -140,6 +140,97 @@ describe('shorthand expansion', () => {
         backgroundClip: 'border-box',
       },
     ],
+    [
+      'textDecoration',
+      'underline',
+      {
+        textDecorationLine: 'underline',
+        textDecorationStyle: 'solid',
+        textDecorationColor: 'currentcolor',
+        textDecorationThickness: 'auto',
+      },
+    ],
+    [
+      'textDecoration',
+      'underline overline wavy 2px red',
+      {
+        textDecorationLine: 'underline overline',
+        textDecorationStyle: 'wavy',
+        textDecorationColor: 'red',
+        textDecorationThickness: '2px',
+      },
+    ],
+    [
+      'textDecoration',
+      'none',
+      {
+        textDecorationLine: 'none',
+        textDecorationStyle: 'solid',
+        textDecorationColor: 'currentcolor',
+        textDecorationThickness: 'auto',
+      },
+    ],
+    [
+      'backgroundPosition',
+      '74% 52%',
+      { backgroundPositionX: '74%', backgroundPositionY: '52%' },
+    ],
+    [
+      'backgroundPosition',
+      'top',
+      { backgroundPositionX: 'center', backgroundPositionY: 'top' },
+    ],
+    [
+      'backgroundPosition',
+      '10px',
+      { backgroundPositionX: '10px', backgroundPositionY: 'center' },
+    ],
+    [
+      'backgroundPosition',
+      'bottom left',
+      { backgroundPositionX: 'left', backgroundPositionY: 'bottom' },
+    ],
+    [
+      'listStyle',
+      'none',
+      {
+        listStyleType: 'none',
+        listStylePosition: 'outside',
+        listStyleImage: 'none',
+      },
+    ],
+    [
+      'listStyle',
+      'square inside',
+      {
+        listStyleType: 'square',
+        listStylePosition: 'inside',
+        listStyleImage: 'none',
+      },
+    ],
+    ['gridRow', 'span 3', { gridRowStart: 'span 3', gridRowEnd: 'auto' }],
+    ['gridColumn', '1 / 3', { gridColumnStart: '1', gridColumnEnd: '3' }],
+    ['gridColumn', 'main', { gridColumnStart: 'main', gridColumnEnd: 'main' }],
+    [
+      'gridArea',
+      '1 / 1',
+      {
+        gridRowStart: '1',
+        gridColumnStart: '1',
+        gridRowEnd: 'auto',
+        gridColumnEnd: 'auto',
+      },
+    ],
+    [
+      'gridArea',
+      'hero',
+      {
+        gridRowStart: 'hero',
+        gridColumnStart: 'hero',
+        gridRowEnd: 'hero',
+        gridColumnEnd: 'hero',
+      },
+    ],
   ])('%s: %s', (field, value, expected) => {
     expect(expandShorthand(field, value)).toEqual(expected)
     // Every longhand produced is one the family table declares.
@@ -154,6 +245,12 @@ describe('shorthand expansion', () => {
     ['background', 'var(--surface)'],
     ['background', 'linear-gradient(red, blue), url(a.png)'],
     ['background', 'var(--wash) url(a.png)'],
+    ['textDecoration', 'var(--underline)'],
+    ['textDecoration', 'underline solid dotted'],
+    ['backgroundPosition', 'right 10px top 5px'],
+    ['backgroundPosition', '10% 20%, 0 0'],
+    ['listStyle', 'var(--marker)'],
+    ['gridArea', '1 / 2 / 3 / 4 / 5'],
     ['outline', '2px solid var(--ring)'],
     ['overflow', 'hidden auto scroll'],
   ])('%s: %s cannot be expanded statically', (field, value) => {
