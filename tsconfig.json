@@ -3,6 +3,9 @@
   "files": [],
   "references": [
     {
+      "path": "packages/toned-behaviour"
+    },
+    {
       "path": "packages/toned-compiler"
     },
     {
