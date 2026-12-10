@@ -234,6 +234,8 @@ export interface Dynamic {
   documentClasses: ReadonlySet<string>
   /** Attributes a script sets, plus the aria and `hidden`/`open` ones a page toggles. */
   dynamicAttributes: ReadonlySet<string>
+  /** What a script may build: `.class` names and tag names. */
+  built?: ReadonlySet<string>
 }
 
 export interface ContextPlan {

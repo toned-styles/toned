@@ -16,6 +16,11 @@ export type ScriptDynamic = {
   dynamicAttributes: Set<string>
   /** The subset written on `<html>` or `<body>`: valued document contexts. */
   documentAttributes: Set<string>
+  /**
+   * What a script may build: `.class` for each class it writes (markup in a
+   * string, `className`, `classList`) and each tag it creates.
+   */
+  built: Set<string>
 }
 
 export type Unrewritten = { line: number; reason: string }
@@ -156,6 +161,12 @@ const classListCalls = (code: string): Call[] => {
   return calls
 }
 
+const MARKUP_CLASS = /\bclass\s*=\s*\\?["']([^"'$]*)/g
+const CLASS_NAME_SET = /\.className\s*=\s*(['"`])([^'"`$]*)\1/g
+const MARKUP_TAG = /<([a-z][a-z0-9-]*)[\s>/]/g
+const CREATE_ELEMENT =
+  /createElement(?:NS)?\s*\([^)]*?(['"`])([a-zA-Z][\w-]*)\1\s*\)/g
+
 const DOCUMENT_ALIAS =
   /\b([A-Za-z_$][\w$]*)\s*=\s*document\s*\.\s*(?:documentElement|body)\b/g
 
@@ -166,8 +177,18 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
     documentClasses: new Set(),
     dynamicAttributes: new Set(),
     documentAttributes: new Set(),
+    built: new Set(),
   }
   for (const code of scripts) {
+    const classes = (list: string) => {
+      for (const name of list.split(/\s+/))
+        if (name) dynamic.built.add(`.${name}`)
+    }
+    for (const match of code.matchAll(MARKUP_CLASS)) classes(match[1]!)
+    for (const match of code.matchAll(CLASS_NAME_SET)) classes(match[2]!)
+    for (const match of code.matchAll(MARKUP_TAG)) dynamic.built.add(match[1]!)
+    for (const match of code.matchAll(CREATE_ELEMENT))
+      dynamic.built.add(match[2]!.toLowerCase())
     const aliases = new Set(
       [...code.matchAll(DOCUMENT_ALIAS)].map((match) => match[1]!),
     )
@@ -182,6 +203,8 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
         const name = literal(arg)
         if (!name) continue
         dynamic.stateClasses.add(name)
+        if (call.method === 'add' || call.method === 'toggle')
+          dynamic.built.add(`.${name}`)
         if (documentLevel) dynamic.documentClasses.add(name)
       }
     }

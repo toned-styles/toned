@@ -131,6 +131,31 @@ const GLOBAL_REASON: Record<string, string> = {
   'font-face': '@font-face is global CSS; a brand declares fonts',
 }
 
+/**
+ * Whether a script may build the subject of any selector in a list: a class
+ * or tag of its last compound is one a script writes.
+ */
+function builtByScript(
+  selectors: string,
+  built: ReadonlySet<string> | undefined,
+): boolean {
+  if (!built?.size) return false
+  const bare = selectors.replace(/\([^()]*\)|\[[^\]]*\]|::?[\w-]+/g, '')
+  return bare.split(',').some((selector) => {
+    const subject =
+      selector
+        .trim()
+        .split(/\s*[\s>+~]\s*/)
+        .at(-1) ?? ''
+    const tag = /^[a-z][\w-]*/i.exec(subject)?.[0]?.toLowerCase()
+    const classes = subject.match(/\.[\w-]+/g) ?? []
+    return (
+      (tag !== undefined && built.has(tag)) ||
+      classes.some((name) => built.has(name))
+    )
+  })
+}
+
 /** Plan every rule against the elements in the sections. */
 export function planRules(
   rules: SourceRule[],
@@ -172,8 +197,9 @@ export function planRules(
       })
     }
     if (planned.applied.every((applied) => !applied.elements.size))
-      planned.reason =
-        'matches no element in the sections (built by a script, outside the sections, or unused)'
+      planned.reason = builtByScript(rule.selector, dynamic.built)
+        ? 'matches no element in the markup; a script builds it'
+        : 'matches no element in the markup, and no script builds it: unused'
     return planned
   })
 }

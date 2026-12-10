@@ -200,3 +200,32 @@ test('structural selectors read state attributes and anchor to the import', () =
   )
   expect(structuralSelector(b!, dynamic)).toBe('[data-js] .x:has(.y)')
 })
+
+test('a rule that matches nothing says whether a script builds its subject or nothing uses it', () => {
+  const sheet = `
+.toast .msg { color: red }
+model-viewer { display: block }
+.chip.on { color: blue }
+.gone { color: red }
+`
+  const page = `<!doctype html><html><body>
+<section class="hero"><h1>Hi</h1></section>
+<script>
+const t = document.createElement('div'); t.className = 'toast'
+t.innerHTML = \`<span class="msg x">\${text}</span>\`
+document.body.append(document.createElement('model-viewer'))
+const c = document.createElement('i'); c.className = 'chip'; c.classList.toggle('on')
+</script>
+</body></html>`
+  const { planned } = setup(sheet, page)
+  const reasons = Object.fromEntries(
+    planned.map((rule) => [rule.rule.selector, rule.reason]),
+  )
+  const built = 'matches no element in the markup; a script builds it'
+  expect(reasons['.toast .msg']).toBe(built)
+  expect(reasons['model-viewer']).toBe(built)
+  expect(reasons['.chip.on']).toBe(built)
+  expect(reasons['.gone']).toBe(
+    'matches no element in the markup, and no script builds it: unused',
+  )
+})
