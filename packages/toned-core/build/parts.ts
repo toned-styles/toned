@@ -564,11 +564,17 @@ function partRules(
   }
   // A field its atom already writes needs no second write, unless a later
   // atom (a shorthand, in the CSS's order) overrides that property: then the
-  // field must still stand after it, as the inline style did.
+  // field must still stand after it, as the inline style did. A field left at
+  // `revert-layer` with no atom of its own is left out: under the inline style
+  // it deferred to every rule below, and in one rule the keyword would skip
+  // the rest of the part's layer.
   const atoms = declarationList(body)
   for (const [field, value] of Object.entries(base)) {
     const at = atoms.findLastIndex(([name]) => name === cssName(field))
-    if (at < 0) continue
+    if (at < 0) {
+      if (value === 'revert-layer') delete base[field]
+      continue
+    }
     const atom = atoms[at]![1]
     const overridden = atoms
       .slice(at + 1)

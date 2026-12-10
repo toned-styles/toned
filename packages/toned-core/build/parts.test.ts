@@ -191,11 +191,13 @@ describe('a compiled part writes its conditions as native CSS', () => {
 
   it('carries an alpha colour as its plain value where nothing sets the alpha', () => {
     const wash = part('Wash')
-    expect(rules(wash)).toContain(
-      `.${wash}.${wash}{background-color:red;opacity:revert-layer}`,
-    )
+    expect(rules(wash)).toContain(`.${wash}.${wash}{background-color:red}`)
     const tint = part('Tint')
     expect(rules(tint)).toContain('color-mix(in oklab, red')
+  })
+
+  it('writes no rest declaration for a field only a condition sets: the rules below the part decide it, as they did under the inline style', () => {
+    expect(subset.css).not.toMatch(/\.nt--_p\w+\.nt--_p\w+\{[^}]*:revert-layer/)
   })
 
   it("writes a condition's alpha colour as its plain value where nothing sets the alpha", () => {
