@@ -215,6 +215,8 @@ export interface MarkupOptions {
   /** A kept class's name in the port: the import's class prefix applied. */
   className?: (name: string) => string
   stateClasses: ReadonlySet<string>
+  /** Class names only a script selects: the element carries them as `data-hook`. */
+  hookClasses?: ReadonlySet<string>
   /**
    * The element family a component renders parts with (`<S.Title as="h1">`),
    * which composes a kept class into the part's own. Unset, parts spread the
@@ -286,6 +288,8 @@ export function sectionJsx(
     for (const name of classes(node))
       if (options.stateClasses.has(name))
         props.push(`data-${stateName(name)}=""`)
+    const hooks = classes(node).filter((name) => options.hookClasses?.has(name))
+    if (hooks.length) props.push(`data-hook="${hooks.join(' ')}"`)
     if (node === section.root) props.push('data-toned-import=""')
     // A sketch has no variants: the element sets its parameters as the page did.
     if (values && !options.family)

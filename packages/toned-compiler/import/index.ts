@@ -47,9 +47,11 @@ import {
   relativeImports,
   servedImports,
   servedImportsAtRuntime,
+  hookScriptClasses,
   renameScriptClasses,
   rewriteScript,
   scriptClassReferences,
+  scriptSelectorClasses,
   unplacedClassMentions,
 } from './scripts.ts'
 import { expandIs, parseSelectorList } from './selector.ts'
@@ -758,9 +760,40 @@ export function emitPage(
             if (simple.kind === 'class') keptClasses.add(simple.name)
   const references = scriptClassReferences(scriptText)
   const markupClasses = new Set(scope.flatMap((element) => classes(element)))
+  // A class no kept rule reads and a script only selects is a hook: the
+  // element carries it as `data-hook`, which no stylesheet can reach.
+  const selected = scriptSelectorClasses(scriptText)
+  const hookClasses = new Set(
+    [...markupClasses].filter(
+      (name) =>
+        selected.has(name) &&
+        !keptClasses.has(name) &&
+        !dynamic.stateClasses.has(name),
+    ),
+  )
   for (const name of markupClasses)
-    if (references.has(name)) keptClasses.add(name)
+    if (references.has(name) && !hookClasses.has(name)) keptClasses.add(name)
   for (const name of dynamic.stateClasses) keptClasses.delete(name)
+  if (hookClasses.size) {
+    for (const effect of effects)
+      if (effect.code) effect.code = hookScriptClasses(effect.code, hookClasses)
+    for (const [line, code] of inlineHead)
+      inlineHead.set(line, hookScriptClasses(code, hookClasses))
+    for (const [src, code] of externalCode)
+      externalCode.set(src, hookScriptClasses(code, hookClasses))
+    const unplaced = (origin: string, code: string, firstLine: number) => {
+      for (const { line, name } of unplacedClassMentions(code, hookClasses))
+        unrewritten.push({
+          origin,
+          line: firstLine + line,
+          reason: `.${name} is named in text the import cannot read as a selector; the element carries it only as data-hook`,
+        })
+    }
+    for (const script of inlineScripts)
+      unplaced(options.page, script.text, script.line)
+    for (const script of external)
+      if (script.text) unplaced(script.src, script.text, 1)
+  }
   // A state is a data attribute; every other class a script or the CSS reads
   // carries the prefix wherever it is named.
   const prefix = options.classPrefix ?? ''
@@ -810,6 +843,7 @@ export function emitPage(
       keptClasses,
       className,
       stateClasses: dynamic.stateClasses,
+      hookClasses,
       dropped,
     })
   }
@@ -892,6 +926,7 @@ export function emitPage(
           keptClasses,
           className,
           stateClasses: dynamic.stateClasses,
+          hookClasses,
           dropped: [],
         })
     }

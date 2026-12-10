@@ -198,8 +198,12 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
   each raw value replaced by the tokens its outcome names, with the same
   nesting. The component renders the sketch's markup as the stylesheet's elements
   (`const S = createElements(heroStyles)`, then `<S.Title as="h1">`); a class
-  a script or structural rule still reads is the element's `className`, which
-  toned composes into the part's own. Elements that differ only by the custom
+  structural rule still reads, or a script lists or writes, is the element's
+  `className`, which toned composes into the part's own. A class a script only
+  selects is a hook, not a class: the element carries it as `data-hook` (`<S.Card
+  data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
+  no stylesheet can reach it. A hook named in script text the import cannot
+  read as a selector is listed in the report. Elements that differ only by the custom
   properties their style attributes set (`style="--k:3"` on each frame of a
   sequence) share one part: each property is a variant axis of the sheet, and
   each element has a provider of its own passing its value

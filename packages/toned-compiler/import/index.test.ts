@@ -349,7 +349,9 @@ if (document.querySelector('.phone').classList.contains('ios')) go()
   const sketch = files['feats.sketch.tsx']!
   expect(sketch).toMatch(/':run': \{\s+opacity: '0'/)
   expect(sketch).toContain('data-run=""')
-  expect(sketch).toContain('phone ios')
+  // The script only selects .phone: a hook. It reads .ios as a class.
+  expect(sketch).toContain("className: 'ios'")
+  expect(sketch).toContain('data-hook="phone"')
   expect(files['effects.js']).toContain("classList.contains('ios')")
 })
 
@@ -584,7 +586,7 @@ export const head = {
     "    ['/orb.js', true],\n      ['/grain.js', true],\n",
   )
   expect(files['effects.js']).toContain(
-    "document.querySelector('.nav').toggleAttribute('data-open')",
+    "document.querySelector('[data-hook~=nav]').toggleAttribute('data-open')",
   )
 })
 
@@ -596,6 +598,7 @@ test('a class prefix: kept classes carry it in markup, structural CSS, effects a
 .nav { padding: 8px }
 .nav > .dot { padding: 2px }
 .nav .dot:nth-child(2n + 1) { padding: 4px }
+.nav .made { padding: 3px }
 .orb { padding: 1px }
 </style>
 <script type="module" src="/orb.js"></script>
@@ -603,7 +606,7 @@ test('a class prefix: kept classes carry it in markup, structural CSS, effects a
 <nav class="nav"><i class="dot"></i><b class="hint">by and now</b></nav>
 <script>
 // a hint, by default
-document.querySelector('.nav').hidden = false
+document.querySelector('.nav').insertAdjacentHTML('beforeend', '<i class="made"></i>')
 </script>
 </body></html>`,
     readAsset: (href) =>
@@ -612,25 +615,61 @@ document.querySelector('.nav').hidden = false
         : undefined,
     classPrefix: 'hq-',
   })
-  expect(files['nav.tsx']).toContain('hq-nav')
-  expect(files['nav.tsx']).toContain('hq-dot')
+  // The rule for what the script builds keeps .nav a class: it takes the prefix.
+  expect(files['nav.tsx']).toContain('className="hq-nav"')
+  expect(files['structural.css']).toMatch(/\.hq-nav\b[^{]*\.made\b/)
+  expect(files['effects.js']).toContain("querySelector('.hq-nav')")
+  // A script only selects .dot: a hook, which takes no prefix.
+  expect(files['nav.tsx']).toContain('data-hook="dot"')
   // Prose in a script is not a reference: the hint is styled by tokens alone.
   expect(files['nav.tsx']).not.toMatch(/\bhint\b/)
-  expect(files['effects.js']).toContain("querySelector('.hq-nav')")
   expect(files['effects.js']).toContain('// a hint, by default')
   // The orb is the script's own class, styled by the script and the page's CSS
-  // alike: it keeps its name everywhere. A class in the markup takes the prefix.
+  // alike: it keeps its name everywhere.
   expect(files['public/orb.js']).toBe(
-    "el.className = 'orb'\ndocument.querySelector('.hq-dot')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n",
+    "el.className = 'orb'\ndocument.querySelector('[data-hook~=dot]')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n",
   )
-  // A kept class in text the import cannot read as a selector is listed.
+  // A hook in text the import cannot read as a selector is listed.
   expect(report.scripts.unrewritten).toContainEqual({
     origin: '/orb.js',
     line: 5,
     reason:
-      '.dot is named in text the import cannot read as a selector; it keeps its old name there',
+      '.dot is named in text the import cannot read as a selector; the element carries it only as data-hook',
   })
-  expect(files['structural.css'] ?? '').not.toMatch(/\.(nav|dot)\b/)
+  expect(files['structural.css']).not.toMatch(/\.(hq-)?dot\b/)
+})
+
+test('a class only a script selects is a hook, not a class: the element carries data-hook and the script selects that', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head>
+<style>
+.card { padding: 8px }
+.card .go { padding: 2px }
+</style>
+</head><body>
+<div class="card wrap"><button class="go">Go</button></div>
+<script>
+document.querySelector(".wrap").hidden = false
+for (const go of document.querySelectorAll('.card .go:not(.wrap)')) go.focus()
+</script>
+</body></html>`,
+    classPrefix: 'hq-',
+  })
+  const markup = Object.entries(files)
+    .filter(([name]) => name.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(markup).toContain('data-hook="card wrap"')
+  expect(markup).toContain('data-hook="go"')
+  expect(markup).not.toMatch(/className="[^"]*hq-/)
+  expect(files['effects.js']).toContain(
+    'document.querySelector("[data-hook~=wrap]").hidden = false',
+  )
+  expect(files['effects.js']).toContain(
+    "document.querySelectorAll('[data-hook~=card] [data-hook~=go]:not([data-hook~=wrap])')",
+  )
+  expect(files['structural.css'] ?? '').not.toMatch(/\.(card|go|wrap)\b/)
 })
 
 test('a long section is a component of components, each within the line budget', () => {
@@ -670,7 +709,7 @@ test("an inline script's dynamic import of a served file stays a runtime load; t
     "import(/* @vite-ignore */ new URL('/viewer.js', location.href).href).then((v) => v.mount())",
   )
   expect(files['public/viewer.js']).toBe(
-    "document.querySelector('.tab').toggleAttribute('data-on', true)\n",
+    "document.querySelector('[data-hook~=tab]').toggleAttribute('data-on', true)\n",
   )
 })
 
@@ -748,7 +787,7 @@ test('a read external script is rewritten like an inline one and served from pub
         : undefined,
   })
   expect(files['public/tabs.js']).toBe(
-    "for (const t of document.querySelectorAll('.tab'))\n  t.onclick = () => {\n    document.querySelector('.tab[data-on]').toggleAttribute('data-on', false)\n    t.toggleAttribute('data-on', true)\n  }\n",
+    "for (const t of document.querySelectorAll('[data-hook~=tab]'))\n  t.onclick = () => {\n    document.querySelector('[data-hook~=tab][data-on]').toggleAttribute('data-on', false)\n    t.toggleAttribute('data-on', true)\n  }\n",
   )
   expect(report.scripts.unrewritten).toEqual([
     { origin: '/missing.js', line: 0, reason: 'external script, not read' },
@@ -774,10 +813,10 @@ test("a script's relative imports are read and rewritten as well", () => {
   })
   expect(files['public/fx/main.js']).toBeUndefined()
   expect(files['public/fx/lib/mount.js']).toBe(
-    "import './fallback.js'\nexport const mount = () => document.querySelector('.art').toggleAttribute('data-nogl', true)\n",
+    "import './fallback.js'\nexport const mount = () => document.querySelector('[data-hook~=art]').toggleAttribute('data-nogl', true)\n",
   )
   expect(files['public/fx/lib/fallback.js']).toBe(
-    "document.querySelector('.art[data-nogl]')?.remove()\n",
+    "document.querySelector('[data-hook~=art][data-nogl]')?.remove()\n",
   )
 })
 

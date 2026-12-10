@@ -734,6 +734,38 @@ export const scriptClassReferences = (code: string): Set<string> =>
   new Set(classPlaces(code).map((place) => place.name))
 
 /**
+ * The class names a script reads only through selectors: it never sets them,
+ * lists them or writes them into markup it builds.
+ */
+export function scriptSelectorClasses(code: string): Set<string> {
+  const selected = new Set<string>()
+  const other = new Set<string>()
+  for (const place of classPlaces(code))
+    (place.kind === 'selector' ? selected : other).add(place.name)
+  for (const name of other) selected.delete(name)
+  return selected
+}
+
+/**
+ * Each selector's `.name` for a hook in `hooks` rewritten as the attribute the
+ * markup carries instead, `[data-hook~=name]`. Everything else is left byte
+ * for byte.
+ */
+export function hookScriptClasses(
+  code: string,
+  hooks: ReadonlySet<string>,
+): string {
+  let out = ''
+  let at = 0
+  for (const place of classPlaces(code)) {
+    if (place.kind !== 'selector' || !hooks.has(place.name)) continue
+    out += `${code.slice(at, place.start - 1)}[data-hook~=${place.name}]`
+    at = place.end
+  }
+  return out + code.slice(at)
+}
+
+/**
  * Each class reference renamed in place; `rename` returns undefined to keep a
  * name. Everything else in the script is left byte for byte.
  */
