@@ -10,7 +10,11 @@ type HostConditionRegistration = {
 /** Mutable ownership belongs to a mounted family, not each speculative render.
  * Candidates inherit this identity; only committed host/lifecycle work writes it. */
 export class MountedFamily {
-  constructor(public current: Base) {}
+  current: Base
+
+  constructor(current: Base) {
+    this.current = current
+  }
 
   readonly relations = new PartRelations()
   readonly relationHosts = new Map<

@@ -48,7 +48,10 @@ export function plainKey(value: unknown): string | undefined {
 /** A bounded most-recently-used map. */
 export class BoundedMemo<V> {
   private readonly entries = new Map<string, V>()
-  constructor(private readonly limit: number) {}
+  private readonly limit: number
+  constructor(limit: number) {
+    this.limit = limit
+  }
   get(key: string): V | undefined {
     const value = this.entries.get(key)
     if (value !== undefined) {

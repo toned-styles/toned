@@ -7,8 +7,10 @@ export class CandidateIndex<Rule extends CompiledPredicate> {
   private readonly byFact: number[][] = []
   private readonly unconditional: number[] = []
   private readonly indexed: boolean
+  private readonly rules: readonly Rule[]
 
-  constructor(private readonly rules: readonly Rule[]) {
+  constructor(rules: readonly Rule[]) {
+    this.rules = rules
     rules.forEach((rule, index) => {
       const required = rule.words.find((word) => word.value !== 0)
       if (!required) this.unconditional.push(index)
