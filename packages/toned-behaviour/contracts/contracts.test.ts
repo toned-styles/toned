@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'vitest'
 
 import * as families from '../families/index.ts'
-import { defineBehaviour } from '../kernel.ts'
+import { defineBehaviour, type Behaviour } from '../kernel.ts'
 import { checkBehaviour, checkIntents } from './index.ts'
+
+// Every shipped behaviour, as one type the checks take.
+const shipped = Object.values(families) as unknown as readonly Behaviour[]
 
 describe('checkBehaviour', () => {
   test('every shipped behaviour keeps its structural contracts', () => {
-    for (const behaviour of Object.values(families))
+    for (const behaviour of shipped)
       expect({
         name: behaviour.name,
         violations: checkBehaviour(behaviour),

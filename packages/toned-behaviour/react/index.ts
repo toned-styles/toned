@@ -12,11 +12,11 @@
  * @module react
  */
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
-  type RefObject,
 } from 'react'
 
 import {
@@ -28,8 +28,14 @@ import {
 } from '../kernel.ts'
 import { bind, type WebEnvironment } from '../web/index.ts'
 
-/** Attributes as React props: `tabIndex`, a boolean `hidden`, the rest as written. */
-export type BehaviourProps = Record<string, string | number | boolean>
+/** The props a part spreads: ARIA and `data-*` attributes, and the few React names them. */
+export interface BehaviourProps {
+  readonly [attribute: `aria-${string}` | `data-${string}`]: string
+  readonly id?: string
+  readonly role?: string
+  readonly tabIndex?: number
+  readonly hidden?: boolean
+}
 
 export interface UseBehaviour<
   S,
@@ -41,7 +47,8 @@ export interface UseBehaviour<
   readonly state: S
   /** Spread on the element that contains every part. */
   readonly root: BehaviourProps & {
-    readonly ref: RefObject<HTMLElement | null>
+    /** A callback ref, so it fits any element's `ref`. */
+    readonly ref: (element: HTMLElement | null) => void
   }
   props(part: P, item?: number): BehaviourProps
 }
@@ -63,11 +70,14 @@ export function useBehaviour<
     instance.state,
     instance.state,
   )
-  const ref = useRef<HTMLElement | null>(null)
+  const mounted = useRef<HTMLElement | null>(null)
+  const ref = useCallback((element: HTMLElement | null) => {
+    mounted.current = element
+  }, [])
   const [env] = useState(() => environment)
 
   useEffect(() => {
-    const element = ref.current
+    const element = mounted.current
     if (!element) return undefined
     return bind(instance, element, env).detach
   }, [instance, env])
@@ -89,11 +99,11 @@ export function useBehaviour<
 }
 
 function reactProps(attributes: Record<string, string>): BehaviourProps {
-  const props: BehaviourProps = {}
+  const props: Record<string, string | number | boolean> = {}
   for (const [key, value] of Object.entries(attributes)) {
-    if (key === 'tabindex') props.tabIndex = Number(value)
-    else if (key === 'hidden') props.hidden = true
+    if (key === 'tabindex') props['tabIndex'] = Number(value)
+    else if (key === 'hidden') props['hidden'] = true
     else props[key] = value
   }
-  return props
+  return props as BehaviourProps
 }

@@ -2,10 +2,18 @@ import { defineSystem } from '@toned/core'
 import { expect, test } from 'vitest'
 
 import * as families from './families/index.ts'
-import { behaviourStates, createBehaviour, statesOf } from './index.ts'
+import {
+  behaviourStates,
+  createBehaviour,
+  statesOf,
+  type Behaviour,
+} from './index.ts'
+
+// Every shipped behaviour, as one type the checks take.
+const shipped = Object.values(families) as unknown as readonly Behaviour[]
 
 test('every state a shipped behaviour writes has a declaration a system can take', () => {
-  for (const behaviour of Object.values(families)) {
+  for (const behaviour of shipped) {
     for (const name of statesOf(behaviour))
       expect(behaviourStates).toHaveProperty(name)
   }

@@ -247,7 +247,8 @@ export function createHost(...features: HostFeature[]): Host {
       byPart,
       environment,
       matchMedia,
-      spec: (part) => behaviour.parts[part],
+      spec: (part) =>
+        behaviour.parts[part] as PartSpec<unknown, object, string, string>,
       holds: (reason) => declared.has(reason),
       listen(target, type, handler, options = false) {
         target.addEventListener(type, handler, options)
@@ -261,7 +262,7 @@ export function createHost(...features: HostFeature[]): Host {
       sourcesOf(reason) {
         const found = [...elements]
           .filter(([, { part }]) =>
-            behaviour.parts[part].holds?.includes(reason),
+            behaviour.parts[part]?.holds?.includes(reason),
           )
           .map(([element]) => element)
         return found.length > 0 ? found : [root]

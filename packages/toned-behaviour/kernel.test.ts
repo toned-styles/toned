@@ -102,7 +102,7 @@ describe('kernel', () => {
       'data-current': '',
       tabindex: '0',
     })
-    expect(instance.attributes('Tab', 0).tabindex).toBe('-1')
+    expect(instance.attributes('Tab', 0)['tabindex']).toBe('-1')
     expect(instance.attributes('Panel', 0)).toEqual({
       'data-part': 'tabs.Panel',
       id: 't-Panel-0',

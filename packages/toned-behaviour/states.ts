@@ -43,7 +43,7 @@ export function statesOf<
     behaviour.parts,
   )) {
     for (const name of Object.keys(
-      spec.states?.(state, 0, behaviour.options) ?? {},
+      spec.states?.(state, 0, behaviour.options, { held: false }) ?? {},
     ))
       names.add(name)
   }

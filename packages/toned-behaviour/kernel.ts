@@ -123,8 +123,10 @@ export interface BehaviourDefinition<
   readonly name: string
   readonly options: O
   readonly init: (options: Readonly<O>) => S
-  readonly intents: Readonly<Record<I, Reducer<S, O>>>
-  readonly parts: Readonly<Record<P, PartSpec<S, O, NoInfer<I>, NoInfer<P>>>>
+  // Plain records: wrapping these in Readonly stops TypeScript inferring the
+  // state type for the part callbacks.
+  readonly intents: Record<I, Reducer<S, O>>
+  readonly parts: Record<P, PartSpec<S, O, NoInfer<I>, NoInfer<P>>>
   readonly holds?: readonly H[]
   readonly advance?: AdvanceSpec<O, NoInfer<I>, NoInfer<P>>
 }
@@ -141,7 +143,7 @@ export interface Behaviour<
 }
 
 export function defineBehaviour<
-  const O extends object,
+  O extends object,
   S,
   I extends string,
   P extends string,
@@ -291,7 +293,7 @@ export function createBehaviour<
     return spec(part).item ? `${id}-${part}-${item}` : `${id}-${part}`
   }
   const isCurrent = (part: P, item: number) =>
-    spec(part).states?.(state, item, options, status()).current !== false
+    spec(part).states?.(state, item, options, status())['current'] !== false
   const preferred = (part: P, item: number) => {
     const found = spec(part)
     const aria = found.aria?.(state, item, options, status()) ?? {}
@@ -299,7 +301,7 @@ export function createBehaviour<
       aria.selected === true ||
       aria.checked === true ||
       aria.pressed === true ||
-      found.states?.(state, item, options, status()).current === true
+      found.states?.(state, item, options, status())['current'] === true
     )
   }
   const tabStop = (part: P, item: number): boolean => {
@@ -334,7 +336,8 @@ export function createBehaviour<
     if (labelledby) relations.labelledby = labelledby
     if (describedby) relations.describedby = describedby
     const states = { ...found.states?.(state, item, options, status()) }
-    if (part === 'Root' && declaredHolds.size > 0) states.held = holds.size > 0
+    if (part === 'Root' && declaredHolds.size > 0)
+      states['held'] = holds.size > 0
     return {
       part: `${behaviour.name}.${part}`,
       id: partId(part, item),
@@ -434,8 +437,8 @@ const ariaValue = (
 /** The web attributes for a part's semantics, as a server render writes them. */
 export function toAttributes(semantics: PartSemantics): Record<string, string> {
   const attributes: Record<string, string> = { 'data-part': semantics.part }
-  if (semantics.id) attributes.id = semantics.id
-  if (semantics.role) attributes.role = semantics.role
+  if (semantics.id) attributes['id'] = semantics.id
+  if (semantics.role) attributes['role'] = semantics.role
   if (semantics.roleDescription)
     attributes['aria-roledescription'] = semantics.roleDescription
   for (const [key, target] of Object.entries(semantics.relations))
@@ -446,8 +449,8 @@ export function toAttributes(semantics: PartSemantics): Record<string, string> {
   }
   for (const [name, on] of Object.entries(semantics.states))
     if (on) attributes[`data-${name}`] = ''
-  if (semantics.hidden) attributes.hidden = ''
+  if (semantics.hidden) attributes['hidden'] = ''
   if (semantics.tabStop !== undefined)
-    attributes.tabindex = semantics.tabStop ? '0' : '-1'
+    attributes['tabindex'] = semantics.tabStop ? '0' : '-1'
   return attributes
 }

@@ -112,7 +112,7 @@ function checkHeldTime<
   for (const reason of behaviour.holds ?? []) {
     const instance = createBehaviour(behaviour, {
       every: 1000,
-    } as InstanceOptions<O>)
+    } as unknown as InstanceOptions<O>)
     for (const part of Object.keys(behaviour.parts) as P[])
       if (behaviour.parts[part].item) instance.count(part, 3)
     const before = JSON.stringify(instance.state())
