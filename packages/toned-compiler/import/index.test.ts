@@ -124,9 +124,19 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     'page.tsx',
     'report.json',
     'report.md',
+    'sheets.ts',
     'structural.css',
     'vocabulary.ts',
   ])
+  // Every stylesheet the page uses, for a build that writes only those atoms.
+  expect(files['sheets.ts'])
+    .toBe(`import { documentStyles } from './document.styles.ts'
+import { heroStyles } from './hero.styles.ts'
+import { menuStyles } from './menu.styles.ts'
+
+/** The page's stylesheets: \`buildStyles(brand, { subset: { sheets } })\` writes only what they use. */
+export const sheets = [documentStyles, heroStyles, menuStyles]
+`)
   const hero = files['hero.sketch.tsx']!
   expect(hero).toMatch(
     /defineSketch\(\{\n  name: 'hero',\n(  states,\n)?  media,\n  contexts,\n/,

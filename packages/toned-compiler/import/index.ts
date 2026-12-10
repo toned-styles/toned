@@ -26,6 +26,7 @@ import {
   vocabularySource,
   type EffectScript,
   componentSource,
+  sheetsSource,
   stylesSource,
 } from './emit.ts'
 import { classes, readPage, walk, type HtmlElement } from './html.ts'
@@ -718,6 +719,14 @@ export function emitPage(
           dropped: [],
         })
     }
+    files['sheets.ts'] = sheetsSource(
+      sections
+        .filter(
+          (section) => !section.only || Object.keys(section.styles).length,
+        )
+        .map((section) => section.name)
+        .sort(),
+    )
   }
   for (const item of dropped)
     unrewritten.push({ origin: options.page, ...item })

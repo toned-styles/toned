@@ -371,6 +371,24 @@ export function stylesSource(
   ].join('\n')
 }
 
+/**
+ * The page's `sheets.ts`: every section stylesheet, so a build can write
+ * only the atoms, pseudo-element fields and animations the page uses.
+ */
+export function sheetsSource(sections: readonly string[]): string {
+  const names = sections.map((section) => stylesName(section))
+  return [
+    ...sections.map(
+      (section, i) =>
+        `import { ${names[i]} } from ${quote(`./${section}.styles.ts`)}`,
+    ),
+    '',
+    "/** The page's stylesheets: `buildStyles(brand, { subset: { sheets } })` writes only what they use. */",
+    `export const sheets = [${names.join(', ')}]`,
+    '',
+  ].join('\n')
+}
+
 /** One section's component: the sketch's markup, spreading its stylesheet. */
 export function componentSource(
   section: SketchSection,
