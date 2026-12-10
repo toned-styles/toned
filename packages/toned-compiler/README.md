@@ -202,8 +202,14 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
   stops the import with its section, part and key.
 - `structural.css`: rules with no toned form, each with the reason and its
   source line.
-- `effects.ts`: inline scripts, with `classList` toggles rewritten to `data-*`
-  attributes.
+- `page.tsx`: the page's sections in body order, inside the page's own
+  `<main>`.
+- `head.ts`: the head as data in a router's head shape: `<html>` and `<body>`
+  attributes, the title, meta, links and scripts in document order. An inline
+  head script runs before first paint, so it stays a head script, rewritten
+  like the effects. A stylesheet the import read is left out.
+- `effects.js`: the body's inline scripts, with `classList` toggles rewritten to
+  `data-*` attributes. It is the page's own JavaScript, so it is a `.js` file.
 - `vocabulary.ts` and `brand.ts` (only with `--system none`): colours, type
   roles, radii, shadows, materials, widths, fluid sizes, easings and durations,
   clustered from the page's values.

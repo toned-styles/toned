@@ -19,6 +19,8 @@ import { documentLayer, focusRingRewrites } from './document.ts'
 import {
   brandSource,
   effectsSource,
+  headSource,
+  pageSource,
   sketchSource,
   structuralCss,
   vocabularySource,
@@ -358,6 +360,8 @@ export function importPage(options: ImportOptions): ImportResult {
   // 6. Scripts: rewritten into one effect, the rest listed.
   const unrewritten: Report['scripts']['unrewritten'] = []
   let rewritten = 0
+  // A head script runs before first paint, so it stays in the head.
+  const inlineHead = new Map<number, string>()
   const effects: EffectScript[] = inlineScripts.map((script) => {
     if (/^\s*import\s/m.test(script.text)) {
       unrewritten.push({
@@ -371,6 +375,10 @@ export function importPage(options: ImportOptions): ImportResult {
     rewritten += result.rewritten
     for (const item of result.unrewritten)
       unrewritten.push({ origin: options.page, ...item })
+    if (script.head) {
+      inlineHead.set(script.line, result.code.trim())
+      return { line: script.line, code: '' }
+    }
     return { line: script.line, code: result.code }
   })
   for (const script of external) {
@@ -453,7 +461,17 @@ export function importPage(options: ImportOptions): ImportResult {
   for (const item of dropped)
     unrewritten.push({ origin: options.page, ...item })
   files['structural.css'] = structuralCss(rules, structural, dynamic)
-  files['effects.ts'] = effectsSource(options.page, effects)
+  files['effects.js'] = effectsSource(options.page, effects)
+  files['head.ts'] = headSource(
+    options.page,
+    page,
+    (href) => !unreadStylesheets.includes(href),
+    inlineHead,
+  )
+  files['page.tsx'] = pageSource(
+    page.sections.filter((s) => !s.elements),
+    page.body,
+  )
   const states = Object.assign({}, ...sections.map((s) => s.states))
   const contexts = Object.assign({}, ...sections.map((s) => s.contexts))
   const media = Object.assign({}, ...sections.map((s) => s.media))

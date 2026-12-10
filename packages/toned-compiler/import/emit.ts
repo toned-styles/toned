@@ -5,7 +5,13 @@
  * @module import/emit
  */
 import type { SourceDeclaration, SourceRule } from './css.ts'
-import { attr, classes, type HtmlElement, type HtmlNode } from './html.ts'
+import {
+  attr,
+  classes,
+  type HtmlElement,
+  type HtmlNode,
+  type Page,
+} from './html.ts'
 import { parseSelectorList, stateName, type Dynamic } from './selector.ts'
 import { structuralSelector, type SketchSection } from './structure.ts'
 import type { TokenRules } from './tokens.ts'
@@ -23,8 +29,16 @@ export function literal(value: unknown, indent = ''): string {
   if (typeof value === 'string') return quote(value)
   if (typeof value === 'number' || typeof value === 'boolean')
     return String(value)
-  if (Array.isArray(value))
-    return `[${value.map((item) => literal(item, indent)).join(', ')}]`
+  if (Array.isArray(value)) {
+    // A list of records reads one record to a line.
+    if (!value.some((item) => item && typeof item === 'object'))
+      return `[${value.map((item) => literal(item, indent)).join(', ')}]`
+    if (!value.length) return '[]'
+    const inner = `${indent}  `
+    return `[\n${value
+      .map((item) => `${inner}${literal(item, inner)},`)
+      .join('\n')}\n${indent}]`
+  }
   if (value && typeof value === 'object') {
     const entries = Object.entries(value)
     if (!entries.length) return '{}'
@@ -48,6 +62,9 @@ const REACT_NAMES: Record<string, string> = {
   rowspan: 'rowSpan',
   crossorigin: 'crossOrigin',
   srcset: 'srcSet',
+  imagesrcset: 'imageSrcSet',
+  imagesizes: 'imageSizes',
+  charset: 'charSet',
   autocomplete: 'autoComplete',
   autoplay: 'autoPlay',
   autofocus: 'autoFocus',
@@ -365,6 +382,112 @@ export function componentSource(
   ].join('\n')
 }
 
+/** An element's attributes as React props, `class` and `style` aside. */
+const reactProps = (node: HtmlElement): Record<string, string> =>
+  Object.fromEntries(
+    node.attrs
+      .filter(([name]) => name !== 'class' && name !== 'style')
+      .map(([name, value]) => [reactName(name, node.tag), value]),
+  )
+
+const textOf = (node: HtmlElement) =>
+  node.children
+    .map((child) => (child.type === 'text' ? child.value : ''))
+    .join('')
+
+/**
+ * The page: its sections in body order, under the page's own `<main>`. A
+ * body-level element that is neither a section nor `<main>` is a script,
+ * style or template the route carries, so it is not repeated here.
+ */
+export function pageSource(
+  sections: { name: string; element: HtmlElement }[],
+  body: HtmlElement | undefined,
+): string {
+  const names = new Map(
+    sections.map((section) => [section.element, componentName(section.name)]),
+  )
+  const lines = (node: HtmlElement, indent: string): string[] =>
+    node.children.flatMap((child) => {
+      if (child.type !== 'element') return []
+      const name = names.get(child)
+      if (name) return [`${indent}<${name} />`]
+      if (child.tag !== 'main') return []
+      const attributes = Object.entries(reactProps(child))
+        .map(([prop, value]) => ` ${prop}=${attributeValue(value)}`)
+        .join('')
+      return [
+        `${indent}<main${attributes}>`,
+        ...lines(child, `${indent}  `),
+        `${indent}</main>`,
+      ]
+    })
+  const used = [...names.values()].sort()
+  return [
+    ...used.map(
+      (name) =>
+        `import { ${name} } from ${quote(`./${sections.find((s) => componentName(s.name) === name)!.name}.tsx`)}`,
+    ),
+    '',
+    'export function Page() {',
+    '  return (',
+    '    <>',
+    ...(body ? lines(body, '      ') : []),
+    '    </>',
+    '  )',
+    '}',
+    '',
+  ].join('\n')
+}
+
+/**
+ * The page's head as data, in the shape a router's head takes: the title,
+ * meta and links in document order, and the scripts. An inline head script
+ * runs before first paint, so it stays a head script, rewritten like the
+ * effects; an external script keeps its place in the list. A stylesheet the
+ * import read is left out: its rules are the brand and the structural CSS.
+ */
+export function headSource(
+  pageName: string,
+  page: Page,
+  imported: (href: string) => boolean,
+  inlineHead: ReadonlyMap<number, string>,
+): string {
+  const head = {
+    htmlAttributes: reactProps(page.root),
+    bodyAttributes: page.body ? reactProps(page.body) : {},
+    title: '',
+    meta: [] as Record<string, string>[],
+    links: [] as Record<string, string>[],
+    scripts: [] as Record<string, string>[],
+  }
+  for (const node of page.head?.children ?? []) {
+    if (node.type !== 'element') continue
+    if (node.tag === 'title') head.title = textOf(node)
+    else if (node.tag === 'meta') head.meta.push(reactProps(node))
+    else if (node.tag === 'link') {
+      const rel = (attr(node, 'rel') ?? '').split(/\s+/)
+      const href = attr(node, 'href')
+      if (!(rel.includes('stylesheet') && href && imported(href)))
+        head.links.push(reactProps(node))
+    }
+  }
+  for (const script of page.scripts) {
+    if (script.src)
+      head.scripts.push({
+        ...(script.type ? { type: script.type } : {}),
+        src: script.src,
+      })
+    else if (inlineHead.has(script.line))
+      head.scripts.push({ children: inlineHead.get(script.line)! })
+  }
+  return [
+    `/** The head of ${pageName}, in document order: what the route renders in <head>. */`,
+    `export const head = ${literal(head)}`,
+    '',
+  ].join('\n')
+}
+
 /**
  * The structural stylesheet: each structural declaration under its rule,
  * selectors anchored to the import and reading state attributes.
@@ -439,8 +562,9 @@ export function effectsSource(page: string, scripts: EffectScript[]): string {
     '/**',
     ` * The inline scripts of ${page}, in document order. Class toggles on`,
     ' * states are rewritten as data attributes. Run once after the page mounts.',
+    " * The page's own JavaScript, as it ran there; a head script is in head.ts.",
     ' */',
-    'export function runEffects(): void {',
+    'export function runEffects() {',
     ...body,
     '}',
     '',

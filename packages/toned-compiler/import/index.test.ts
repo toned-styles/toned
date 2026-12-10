@@ -110,13 +110,15 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     'brand.ts',
     'document.sketch.tsx',
     'document.styles.ts',
-    'effects.ts',
+    'effects.js',
+    'head.ts',
     'hero.sketch.tsx',
     'hero.styles.ts',
     'hero.tsx',
     'menu.sketch.tsx',
     'menu.styles.ts',
     'menu.tsx',
+    'page.tsx',
     'report.json',
     'report.md',
     'structural.css',
@@ -165,9 +167,11 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   // The brand declares rise, so the structural sheet does not repeat it.
   expect(files['brand.ts']).toContain('    rise: {')
   expect(files['structural.css']).not.toContain('@keyframes rise')
-  expect(files['effects.ts']).toContain("menu.toggleAttribute('data-open')")
-  expect(files['effects.ts']).toContain(
-    "document.documentElement.toggleAttribute('data-js', true)",
+  expect(files['effects.js']).toContain("menu.toggleAttribute('data-open')")
+  // A head script runs before first paint, so it stays in the head.
+  expect(files['effects.js']).not.toContain('data-js')
+  expect(files['head.ts']).toContain(
+    "document.documentElement.toggleAttribute(\\'data-js\\', true)",
   )
   expect(report.scripts.unrewritten.map((u) => u.reason)).toEqual([
     'class name is not a literal: document.querySelector(pick()).classList.add(name)',
@@ -221,7 +225,7 @@ test('a gradient becomes a named brand background the sketch names', () => {
     'transition=opacity-translate',
   ])
   expect(files['brand.ts']).toContain(
-    "  transitions: {\n    'opacity-translate': [{\n      property: 'opacity',\n      duration: 300,\n    }, {\n      property: 'translate',\n      duration: 500,\n      delay: 100,\n    }],\n  },",
+    "  transitions: {\n    'opacity-translate': [\n      {\n        property: 'opacity',\n        duration: 300,\n      },\n      {\n        property: 'translate',\n        duration: 500,\n        delay: 100,\n      },\n    ],\n  },",
   )
 })
 
@@ -293,7 +297,7 @@ if (document.querySelector('.phone').classList.contains('ios')) go()
   expect(sketch).toMatch(/':run': \{\s+opacity: '0'/)
   expect(sketch).toContain('data-run=""')
   expect(sketch).toContain('phone ios')
-  expect(files['effects.ts']).toContain("classList.contains('ios')")
+  expect(files['effects.js']).toContain("classList.contains('ios')")
 })
 
 test('html and body are the parts of a document sketch; * is the brand document layer', () => {
@@ -412,4 +416,102 @@ export function Hero() {
   )
 }
 `)
+})
+
+test('the page and its head: sections in body order inside main, head scripts kept for first paint', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html lang="en-GB"><head>
+<meta charset="utf-8">
+<title>Fish &amp; chips</title>
+<meta name="description" content="Fried.">
+<link rel="preconnect" href="https://fonts.example" crossorigin>
+<link rel="stylesheet" href="https://fonts.example/css">
+<link rel="stylesheet" href="site.css">
+<link rel="preload" as="image" imagesrcset="a.webp 1x" imagesizes="100vw" media="(min-width: 641px)">
+<script>document.documentElement.classList.add('js')</script>
+<script type="module" src="/orb.js"></script>
+<style>.hero { padding: 8px } .foot { margin: 0 }</style>
+</head><body>
+<nav class="nav">n</nav>
+<!-- the page -->
+<main id="top"><section class="hero">h</section><section class="menu">m</section></main>
+<footer class="foot">f</footer>
+<script>document.querySelector('.nav').classList.toggle('open')</script>
+<script type="module" src="/grain.js"></script>
+</body></html>`,
+    readAsset: (href) =>
+      href === 'site.css' ? '.menu { gap: 4px }' : undefined,
+  })
+  expect(files['page.tsx']).toBe(`import { Foot } from './foot.tsx'
+import { Hero } from './hero.tsx'
+import { Menu } from './menu.tsx'
+import { Nav } from './nav.tsx'
+
+export function Page() {
+  return (
+    <>
+      <Nav />
+      <main id="top">
+        <Hero />
+        <Menu />
+      </main>
+      <Foot />
+    </>
+  )
+}
+`)
+  expect(files['head.ts'])
+    .toBe(`/** The head of index.html, in document order: what the route renders in <head>. */
+export const head = {
+  htmlAttributes: {
+    lang: 'en-GB',
+  },
+  bodyAttributes: {},
+  title: 'Fish & chips',
+  meta: [
+    {
+      charSet: 'utf-8',
+    },
+    {
+      name: 'description',
+      content: 'Fried.',
+    },
+  ],
+  links: [
+    {
+      rel: 'preconnect',
+      href: 'https://fonts.example',
+      crossOrigin: '',
+    },
+    {
+      rel: 'stylesheet',
+      href: 'https://fonts.example/css',
+    },
+    {
+      rel: 'preload',
+      as: 'image',
+      imageSrcSet: 'a.webp 1x',
+      imageSizes: '100vw',
+      media: '(min-width: 641px)',
+    },
+  ],
+  scripts: [
+    {
+      children: 'document.documentElement.toggleAttribute(\\'data-js\\', true)',
+    },
+    {
+      type: 'module',
+      src: '/orb.js',
+    },
+    {
+      type: 'module',
+      src: '/grain.js',
+    },
+  ],
+}
+`)
+  expect(files['effects.js']).toContain(
+    "document.querySelector('.nav').toggleAttribute('data-open')",
+  )
 })
