@@ -67,6 +67,7 @@ describe('a subset build', () => {
       atoms: ['gap_12', 'gap_4', 'opacity_0.5', 'opacity_1'],
       pseudoElements: ['after:content'],
       states: ['hover'],
+      alphas: [],
     })
     expect(full.manifest.subset).toBeUndefined()
   })
@@ -210,5 +211,59 @@ describe('a subset build with states', () => {
         tokens: {},
       }).resolve(other),
     ).toThrow(/state 'shut'.*left out/)
+  })
+})
+
+describe('a subset build with alpha colours', () => {
+  const painted = defineSystem({
+    id: 'al',
+    tokens: {
+      bgColor: defineToken({
+        values: ['red', 'blue'],
+        alphaChannel: ['backgroundColor'],
+        resolve: (c: string) => ({ backgroundColor: c }),
+      }),
+      textColor: defineToken({
+        values: ['red', 'blue'],
+        alphaChannel: ['color'],
+        resolve: (c: string) => ({ color: c }),
+      }),
+    },
+  })
+  const sheet = painted.stylesheet({
+    Root: { bgColor: 'red/50', textColor: 'blue' },
+  } as never)
+  const full = buildStyles(painted)
+  const subset = buildStyles(painted, { subset: { sheets: [sheet] } })
+
+  it('writes the alpha machinery only for the colours its sheets wash', () => {
+    for (const used of [
+      'color-mix(in oklab, red calc(var(--al-toned-alpha-background-color',
+      '@property --al-toned-alpha-background-color',
+      '.al--bgColor\\$50{',
+      '.al--textColor_blue{color:blue;}',
+    ])
+      expect(subset.css).toContain(used)
+    for (const unused of [
+      '.al--bgColor\\$10{',
+      '.al--textColor\\$50{',
+      '--al-toned-alpha-color',
+    ]) {
+      expect(full.css).toContain(unused)
+      expect(subset.css).not.toContain(unused)
+    }
+    expect(subset.manifest.subset?.alphas).toEqual(['bgColor'])
+  })
+
+  it('refuses a sheet that washes a colour the subset left plain', () => {
+    const other = painted.stylesheet({
+      Root: { textColor: 'blue/50' },
+    } as never)
+    expect(() =>
+      createWebRenderer(painted, {
+        manifest: subset.manifest,
+        tokens: {},
+      }).resolve(other),
+    ).toThrow(/alpha.*textColor.*left out/)
   })
 })

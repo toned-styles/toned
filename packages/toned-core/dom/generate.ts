@@ -141,13 +141,15 @@ export function generate<const S extends TokenStyleDeclaration>(
     conditions?: readonly string[]
     /**
      * Write only these token values (`gap_4`), pseudo element fields
-     * (`after:content`) and state toggles (`hover`, `src-open`);
+     * (`after:content`), state toggles (`hover`, `src-open`) and alpha
+     * washes (`bgColor`: any other colour token is written plain);
      * `buildStyles({ subset })` collects them from sheets.
      */
     subset?: {
       readonly atoms: ReadonlySet<string>
       readonly pseudoElements: ReadonlySet<string>
       readonly states: ReadonlySet<string>
+      readonly alphas: ReadonlySet<string>
     }
   },
 ) {
@@ -478,12 +480,15 @@ export function generate<const S extends TokenStyleDeclaration>(
 
     const authoredAlphaChannel = (token as { alphaChannel?: readonly string[] })
       .alphaChannel
+    // A subset whose sheets never wash this token writes its colours plain:
+    // no parameter can reach them.
     const alphaChannel =
-      authoredAlphaChannel &&
-      resolveAlphaChannels(authoredAlphaChannel, {
-        ...layout,
-        canonicalFields: !!opts?.id,
-      })
+      authoredAlphaChannel && (!opts?.subset || opts.subset.alphas.has(key))
+        ? resolveAlphaChannels(authoredAlphaChannel, {
+            ...layout,
+            canonicalFields: !!opts?.id,
+          })
+        : undefined
     if (alphaChannel) {
       const steps =
         (token as { alphaSteps?: readonly number[] }).alphaSteps ??
@@ -493,6 +498,7 @@ export function generate<const S extends TokenStyleDeclaration>(
           .map((prop) => `${alphaVarName(prop)}:${step / 100}`)
           .join(';')
         const stepKey = `${key}$${step}`
+        if (opts?.subset && !opts.subset.atoms.has(stepKey)) continue
         const stepSelector = stepKey.replace(/[^a-zA-Z0-9_-]/g, (c) => `\\${c}`)
         alphaClasses += `${scope}.${stepSelector}{${decl}}`
       }

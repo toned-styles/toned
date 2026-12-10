@@ -1,26 +1,28 @@
 import type { CompiledPlan, Predicate } from '../core/plan.ts'
 import { pseudoValueFields, splitPseudoPart } from '../core/pseudo-elements.ts'
 import type { TokenStyleDeclaration } from '../types/index.ts'
-import { splitAlphaValue } from '../utils/alpha.ts'
+import { DEFAULT_ALPHA_STEPS, splitAlphaValue } from '../utils/alpha.ts'
 import { valueClassName } from '../utils/value-class.ts'
 
 /**
  * What a set of sheets draws from a system's generated CSS: the token values
  * written as atomic classes (`gap_4`) and the pseudo element fields their
  * blocks set (`after:content`), and the pseudo and declared states whose
- * toggles their condition chains read (`hover`, `open`, `src-open`). A subset
- * build writes only these; the full build writes every value, field and
- * toggle the declaration can produce.
+ * toggles their condition chains read (`hover`, `open`, `src-open`), and the
+ * colour tokens they wash with an alpha (`bgColor` for `'ink/50'`). A subset
+ * build writes only these, and plain colour rules for every other colour
+ * token; the full build writes everything the declaration can produce.
  */
 export interface BuildSubset {
   readonly atoms: readonly string[]
   readonly pseudoElements: readonly string[]
   readonly states: readonly string[]
+  readonly alphas: readonly string[]
 }
 
 /** One use the plan makes of generated CSS, with the part that makes it. */
 interface Use {
-  readonly kind: 'atom' | 'pseudo' | 'state'
+  readonly kind: 'atom' | 'pseudo' | 'state' | 'alpha'
   readonly key: string
   readonly part: string
   readonly label: string
@@ -53,7 +55,11 @@ function* planUses(
   }
   for (const operation of plan.operations) {
     const config = (declaration as Record<string, unknown>)[operation.token] as
-      | { values?: readonly unknown[]; alphaChannel?: unknown }
+      | {
+          values?: readonly unknown[]
+          alphaChannel?: unknown
+          alphaSteps?: readonly number[]
+        }
       | undefined
     if (!config?.values) continue
     const pseudo = splitPseudoPart(operation.origin.part)
@@ -72,9 +78,22 @@ function* planUses(
         }
       continue
     }
-    const value = config.alphaChannel
-      ? (splitAlphaValue(operation.value)?.base ?? operation.value)
-      : operation.value
+    const alpha = config.alphaChannel ? splitAlphaValue(operation.value) : null
+    if (alpha) {
+      const part = operation.origin.part
+      yield {
+        kind: 'alpha',
+        key: operation.token,
+        part,
+        label: `an alpha on '${operation.token}'`,
+      }
+      // A listed step is a class; any other alpha is an inline parameter.
+      if ((config.alphaSteps ?? DEFAULT_ALPHA_STEPS).includes(alpha.alpha)) {
+        const key = `${operation.token}$${alpha.alpha}`
+        yield { kind: 'atom', key, part, label: key }
+      }
+    }
+    const value = alpha?.base ?? operation.value
     if (value instanceof Number || value instanceof String) continue
     if (!config.values.includes(value)) continue
     const key = `${operation.token}_${valueClassName(value)}`
@@ -92,6 +111,7 @@ export function collectSubset(
     atom: new Set<string>(),
     pseudo: new Set<string>(),
     state: new Set<string>(),
+    alpha: new Set<string>(),
   }
   for (const plan of plans)
     for (const use of planUses(declaration, plan, canonicalFields))
@@ -100,6 +120,7 @@ export function collectSubset(
     atoms: Object.freeze([...sets.atom].sort()),
     pseudoElements: Object.freeze([...sets.pseudo].sort()),
     states: Object.freeze([...sets.state].sort()),
+    alphas: Object.freeze([...sets.alpha].sort()),
   })
 }
 
@@ -108,6 +129,7 @@ export interface SubsetSets {
   readonly atoms: ReadonlySet<string>
   readonly pseudoElements: ReadonlySet<string>
   readonly states: ReadonlySet<string>
+  readonly alphas: ReadonlySet<string>
 }
 
 const known = new WeakMap<BuildSubset, SubsetSets>()
@@ -120,6 +142,7 @@ export function subsetSets(subset: BuildSubset): SubsetSets {
       atoms: new Set(subset.atoms),
       pseudoElements: new Set(subset.pseudoElements),
       states: new Set(subset.states),
+      alphas: new Set(subset.alphas),
     }
     known.set(subset, sets)
   }
@@ -142,6 +165,7 @@ export function assertPlanInSubset(
     atom: sets.atoms,
     pseudo: sets.pseudoElements,
     state: sets.states,
+    alpha: sets.alphas,
   }
   for (const use of planUses(declaration, plan, canonicalFields)) {
     if (of[use.kind].has(use.key)) continue
