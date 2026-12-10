@@ -127,6 +127,21 @@ describe('shorthand expansion', () => {
     ],
     [
       'background',
+      'none',
+      {
+        backgroundColor: 'transparent',
+        backgroundImage: 'none',
+        backgroundPositionX: '0%',
+        backgroundPositionY: '0%',
+        backgroundSize: 'auto',
+        backgroundRepeat: 'repeat',
+        backgroundAttachment: 'scroll',
+        backgroundOrigin: 'padding-box',
+        backgroundClip: 'border-box',
+      },
+    ],
+    [
+      'background',
       '#fff url(a.png)',
       {
         backgroundColor: '#fff',

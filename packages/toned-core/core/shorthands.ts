@@ -457,7 +457,8 @@ export function expandShorthand(
       let color: string | undefined
       let image: string | undefined
       for (const token of tokens) {
-        if (!image && IMAGE.test(token)) image = token
+        if (!image && (IMAGE.test(token) || token.toLowerCase() === 'none'))
+          image = token
         else if (!color && isColor(token)) color = token
         else return undefined
       }
