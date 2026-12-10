@@ -126,6 +126,36 @@ describe('kernel', () => {
       /tabs has no intent "explode"/,
     )
   })
+
+  test('a part that watches an undeclared hold throws', () => {
+    expect(() =>
+      defineBehaviour({
+        name: 'still',
+        options: {},
+        init: () => ({}),
+        intents: {},
+        parts: { Frame: { holds: ['hover'] } },
+      }),
+    ).toThrow(/still.Frame watches the undeclared hold "hover"/)
+  })
+
+  test('part states see whether the instance is held', () => {
+    const held = defineBehaviour({
+      name: 'paused',
+      options: {},
+      init: () => ({}),
+      intents: {},
+      parts: {
+        Root: {},
+        Frame: { states: (_s, _i, _o, status) => ({ paused: status.held }) },
+      },
+      holds: ['hover'],
+    })
+    const instance = createBehaviour(held)
+    expect(instance.attributes('Frame')['data-paused']).toBeUndefined()
+    instance.hold('hover')
+    expect(instance.attributes('Frame')['data-paused']).toBe('')
+  })
 })
 
 const carousel = defineBehaviour({

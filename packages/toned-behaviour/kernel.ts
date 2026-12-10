@@ -29,6 +29,11 @@ export const PART_EVENTS = [
   'enter',
   'leave',
   'animationend',
+  /** The part first came into view. */
+  'visible',
+  /** A horizontal touch swipe that moved left or right. */
+  'swipe-left',
+  'swipe-right',
 ] as const
 export type PartEvent = (typeof PART_EVENTS)[number]
 
@@ -55,7 +60,18 @@ export interface IntentContext<O> {
 
 export type Reducer<S, O> = (state: S, context: IntentContext<O>) => S
 
-type ByItem<S, O, T> = (state: S, item: number, options: Readonly<O>) => T
+/** What a part's states see of the instance besides its state. */
+export interface PartStatus {
+  /** Whether any hold is active. */
+  readonly held: boolean
+}
+
+type ByItem<S, O, T> = (
+  state: S,
+  item: number,
+  options: Readonly<O>,
+  status: PartStatus,
+) => T
 
 export interface PartSpec<S, O, I extends string, P extends string> {
   /** One part per item, indexed from 0, rather than one part. */
@@ -79,6 +95,12 @@ export interface PartSpec<S, O, I extends string, P extends string> {
   readonly states?: ByItem<S, O, Readonly<Record<string, boolean>>>
   readonly hidden?: ByItem<S, O, boolean>
   readonly on?: Partial<Record<PartEvent, I>>
+  /**
+   * The holds a host watches on this part rather than on the root: hover and
+   * focus within it, or it leaving the screen. A part listed here for a hold
+   * replaces the root as that hold's source.
+   */
+  readonly holds?: readonly HoldReason[]
 }
 
 export interface AdvanceSpec<O, I extends string, P extends string> {
@@ -130,6 +152,17 @@ export function defineBehaviour<
       if (!(intent in definition.intents))
         throw new Error(
           `${definition.name}.${name} maps an event to the unknown intent "${intent}"`,
+        )
+    }
+  }
+  const declared = new Set<string>(definition.holds ?? [])
+  for (const [name, part] of Object.entries<PartSpec<S, O, I, P>>(
+    definition.parts,
+  )) {
+    for (const reason of part.holds ?? []) {
+      if (!declared.has(reason))
+        throw new Error(
+          `${definition.name}.${name} watches the undeclared hold "${reason}"`,
         )
     }
   }
@@ -209,6 +242,7 @@ export function createBehaviour<
   const listeners = new Set<() => void>()
   let state = behaviour.init(options)
   let waited = 0
+  const status = (): PartStatus => ({ held: holds.size > 0 })
 
   const context = (item: number): IntentContext<O> => ({
     item,
@@ -243,15 +277,15 @@ export function createBehaviour<
     return spec(part).item ? `${id}-${part}-${item}` : `${id}-${part}`
   }
   const isCurrent = (part: P, item: number) =>
-    spec(part).states?.(state, item, options).current !== false
+    spec(part).states?.(state, item, options, status()).current !== false
   const preferred = (part: P, item: number) => {
     const found = spec(part)
-    const aria = found.aria?.(state, item, options) ?? {}
+    const aria = found.aria?.(state, item, options, status()) ?? {}
     return (
       aria.selected === true ||
       aria.checked === true ||
       aria.pressed === true ||
-      found.states?.(state, item, options).current === true
+      found.states?.(state, item, options, status()).current === true
     )
   }
   const tabStop = (part: P, item: number): boolean => {
@@ -269,7 +303,7 @@ export function createBehaviour<
     const found = spec(part)
     const aria: Partial<Record<AriaState, boolean | string>> = {}
     for (const [key, value] of Object.entries(
-      found.aria?.(state, item, options) ?? {},
+      found.aria?.(state, item, options, status()) ?? {},
     ))
       if (value !== undefined) aria[key as AriaState] = value
     const relation = (target: P | undefined) =>
@@ -285,7 +319,7 @@ export function createBehaviour<
     if (controls) relations.controls = controls
     if (labelledby) relations.labelledby = labelledby
     if (describedby) relations.describedby = describedby
-    const states = { ...found.states?.(state, item, options) }
+    const states = { ...found.states?.(state, item, options, status()) }
     if (part === 'Root' && declaredHolds.size > 0) states.held = holds.size > 0
     return {
       part: `${behaviour.name}.${part}`,
@@ -295,7 +329,7 @@ export function createBehaviour<
       aria,
       relations,
       states,
-      hidden: found.hidden?.(state, item, options) ?? false,
+      hidden: found.hidden?.(state, item, options, status()) ?? false,
       tabStop:
         found.focus === 'roving'
           ? tabStop(part, item)

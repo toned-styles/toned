@@ -32,7 +32,15 @@ export interface WebEnvironment {
   /** `null` for a browser without it: every `visible` part counts as seen. */
   readonly IntersectionObserver?: typeof IntersectionObserver | null
   readonly matchMedia?: ((query: string) => MediaQueryList) | null
+  /** How much of a `visible` part must show, as a reveal's `rootMargin`. */
+  readonly visible?: IntersectionObserverInit
+  /** How much of the offscreen source must show for time to run, as a `threshold`. */
+  readonly offscreen?: IntersectionObserverInit
 }
+
+// A swipe moves at least this far, and mostly sideways.
+const SWIPE_DISTANCE = 50
+const SWIPE_SLOPE = 1.4
 
 export interface Attached<
   S,
@@ -178,31 +186,68 @@ export function bind<
     list[next]?.focus()
     instance.trigger(part as P, 'focus', next)
   })
+  const sourcesOf = (reason: HoldReason): HTMLElement[] => {
+    const found = [...elements]
+      .filter(([, { part }]) =>
+        behaviour.parts[part as P].holds?.includes(reason),
+      )
+      .map(([element]) => element)
+    return found.length > 0 ? found : [root]
+  }
+  const within = (sources: HTMLElement[], node: unknown) =>
+    node instanceof Node && sources.some((source) => source.contains(node))
+
+  const focusSources = sourcesOf('focus')
   listen(root, 'focusin', (event) => {
     const found = boundOf(event.target)
     if (found && behaviour.parts[found[1].part as P].focus === 'roving')
       instance.focused(found[1].part as P, found[1].item)
-    if (holds.has('focus')) instance.hold('focus' as H)
+    if (holds.has('focus') && within(focusSources, event.target))
+      instance.hold('focus' as H)
   })
   if (holds.has('focus'))
     listen(root, 'focusout', (event) => {
-      const next = (event as FocusEvent).relatedTarget
-      if (!(next instanceof Node && root.contains(next)))
+      if (!within(focusSources, (event as FocusEvent).relatedTarget))
         instance.release('focus' as H)
     })
   if (holds.has('hover')) {
     const touch = (event: Event) =>
       (event as PointerEvent).pointerType === 'touch'
-    listen(
-      root,
-      'pointerenter',
-      (event) => touch(event) || instance.hold('hover' as H),
-    )
-    listen(
-      root,
-      'pointerleave',
-      (event) => touch(event) || instance.release('hover' as H),
-    )
+    const inside = new Set<HTMLElement>()
+    for (const source of sourcesOf('hover')) {
+      listen(source, 'pointerenter', (event) => {
+        if (touch(event)) return
+        inside.add(source)
+        instance.hold('hover' as H)
+      })
+      listen(source, 'pointerleave', (event) => {
+        if (touch(event)) return
+        inside.delete(source)
+        if (inside.size === 0) instance.release('hover' as H)
+      })
+    }
+  }
+  const swipes = [...byPart.keys()].some((part) => {
+    const on = behaviour.parts[part as P]?.on ?? {}
+    return on['swipe-left'] !== undefined || on['swipe-right'] !== undefined
+  })
+  if (swipes) {
+    let start: { x: number; y: number } | undefined
+    listen(root, 'touchstart', (event) => {
+      const touch = (event as TouchEvent).touches[0]
+      start = touch ? { x: touch.clientX, y: touch.clientY } : undefined
+    })
+    listen(root, 'touchend', (event) => {
+      const touch = (event as TouchEvent).changedTouches[0]
+      const from = start
+      start = undefined
+      if (!from || !touch) return
+      const dx = touch.clientX - from.x
+      const dy = touch.clientY - from.y
+      if (Math.abs(dx) <= SWIPE_DISTANCE) return
+      if (Math.abs(dx) <= SWIPE_SLOPE * Math.abs(dy)) return
+      trigger(dx < 0 ? 'swipe-left' : 'swipe-right')(event)
+    })
   }
   for (const [element, { part, item }] of elements) {
     const on = behaviour.parts[part as P].on ?? {}
@@ -234,7 +279,16 @@ export function bind<
     listen(query, 'change', sync)
   }
 
-  watchIntersection(root, elements, instance, Observer, cleanups)
+  const reduced =
+    matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+  watchIntersection(elements, instance, {
+    Observer,
+    reduced,
+    visible: environment.visible,
+    offscreen: environment.offscreen,
+    offscreenSources: sourcesOf('offscreen'),
+    cleanups,
+  })
   if (instance.period() > 0)
     cleanups.push(runClock(instance, environment.clock ?? browserClock))
 
@@ -283,24 +337,33 @@ function nestedOwner(
 const isRtl = (root: HTMLElement) =>
   root.closest('[dir]')?.getAttribute('dir') === 'rtl'
 
+interface IntersectionSetup {
+  readonly Observer: typeof IntersectionObserver | null
+  /** Under reduced motion every `visible` part counts as seen at once. */
+  readonly reduced: boolean
+  readonly visible: IntersectionObserverInit | undefined
+  readonly offscreen: IntersectionObserverInit | undefined
+  readonly offscreenSources: readonly HTMLElement[]
+  readonly cleanups: (() => void)[]
+}
+
 function watchIntersection<
   S,
   I extends string,
   P extends string,
   H extends HoldReason,
 >(
-  root: HTMLElement,
   elements: Map<HTMLElement, Bound>,
   instance: BehaviourInstance<S, I, P, H>,
-  Observer: typeof IntersectionObserver | null,
-  cleanups: (() => void)[],
+  setup: IntersectionSetup,
 ) {
+  const { Observer, cleanups } = setup
   const behaviour = instance.behaviour
   const visible = [...elements].filter(
     ([, { part }]) => behaviour.parts[part as P].on?.visible,
   )
   if (visible.length > 0) {
-    if (!Observer) {
+    if (!Observer || setup.reduced) {
       for (const [, { part, item }] of visible)
         instance.trigger(part as P, 'visible', item)
     } else {
@@ -311,19 +374,21 @@ function watchIntersection<
           observer.unobserve(entry.target)
           if (bound) instance.trigger(bound.part as P, 'visible', bound.item)
         }
-      })
+      }, setup.visible)
       for (const [element] of visible) observer.observe(element)
       cleanups.push(() => observer.disconnect())
     }
   }
   if (Observer && (behaviour.holds ?? []).includes('offscreen' as H)) {
+    const showing = new Set<Element>()
     const observer = new Observer((entries) => {
-      const last = entries.at(-1)
-      if (!last) return
-      if (last.isIntersecting) instance.release('offscreen' as H)
+      for (const entry of entries)
+        if (entry.isIntersecting) showing.add(entry.target)
+        else showing.delete(entry.target)
+      if (showing.size > 0) instance.release('offscreen' as H)
       else instance.hold('offscreen' as H)
-    })
-    observer.observe(root)
+    }, setup.offscreen)
+    for (const source of setup.offscreenSources) observer.observe(source)
     cleanups.push(() => observer.disconnect())
   }
 }

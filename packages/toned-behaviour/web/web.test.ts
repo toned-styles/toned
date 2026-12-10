@@ -3,6 +3,7 @@ import { createTestClock } from '@toned/core/motion'
 import { afterEach, describe, expect, test } from 'vitest'
 
 import { carousel, disclosure, reveal, tabs } from '../families/index.ts'
+import { defineBehaviour } from '../kernel.ts'
 import { attach } from './index.ts'
 
 afterEach(() => {
@@ -242,7 +243,10 @@ function fakeIntersection() {
   const observers = new Set<FakeObserver>()
   class FakeObserver {
     readonly targets = new Set<Element>()
-    constructor(readonly callback: IntersectionObserverCallback) {
+    constructor(
+      readonly callback: IntersectionObserverCallback,
+      readonly init?: IntersectionObserverInit,
+    ) {
       observers.add(this)
     }
     observe(target: Element) {
@@ -266,7 +270,105 @@ function fakeIntersection() {
             observer as unknown as IntersectionObserver,
           )
     },
+    options: (target: Element) =>
+      [...observers].find((observer) => observer.targets.has(target))?.init,
     watching: (target: Element) =>
       [...observers].some((observer) => observer.targets.has(target)),
   }
+}
+
+describe('b9 slideshow needs', () => {
+  const slideshow = defineBehaviour({
+    ...carousel,
+    name: 'show',
+    parts: {
+      ...carousel.parts,
+      Ui: { holds: ['hover', 'focus'] },
+      Frame: {
+        holds: ['offscreen'],
+        states: (_state, _item, _options, status) => ({ held: status.held }),
+        on: { 'swipe-left': 'next', 'swipe-right': 'prev' },
+      },
+    },
+    holds: ['hover', 'focus', 'hidden', 'offscreen'],
+  })
+  const markup = `
+    <section id="hero">
+      <div data-part="show.Frame">
+        <img data-part="show.Slide" alt=""><img data-part="show.Slide" alt="">
+      </div>
+      <div data-part="show.Ui"><a href="#">Card</a></div>
+      <nav><button data-part="show.Dot"><i></i></button><button data-part="show.Dot"><i></i></button></nav>
+    </section>`
+  const current = (root: Element) =>
+    parts(root, 'show.Slide').findIndex((slide) =>
+      slide.hasAttribute('data-current'),
+    )
+
+  test('hover and focus hold from their source part, not the root', () => {
+    const root = mount(markup)
+    attach(slideshow, root, {}, { IntersectionObserver: null })
+    const [frame] = parts(root, 'show.Frame')
+    root.dispatchEvent(new Event('pointerenter'))
+    expect(frame?.hasAttribute('data-held')).toBe(false)
+    parts(root, 'show.Ui')[0]?.dispatchEvent(new Event('pointerenter'))
+    expect(frame?.hasAttribute('data-held')).toBe(true)
+  })
+
+  test('off screen watches its source part with the given threshold', () => {
+    const io = fakeIntersection()
+    const root = mount(markup)
+    attach(
+      slideshow,
+      root,
+      {},
+      {
+        IntersectionObserver: io.Observer,
+        offscreen: { threshold: 0.2 },
+      },
+    )
+    const [frame] = parts(root, 'show.Frame')
+    expect(io.watching(root)).toBe(false)
+    expect(io.options(frame as Element)).toEqual({ threshold: 0.2 })
+    io.report(frame as Element, false)
+    expect(frame?.hasAttribute('data-held')).toBe(true)
+  })
+
+  test('a horizontal swipe on a part moves the slides', () => {
+    const root = mount(markup)
+    attach(slideshow, root, {}, { IntersectionObserver: null })
+    const [frame] = parts(root, 'show.Frame')
+    swipe(frame as Element, 200, 120)
+    expect(current(root)).toBe(1)
+    swipe(frame as Element, 100, 300)
+    expect(current(root)).toBe(0)
+    swipe(frame as Element, 200, 190)
+    expect(current(root)).toBe(0)
+  })
+
+  test('reveal shows every part at once under reduced motion', () => {
+    const io = fakeIntersection()
+    const root = mount(`<main><h2 data-part="reveal.Item">A</h2></main>`)
+    attach(
+      reveal,
+      root,
+      {},
+      {
+        IntersectionObserver: io.Observer,
+        matchMedia: (query) =>
+          ({ matches: query.includes('reduce') }) as MediaQueryList,
+      },
+    )
+    expect(parts(root, 'reveal.Item')[0]?.hasAttribute('data-in')).toBe(true)
+  })
+})
+
+function swipe(target: Element, fromX: number, toX: number) {
+  const touch = (x: number) => [{ clientX: x, clientY: 100 }]
+  const start = new Event('touchstart', { bubbles: true })
+  Object.assign(start, { touches: touch(fromX) })
+  const end = new Event('touchend', { bubbles: true })
+  Object.assign(end, { changedTouches: touch(toX) })
+  target.dispatchEvent(start)
+  target.dispatchEvent(end)
 }

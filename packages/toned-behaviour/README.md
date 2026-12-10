@@ -35,17 +35,24 @@ export const disclosure = defineBehaviour({
 })
 ```
 
-| Field     | Meaning                                                                                                 |
-| --------- | ------------------------------------------------------------------------------------------------------- |
-| `options` | Defaults an instance can override                                                                       |
-| `init`    | The starting state from the options                                                                     |
-| `intents` | Pure reducers `(state, { item, options, count }) => state`                                              |
-| `parts`   | Each part's `role`, `aria`, `states`, `hidden`, relations, `focus` and the events it maps to intents    |
-| `holds`   | What pauses a timed behaviour: `hover`, `focus`, `hidden`, `offscreen`, `reduced-motion`                |
-| `advance` | The intent time runs: every `every` milliseconds, or when a part event (`on`) fires on the current item |
+| Field     | Meaning                                                                                                                    |
+| --------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `options` | Defaults an instance can override                                                                                          |
+| `init`    | The starting state from the options                                                                                        |
+| `intents` | Pure reducers `(state, { item, options, count }) => state`                                                                 |
+| `parts`   | Each part's `role`, `aria`, `states`, `hidden`, relations, `focus`, the events it maps to intents and the holds it watches |
+| `holds`   | What pauses a timed behaviour: `hover`, `focus`, `hidden`, `offscreen`, `reduced-motion`                                   |
+| `advance` | The intent time runs: every `every` milliseconds, or when a part event (`on`) fires on the current item                    |
 
 An item part (`item: true`) is one part per item. Its relations name the same item of the other part, and its ids are
 `<id>-<Part>-<item>`.
+
+Part events are `activate`, `focus`, `enter`, `leave`, `animationend`, `visible`, `swipe-left` and `swipe-right`. A
+part's `states`, `aria` and `hidden` get `(state, item, options, { held })`, so any part can show that time is paused.
+
+By default the host watches hover, focus and leaving the screen on the root. A part with `holds: ['hover', 'focus']`
+takes over as the source for those reasons: a slideshow can pause while the pointer is over its caption card, not over
+the whole section.
 
 ARIA states come from a closed set (`selected`, `checked`, `expanded`, `disabled`, `busy`, `invalid`, `pressed`,
 `current`), so every host can map each one.
@@ -88,8 +95,11 @@ bound.detach()
 `attach` binds the parts under a root and skips a nested root of the same behaviour (`data-behaviour`). It writes ARIA,
 `data-*` states, `hidden` and `tabindex`, and removes the ones a later state no longer writes. Arrow keys move a roving
 tab stop, with Home and End and right-to-left handled. Pass `{ clock }` to drive time from a toned motion clock (a test
-clock in tests), or `{ IntersectionObserver: null }` for a host without one. `bind(instance, root)` binds an instance you
-already made.
+clock in tests), or `{ IntersectionObserver: null }` for a host without one. `{ visible: { rootMargin } }` sets how far
+into view a `visible` part must come, and `{ offscreen: { threshold } }` how much of the offscreen source must show for
+time to run. Under reduced motion every `visible` part counts as seen at once. A touch swipe further than 50 px, and
+mostly sideways, fires `swipe-left` or `swipe-right` on the part it started in. `bind(instance, root)` binds an instance
+you already made.
 
 ## React
 
