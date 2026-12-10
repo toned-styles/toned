@@ -84,6 +84,11 @@ export interface Vocabulary {
    * `defineSiteSystem`'s `sizes`, static values of every space token.
    */
   sizes?: string[]
+  /**
+   * Values a script drives, by the site token they extend
+   * (`opacity: ['calc(1 - var(--p) * 1.6)']`): `defineSiteSystem`'s `values`.
+   */
+  values?: Record<string, string[]>
   /** How far a value may sit from its token; zero keeps every value exact. */
   tolerance?: Tolerance
 }
@@ -93,7 +98,7 @@ export interface BrandTransitionLayer {
   property: string
   duration: number
   easing?: string
-  delay?: number
+  delay?: number | string
 }
 
 /** A transition's layers, the easing kept only where it is not the brand ease. */
@@ -199,6 +204,20 @@ const BACKGROUNDS: Record<string, string> = {
   backgroundImage: 'bgImage',
 }
 const isImage = (value: string) => /gradient\(|url\(/.test(value)
+/**
+ * The site token a whole value a script drives extends, by property. Lengths
+ * become sizes and transitions brand transitions instead.
+ */
+const DRIVEN = (property: string): string | undefined =>
+  property === 'background'
+    ? 'bg'
+    : (PAINT[property] ??
+      (
+        { opacity: 'opacity', borderRadius: 'radius', flex: 'flex' } as Record<
+          string,
+          string
+        >
+      )[property])
 /** CSS colours every paint takes; SVG paints also take `none`. */
 const COLOR_KEYWORDS = new Set(['transparent', 'currentColor', 'inherit'])
 const SVG_PAINTS = new Set(['fill', 'stroke'])
@@ -546,7 +565,7 @@ export function buildVocabulary(
   const backgrounds: Record<string, string> = {}
   let backgroundIndex = 0
   for (const [raw] of tally(
-    live.flatMap((use) =>
+    uses.flatMap((use) =>
       BACKGROUNDS[use.property] && isImage(use.value)
         ? [squash(use.value)]
         : [],
@@ -606,7 +625,7 @@ export function buildVocabulary(
   // Transitions no site group fits, named by their properties.
   const transitions: Record<string, BrandTransitionLayer[]> = {}
   for (const [raw] of tally(
-    live.flatMap((use) =>
+    uses.flatMap((use) =>
       use.property === 'transition' && squash(use.value) !== 'none'
         ? [squash(use.value)]
         : [],
@@ -659,16 +678,25 @@ export function buildVocabulary(
     }
   }
 
+  // Values a script drives, whole, by the site token they extend.
+  const values: Record<string, string[]> = {}
+  for (const use of uses) {
+    const name = use.runtime?.length && DRIVEN(use.property)
+    if (!name || (BACKGROUNDS[use.property] && isImage(use.value))) continue
+    const value = squash(use.value)
+    if (!(values[name] ??= []).includes(value)) values[name].push(value)
+  }
+
   // Steps: lengths no step of the shared scale is within tolerance of;
   // sizes: lengths no step can say, kept as written.
   const steps = new Set<number>()
   const sizes = new Set<string>()
-  for (const use of live)
+  for (const use of uses)
     for (const part of spaceParts(use.property, use.value)) {
       const px = toPx(part)
       if (measureClamp(part)) continue
       if (px === undefined) {
-        if (part !== '100%' && isSize(part) && !use.runtime?.length)
+        if (part !== '100%' && isSize(part) && !OFFSETS.has(use.property))
           sizes.add(part)
         continue
       }
@@ -687,6 +715,7 @@ export function buildVocabulary(
   return {
     ...(steps.size ? { steps: [...steps].sort((a, b) => a - b) } : {}),
     ...(sizes.size ? { sizes: [...sizes].sort() } : {}),
+    ...(Object.keys(values).length ? { values } : {}),
     ...(tolerance === T ? {} : { tolerance }),
     ...(backgroundIndex ? { backgrounds } : {}),
     ...(Object.keys(transitions).length ? { transitions } : {}),
@@ -823,7 +852,7 @@ const withinOf = (T: Tolerance) => (hit: Hit) =>
 /** A length only the page's geometry can say: relative units and expressions. */
 const isSize = (part: string) =>
   /^-?\d*\.?\d+(%|[sdl]?v(h|w|min|max|i|b)|ch|em|ex|lh)$/.test(part) ||
-  /^-?(calc|min|max|clamp)\(/.test(part)
+  /^-?(calc|min|max|clamp|var)\(/.test(part)
 
 /** Intrinsic sizes every size prop takes; a max size also takes none. */
 const INTRINSIC = new Set(['max-content', 'min-content', 'fit-content'])
@@ -871,11 +900,22 @@ export function classify(
 
   if (vocab.properties?.[property]?.includes(value))
     return token(property, { token: value })
-  if (use.runtime?.length)
-    return {
-      kind: 'raw',
-      reason: `reads a runtime variable (${use.runtime.join(', ')})`,
-    }
+  if (use.runtime?.length) {
+    const name = DRIVEN(property)
+    if (name && vocab.values?.[name]?.includes(value))
+      return token(name, { token: value })
+    const lengths =
+      SPACE[property] ||
+      MARGIN[property] ||
+      OFFSETS.has(property) ||
+      property === 'inset'
+    const image = BACKGROUNDS[property] && isImage(value)
+    if (!lengths && !image && property !== 'transition')
+      return {
+        kind: 'raw',
+        reason: `reads a runtime variable (${use.runtime.join(', ')})`,
+      }
+  }
   if (value === 'inherit') {
     if (PAINT[property]) return token(PAINT[property]!, { token: value })
     if (property === 'borderRadius') return token('radius', { token: value })

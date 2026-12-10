@@ -231,3 +231,23 @@ test('a border other than 1px solid becomes a brand rule; a viewport height a br
     "  rules: {\n    px2: '2px solid',\n    'dashed-px1.5': '1.5px dashed',\n  },",
   )
 })
+
+test('a value a script drives is a brand value of its site token', () => {
+  const { files, report } = importPage({
+    page: 'driven.html',
+    html: `<!doctype html><html><head><style>
+.hero { --p: 0 }
+.copy { opacity: calc(1 - var(--p) * 1.6) }
+</style></head><body><section class="hero"><p class="copy">Hi</p></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(
+    report.declarations
+      .filter((d) => d.property === 'opacity')
+      .map((d) => d.outcome),
+  ).toMatchObject([{ kind: 'token', prop: 'opacity' }])
+  expect(files['brand.ts']).toContain(
+    "  values: {\n    opacity: ['calc(1 - var(--p) * 1.6)'],\n  },",
+  )
+  expect(files['brand.ts']).toContain("'--p': 'number',")
+})

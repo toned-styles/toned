@@ -32,6 +32,22 @@ type DeclaredTokens<P extends DeclaredProperties> = {
   >
 }
 
+/** A site token as the brand extends it: its values and its resolver. */
+type AnyToken = {
+  values: readonly unknown[]
+  resolve: (value: unknown, ...rest: unknown[]) => Record<string, unknown>
+}
+
+/** Site tokens with the brand's literal values added to their own. */
+type ExtendedTokens<T, V extends Record<string, readonly string[]>> = {
+  readonly [K in keyof T]: K extends keyof V
+    ? T[K] extends TokenConfig<infer Values, infer Result>
+      ? Omit<T[K], 'values' | 'resolve'> &
+          TokenConfig<readonly (Values[number] | V[K][number])[], Result>
+      : T[K]
+    : T[K]
+}
+
 /**
  * Custom properties a part sets, each typed: `'number'` takes any number (a
  * stagger index, a bar height), a list takes exactly its values.
@@ -110,7 +126,8 @@ export interface TransitionLayer {
   property: string
   duration: number
   easing?: string
-  delay?: number
+  /** ms, or an expression a script drives (`'calc(.3s + var(--i) * .055s)'`). */
+  delay?: number | string
 }
 
 /** The media queries every site has, by key. */
@@ -164,6 +181,7 @@ export type SiteBrand<
   Transitions extends Record<string, readonly TransitionLayer[]> = {},
   Rules extends Record<string, `${number}px ${BorderStyle}`> = {},
   Sizes extends readonly string[] = [],
+  Values extends Record<string, readonly string[]> = {},
 > = {
   id: string
   colors: Colors
@@ -225,6 +243,13 @@ export type SiteBrand<
    */
   sizes?: Sizes
   /**
+   * Literal values added to a site token, written as CSS writes them: the
+   * expressions a script drives (`opacity: ['calc(1 - var(--p) * 1.6)']`,
+   * `textColor: ['var(--deep, var(--color-ink))']`). Each sets every field
+   * the token sets and compiles to a static class.
+   */
+  values?: Values
+  /**
    * Named background images: the page's gradients and pictures
    * (`glow: 'radial-gradient(…)'`). `bg` sets the `background` shorthand,
    * `bgImage` only the image, so each glow is a named brand decision.
@@ -282,6 +307,8 @@ export function defineSiteSystem<
   const Backgrounds extends Record<string, string> = {},
   const Transitions extends Record<string, readonly TransitionLayer[]> = {},
   const Rules extends Record<string, `${number}px ${BorderStyle}`> = {},
+  const Sizes extends readonly string[] = [],
+  const Values extends Record<string, readonly string[]> = {},
 >(
   brand: SiteBrand<
     Colors,
@@ -305,7 +332,8 @@ export function defineSiteSystem<
     Backgrounds,
     Transitions,
     Rules,
-    Sizes
+    Sizes,
+    Values
   >,
 ) {
   type Color = Colors[number]
@@ -622,7 +650,11 @@ export function defineSiteSystem<
             transitionTimingFunction: layers
               .map((l) => l.easing ?? brand.ease)
               .join(', '),
-            transitionDelay: layers.map((l) => `${l.delay ?? 0}ms`).join(', '),
+            transitionDelay: layers
+              .map((l) =>
+                typeof l.delay === 'string' ? l.delay : `${l.delay ?? 0}ms`,
+              )
+              .join(', '),
           }
         const [group, duration] = (value as string).split('/') as [
           TransitionGroup,
@@ -644,6 +676,28 @@ export function defineSiteSystem<
       values: ['own'],
       resolve: () => ({ willChange: 'transform' }),
     }),
+  }
+
+  const site = tokens as unknown as Record<string, AnyToken>
+  for (const [name, extra] of Object.entries(brand.values ?? {})) {
+    const token = site[name]
+    if (!token) throw new Error(`${brand.id}: ${name} is not a site token`)
+    if (name === 'transition')
+      throw new Error(
+        `${brand.id}: a transition is a brand transition, not a literal value`,
+      )
+    const sample = token.values.find(
+      (value) => !(value instanceof Number || value instanceof String),
+    )
+    const fields = Object.keys(token.resolve(sample ?? 0, {}) ?? {})
+    site[name] = {
+      ...token,
+      values: [...token.values, ...extra],
+      resolve: (value, ...rest) =>
+        extra.includes(value as string)
+          ? Object.fromEntries(fields.map((field) => [field, value]))
+          : token.resolve(value, ...rest),
+    }
   }
 
   const declared = {} as Record<string, unknown>
@@ -679,7 +733,10 @@ export function defineSiteSystem<
   return defineSystem({
     id: brand.id,
     targets: ['web'],
-    tokens: { ...tokens, ...declared } as typeof tokens &
+    tokens: { ...tokens, ...declared } as unknown as ExtendedTokens<
+      typeof tokens,
+      Values
+    > &
       DeclaredTokens<Properties> &
       ParameterTokens<Parameters>,
     conditions: {

@@ -392,3 +392,64 @@ test('lengths no step can say become brand sizes; size props take intrinsic keyw
     'paddingTop + paddingBottom=3 50%',
   ])
 })
+
+test('a value a script drives extends its site token; a staggered transition is a brand transition', () => {
+  const driven = (property: string, value: string, runtime: string[]) => ({
+    ...decl(property, value),
+    runtime,
+  })
+  const page = [
+    driven('opacity', 'calc(1 - var(--p) * 1.6)', ['--p']),
+    driven('color', 'var(--deep, #1e1b19)', ['--deep']),
+    driven('background', 'var(--c)', ['--c']),
+    driven(
+      'background',
+      'radial-gradient(400px circle at var(--mx, 50%) var(--my, 0%), #fff, transparent 45%)',
+      ['--mx', '--my'],
+    ),
+    driven('width', 'calc(var(--v) * 100%)', ['--v']),
+    driven('padding', '0 0 0 max(24px, (100vw - var(--wrap)) / 2)', ['--wrap']),
+    driven('left', 'calc(var(--x) * 1%)', ['--x']),
+    driven('transition', 'opacity .6s ease calc(.3s + var(--i) * .055s)', [
+      '--i',
+    ]),
+    driven('fontSize', 'calc(var(--s) * 1px)', ['--s']),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.values).toEqual({
+    opacity: ['calc(1 - var(--p) * 1.6)'],
+    textColor: ['var(--deep, #1e1b19)'],
+    bg: ['var(--c)'],
+  })
+  expect(v.sizes).toEqual([
+    'calc(var(--v) * 100%)',
+    'max(24px, (100vw - var(--wrap)) / 2)',
+  ])
+  expect(v.transitions).toEqual({
+    'opacity-2': [
+      {
+        property: 'opacity',
+        duration: 600,
+        easing: 'ease',
+        delay: 'calc(.3s + var(--i) * .055s)',
+      },
+    ],
+  })
+  const roles = rolesByRule(page, v)
+  expect(
+    page.map((u) => {
+      const o = classify(u, v, roles)
+      return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+    }),
+  ).toEqual([
+    'opacity=calc(1 - var(--p) * 1.6)',
+    'textColor=var(--deep, #1e1b19)',
+    'bg=var(--c)',
+    'bg=bg-1',
+    'width=calc(var(--v) * 100%)',
+    'paddingY + paddingRight + paddingLeft=0 0 max(24px, (100vw - var(--wrap)) / 2)',
+    'left=calc(var(--x) * 1%)',
+    'transition=opacity-2',
+    'raw: reads a runtime variable (--s)',
+  ])
+})

@@ -30,6 +30,12 @@ const brand = defineSiteSystem({
   },
   rules: { px2: '2px solid', 'dashed-px1.5': '1.5px dashed' },
   sizes: ['100svh', '72%', 'calc(100% - 34px)'],
+  variables: ['--p', '--deep'],
+  values: {
+    opacity: ['calc(1 - var(--p) * 1.6)'],
+    textColor: ['var(--deep, var(--color-ink))'],
+    paddingX: ['max(24px, 50vw - 640px)'],
+  },
   backgrounds: {
     glow: 'radial-gradient(closest-side, #fff, transparent)',
   },
@@ -43,6 +49,22 @@ const brand = defineSiteSystem({
     },
   }),
 })
+
+/** The least a brand declares, for tests that add one field to it. */
+const bare = {
+  colors: [],
+  fonts: [],
+  type: {},
+  radii: {},
+  shadows: {},
+  materials: {},
+  widths: {},
+  fluid: {},
+  grids: {},
+  ease: 'ease',
+  durations: { base: 320 },
+  animations: defineAnimations({}),
+} as const
 
 const run = (input: Record<string, unknown>) =>
   brand.exec({ tokens: {}, useClassName: false, platform: 'web' }, input)
@@ -179,7 +201,7 @@ describe('defineSiteSystem', () => {
     expect(run({ layer: 'own' })).toEqual({ willChange: 'transform' })
   })
 
-  test('declares the brand colours, fonts and parameters as external variables', () => {
+  test('declares the brand colours, fonts, variables and parameters as external variables', () => {
     const vars =
       (brand.config as { externalCssVariables?: readonly string[] } | undefined)
         ?.externalCssVariables ?? []
@@ -187,6 +209,8 @@ describe('defineSiteSystem', () => {
       [
         '--c',
         '--i',
+        '--p',
+        '--deep',
         '--color-ink',
         '--color-paper',
         '--color-signal',
@@ -353,6 +377,56 @@ describe('brand transitions', () => {
 })
 
 describe('the CSS vocabulary a page reaches for', () => {
+  test('a brand extends any site token with literal values a script drives', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    expect(values.opacity!.values).toContain('calc(1 - var(--p) * 1.6)')
+    expect(values.textColor!.values).toEqual(
+      expect.arrayContaining(['ink', 'var(--deep, var(--color-ink))']),
+    )
+    expect(
+      run({
+        opacity: 'calc(1 - var(--p) * 1.6)',
+        textColor: 'var(--deep, var(--color-ink))',
+        paddingX: 'max(24px, 50vw - 640px)',
+      }),
+    ).toEqual({
+      opacity: 'calc(1 - var(--p) * 1.6)',
+      color: 'var(--deep, var(--color-ink))',
+      paddingLeft: 'max(24px, 50vw - 640px)',
+      paddingRight: 'max(24px, 50vw - 640px)',
+    })
+    expect(run({ textColor: 'ink' })).toEqual({ color: 'var(--color-ink)' })
+    expect(() =>
+      defineSiteSystem({ ...bare, id: 'nope', values: { nope: ['1'] } }),
+    ).toThrow(/nope is not a site token/)
+  })
+
+  test('a transition layer may delay by an expression a script drives', () => {
+    const staggered = defineSiteSystem({
+      ...bare,
+      id: 'stagger',
+      variables: ['--i'],
+      transitions: {
+        stagger: [
+          {
+            property: 'opacity',
+            duration: 600,
+            delay: 'calc(.3s + var(--i) * .055s)',
+          },
+        ],
+      },
+    })
+    expect(
+      staggered.exec(
+        { tokens: {}, useClassName: false, platform: 'web' },
+        { transition: 'stagger' },
+      ).style,
+    ).toMatchObject({ transitionDelay: 'calc(.3s + var(--i) * .055s)' })
+  })
+
   test('a brand names its exact sizes; they join every space token as static values', () => {
     const values = brand.tokens as unknown as Record<
       string,
