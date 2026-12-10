@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import {
   buildVocabulary,
   classify,
+  composedType,
   declaredProperties,
   rolesByRule,
   type Use,
@@ -506,6 +507,21 @@ test('font: inherit under a size keeps inheriting the family, weight and line he
       return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
     }),
   ).toEqual(['typeRole=type-1', 'typeRole=type-1', 'typeRole=inherit'])
+})
+
+test('a font shorthand after font: inherit on one element sets every longhand again', () => {
+  // `button { font: inherit }` then `.x button { font: 500 14.5px/1 Inter }`:
+  // the later shorthand resets the weight too, so the composed role keeps no
+  // `font: inherit` that would override the weight the part writes.
+  const uses = [
+    decl('font', 'inherit', 1),
+    decl('font', '500 14.5px/1 Inter, sans-serif', 2),
+  ]
+  expect(composedType(uses)).toEqual({
+    fontSize: '14.5px',
+    lineHeight: '1',
+    fontFamily: 'Inter, sans-serif',
+  })
 })
 
 test('a value a script drives extends its site token; a staggered transition is a brand transition', () => {

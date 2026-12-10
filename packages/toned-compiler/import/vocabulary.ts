@@ -455,8 +455,16 @@ function typeTuples(uses: Use[]) {
       byRule.set(use.rule, { font: use.value.trim() })
       continue
     }
-    if (use.property === 'font') Object.assign(tuple, parseFont(use.value))
-    else tuple[use.property as keyof TypeRole] = squash(use.value)
+    if (use.property === 'font') {
+      // A shorthand sets every font longhand again, an earlier keyword's
+      // too; letter spacing is not one of them.
+      const { letterSpacing } = tuple
+      byRule.set(use.rule, {
+        ...(letterSpacing ? { letterSpacing } : {}),
+        ...parseFont(use.value),
+      })
+      continue
+    } else tuple[use.property as keyof TypeRole] = squash(use.value)
     byRule.set(use.rule, tuple)
   }
   return byRule
