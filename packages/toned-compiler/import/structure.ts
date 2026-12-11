@@ -1263,6 +1263,19 @@ export function buildSections(
       elements: [...built.copies.keys()],
       built: true,
     } as const)
+  /**
+   * The contexts the built parts read, with the built elements that read
+   * each: the built section comes first, and a page element around one of
+   * those elements provides the context, though no markup element reads it.
+   */
+  const builtReads = new Map<
+    string,
+    {
+      context: SketchSection['contexts'][string]
+      readers: HtmlElement[]
+      position?: { match: Set<string>; parentOf: Set<string> }
+    }
+  >()
   const sections = [
     ...(builtSection ? [builtSection] : []),
     ...page.sections,
@@ -1297,6 +1310,8 @@ export function buildSections(
         readers: Set<HtmlElement>
       }
     >()
+    /** Built section only: each context's reading elements. */
+    const readersOf = new Map<string, Set<HtmlElement>>()
 
     for (const element of elements) {
       const contributions: Contribution[] = []
@@ -1309,6 +1324,11 @@ export function buildSections(
           Object.assign(sketch.states, plan.states)
           for (const [name, context] of Object.entries(plan.contexts)) {
             const known = (sketch.contexts[name] ??= {})
+            if (isBuilt)
+              readersOf.set(
+                name,
+                (readersOf.get(name) ?? new Set()).add(element),
+              )
             if (context.match || context.parentOf) {
               const entry = placed.get(name) ?? {
                 match: new Set(),
@@ -1396,13 +1416,43 @@ export function buildSections(
 
     // Context providers carry `$context`, so they need a part.
     const providers = new Map<HtmlElement, string[]>()
-    for (const [name, context] of Object.entries(sketch.contexts)) {
+    for (const [name, context] of Object.entries(sketch.contexts))
+      if (isBuilt && !context.root)
+        builtReads.set(name, {
+          context,
+          readers: [...(readersOf.get(name) ?? [])],
+          position: placed.get(name),
+        })
+    const contexts = [
+      ...Object.entries(sketch.contexts).map(
+        ([name, context]) => [name, context, placed.get(name)] as const,
+      ),
+      ...(isBuilt
+        ? []
+        : [...builtReads]
+            .filter(([name]) => !(name in sketch.contexts))
+            .map(
+              ([name, read]) =>
+                [
+                  name,
+                  read.context,
+                  {
+                    match: read.position?.match ?? new Set<string>(),
+                    parentOf: read.position?.parentOf ?? new Set<string>(),
+                    readers: new Set(read.readers),
+                  },
+                ] as const,
+            )),
+    ]
+    for (const [name, context, position] of contexts) {
       if (context.root) continue
-      const position = placed.get(name)
+      // Read only by built elements: the provider holds one of them.
+      const byBuilt = !isBuilt && !(name in sketch.contexts)
       const byMatch = position && [...position.match].map(compileMatcher)
       const byChild = position && [...position.parentOf].map(compileMatcher)
       const atPosition =
         position &&
+        (position.match.size > 0 || position.parentOf.size > 0) &&
         ((element: HtmlElement) =>
           byMatch!.some((matches) => matches(element)) ||
           element.children.some(
@@ -1419,7 +1469,11 @@ export function buildSections(
             !readers.some((reader) => holds(element, reader))
           )
             continue
-        } else if (!classes(element).map(stateName).includes(name)) continue
+        } else if (
+          !classes(element).map(stateName).includes(name) ||
+          (byBuilt && !readers.some((reader) => holds(element, reader)))
+        )
+          continue
         providers.set(element, [...(providers.get(element) ?? []), name])
         signatureOf.set(
           element,

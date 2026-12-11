@@ -1874,3 +1874,41 @@ setTimeout(() => card.classList.remove('sw'), 260)
   expect(parts).toMatch(/opacity: '0'/)
   expect(parts).not.toContain('36')
 })
+
+test('a page element whose state a script sets is the context provider of the built elements that read it, though no markup element reads it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.bars { display: grid; gap: 4px }
+.bar { padding: 14px 0 }
+.track { position: relative; height: 40px }
+.js .bar .fill { transform: scaleX(0); transition: transform .6s }
+.js .bars.in .fill { transform: none }
+.js .bar:nth-child(2) .fill { transition-delay: .1s }
+</style></head><body>
+<section class="cmp"><div class="bars" id="bars"><div class="bar"><span class="track"></span></div><div class="bar"><span class="track"></span></div></div></section>
+<script>
+document.documentElement.classList.add('js')
+const box = document.querySelector('#bars')
+for (const track of box.querySelectorAll('.track')) {
+  const fill = document.createElement('span')
+  fill.className = 'fill'
+  track.appendChild(fill)
+}
+new IntersectionObserver(([entry]) => { if (entry.isIntersecting) box.classList.add('in') }).observe(box)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const built = files['built.styles.ts']!
+  expect(built).toContain("'@within bars:in'")
+  expect(built).toContain("'@within bar:nth-child-2'")
+  const styles = Object.entries(files)
+    .filter(
+      ([path]) => path.endsWith('.styles.ts') && path !== 'built.styles.ts',
+    )
+    .map(([, text]) => text)
+    .join('\n')
+  expect(styles).toMatch(/\$context: '[^']*\bbars\b/)
+  expect(styles).toMatch(/\$context: '[^']*\bbar\b/)
+})

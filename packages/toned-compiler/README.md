@@ -276,7 +276,10 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   matches through different selectors (`img, video`) read it alike, and an
   element bound by a conditional (`v ? createElement('video') : new Image()`)
   is each element it may be; a value whose copies
-  cannot be told apart by where they sit stays in the built layer.
+  cannot be told apart by where they sit stays in the built layer. A state a
+  script sets on a page element and only built parts read (`.bars.in .fill`)
+  is provided by the page element that holds those parts, so `#bars` carries
+  `$context: 'bars'` though no markup element reads it.
   `<Built />` renders `<BuiltParts>` from `@toned/react`, which publishes each
   part's class, and the effects write `tonedBuilt('fill')` where the class
   value was. A class a rule of the built layer still reads is written beside
