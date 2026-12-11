@@ -294,10 +294,15 @@ export interface SketchSection {
   media: Record<string, string>
 }
 
+/** The declaration behind each value of a folded rules tree. */
+export type Sources = WeakMap<Rules, Map<string, number>>
+
 export interface StructureResult {
   sections: SketchSection[]
   /** Outcomes structure decides (pseudo-element text moved into markup). */
   overrides: Map<number, Outcome>
+  /** Each style value's declaration, by the rules node and key holding it. */
+  sources: Sources
   /** Cascade approximations and other notes for the report. */
   notes: string[]
 }
@@ -343,73 +348,142 @@ const overlaps = (a: string, b: string) => {
   return fieldsOf(b).some((field) => fields.has(field))
 }
 
-/** Every field a branch writes without importance, at any depth. */
-const normalFieldsIn = (
-  rules: Rules,
-  important: WeakMap<Rules, Set<string>>,
-): string[] =>
-  Object.entries(rules).flatMap(([key, value]) =>
-    typeof value === 'object'
-      ? normalFieldsIn(value, important)
-      : important.get(rules)?.has(key)
-        ? []
-        : [key],
+/** The pseudo-element a contribution styles, if any. */
+const pseudoOf = (contribution: Contribution) =>
+  contribution.path.find(isPseudoKey)
+
+/** Whether `a` wins over `b` where both apply: same element, same field. */
+const beats = (a: Contribution, b: Contribution) =>
+  pseudoOf(a) === pseudoOf(b) &&
+  overlaps(
+    propertyKey(a.declaration.property),
+    propertyKey(b.declaration.property),
+  ) &&
+  byWeight(a, b) > 0
+
+/**
+ * Whether `d` always beats `c`: it applies wherever `c` does (same element,
+ * no condition `c` lacks), sets every field `c` sets, and weighs more.
+ */
+const covers = (d: Contribution, c: Contribution) => {
+  if (d === c || pseudoOf(d) !== pseudoOf(c) || byWeight(d, c) <= 0)
+    return false
+  if (!d.path.every((key) => c.path.includes(key))) return false
+  const fields = new Set(fieldsOf(propertyKey(d.declaration.property)))
+  return fieldsOf(propertyKey(c.declaration.property)).every((field) =>
+    fields.has(field),
   )
+}
+
+/** Rounds of re-nesting before the order stands as folded. */
+const ORDER_ROUNDS = 4
 
 /**
  * Fold contributions into a part's nested rules, by weight. Toned lets the
- * later of two blocks that both apply win; the cascade lets an `!important`
- * value win wherever it is written. So a branch holding an important value
- * moves after each sibling branch that writes an overlapping property
- * without importance, and
- * the move is noted, since the branch's other values move with it.
+ * later of two blocks that both apply win; in the cascade the heavier
+ * declaration wins wherever it is written (an `!important` one above all).
+ * A branch's place is set by its lightest write, so after folding each
+ * branch is checked against the siblings after it: see {@link orderBranches}.
  */
 function fold(
   contributions: Contribution[],
   valueOf: (declaration: SourceDeclaration) => string,
+  sources: Sources,
   note: (text: string) => void = () => {},
 ): Rules {
-  const out: Rules = {}
-  const important = new WeakMap<Rules, Set<string>>()
-  const sorted = [...contributions].sort(byWeight)
-  for (const contribution of sorted) {
-    let node = out
-    for (const key of contribution.path) {
-      const next = node[key]
-      node = typeof next === 'object' ? next : (node[key] = {})
-    }
-    const key = propertyKey(contribution.declaration.property)
-    delete node[key]
-    node[key] = valueOf(contribution.declaration)
-    const marked = important.get(node) ?? new Set<string>()
-    if (contribution.declaration.important) marked.add(key)
-    else marked.delete(key)
-    important.set(node, marked)
-  }
-  for (const contribution of sorted) {
-    if (!contribution.declaration.important) continue
-    const field = propertyKey(contribution.declaration.property)
-    let parent = out
-    for (const key of contribution.path) {
-      const branch = parent[key] as Rules
-      const keys = Object.keys(parent)
-      const after = keys.slice(keys.indexOf(key) + 1).filter((other) => {
-        const value = parent[other]
-        return typeof value === 'object'
-          ? normalFieldsIn(value, important).some((f) => overlaps(f, field))
-          : false
-      })
-      if (after.length) {
-        delete parent[key]
-        parent[key] = branch
-        note(
-          `\`${key}\` moved after \`${after.join('`, `')}\` so its !important ${contribution.declaration.property} wins`,
-        )
+  let current = [...contributions].sort(byWeight)
+  for (let round = 1; ; round++) {
+    const out: Rules = {}
+    for (const contribution of current) {
+      let node = out
+      for (const key of contribution.path) {
+        const next = node[key]
+        node = typeof next === 'object' ? next : (node[key] = {})
       }
-      parent = branch
+      const key = propertyKey(contribution.declaration.property)
+      delete node[key]
+      node[key] = valueOf(contribution.declaration)
+      const from = sources.get(node) ?? new Map<string, number>()
+      from.set(key, contribution.declaration.id)
+      sources.set(node, from)
     }
+    const renested = orderBranches(out, current, note, round < ORDER_ROUNDS)
+    if (!renested) return out
+    current = renested
   }
-  return out
+}
+
+/**
+ * Put each branch after the siblings it must beat. A branch holding a write
+ * that beats a later sibling moves after it, when nothing in those siblings
+ * beats the branch; the move is noted, since its other values move with it.
+ * When both must win somewhere, each winning compound that also reads the
+ * sibling's key nests under that key instead, where writes follow their
+ * weight. Returns the contributions with new paths, or nothing when the
+ * order stands. What neither fixes is noted.
+ */
+function orderBranches(
+  out: Rules,
+  contributions: Contribution[],
+  note: (text: string) => void,
+  renest: boolean,
+): Contribution[] | undefined {
+  const paths = new Map<Contribution, string[]>()
+  const visit = (node: Rules, depth: number, inside: Contribution[]) => {
+    const branches = () =>
+      Object.keys(node).filter((key) => typeof node[key] === 'object')
+    const holds = (key: string) =>
+      inside.filter((c) => c.path.length > depth && c.path[depth] === key)
+    for (const key of branches()) {
+      const keys = branches()
+      const later = keys.slice(keys.indexOf(key) + 1)
+      const mine = holds(key)
+      const ahead = later.filter((other) =>
+        holds(other).some((b) => mine.some((a) => beats(a, b))),
+      )
+      if (!ahead.length) continue
+      const behind = later.filter((other) =>
+        holds(other).some((b) => mine.some((a) => beats(b, a))),
+      )
+      const winner = mine.find((a) =>
+        ahead.some((other) => holds(other).some((b) => beats(a, b))),
+      )!
+      const property = `${winner.declaration.important ? '!important ' : ''}${winner.declaration.property}`
+      if (!behind.length) {
+        const branch = node[key]!
+        delete node[key]
+        node[key] = branch
+        note(
+          `\`${key}\` moved after \`${ahead.join('`, `')}\` so its ${property} wins`,
+        )
+        continue
+      }
+      for (const other of ahead)
+        for (const a of mine) {
+          if (paths.has(a) || !holds(other).some((b) => beats(a, b))) continue
+          const at = a.path.indexOf(other, depth + 1)
+          if (at < 0 || !renest) {
+            note(
+              `\`${key}\` and \`${other}\` each hold a ${a.declaration.property} the other must lose to; the sketch order decides it`,
+            )
+            continue
+          }
+          paths.set(a, [
+            ...a.path.slice(0, depth),
+            other,
+            ...a.path.slice(depth).filter((_, i) => i !== at - depth),
+          ])
+        }
+    }
+    for (const key of branches())
+      visit(node[key] as Rules, depth + 1, holds(key))
+  }
+  visit(out, 0, contributions)
+  if (!paths.size) return undefined
+  return contributions.map((c) => {
+    const path = paths.get(c)
+    return path ? { ...c, path } : c
+  })
 }
 
 /** A quoted CSS string's text, or undefined for anything else. */
@@ -434,6 +508,7 @@ export function buildSections(
 ): StructureResult {
   const overrides = new Map<number, Outcome>()
   const notes: string[] = []
+  const sources: Sources = new WeakMap()
   const live = planned.filter((rule) => !rule.reason)
 
   const sections = page.sections.map((section): SketchSection => {
@@ -572,8 +647,12 @@ export function buildSections(
           name,
           contributionsOf.get(element)!,
         )
-        for (const context of providers.get(element) ?? [])
-          sketch.styles[name] = { $context: context, ...sketch.styles[name] }
+        for (const context of providers.get(element) ?? []) {
+          const own = sketch.styles[name]!
+          sketch.styles[name] = { $context: context, ...own }
+          const from = sources.get(own)
+          if (from) sources.set(sketch.styles[name]!, from)
+        }
       }
       sketch.partOf.set(element, name)
     }
@@ -583,7 +662,7 @@ export function buildSections(
       part: string,
       contributions: Contribution[],
     ): Rules {
-      noteDeadConditions(part, contributions)
+      contributions = dropDead(part, contributions)
       const keep: Contribution[] = []
       const byPseudo = new Map<string, Contribution[]>()
       for (const contribution of contributions) {
@@ -605,6 +684,7 @@ export function buildSections(
             .filter((c) => c.declaration.property !== 'content')
             .map((c) => ({ ...c, path: c.path.slice(0, -1) })),
           valueOf,
+          sources,
         )
         for (const c of group)
           if (c.declaration.property === 'content')
@@ -616,7 +696,9 @@ export function buildSections(
         generated[side] = { part: name, text }
         sketch.generated.set(element, generated)
       }
-      return fold(keep, valueOf, (text) => notes.push(`${part}: ${text}`))
+      return fold(keep, valueOf, sources, (text) =>
+        notes.push(`${part}: ${text}`),
+      )
     }
 
     return sketch
@@ -640,31 +722,22 @@ export function buildSections(
   }
 
   /**
-   * A conditional declaration that an unconditional one beats in the source
-   * (same property, higher specificity or later) is dead in the page but
-   * wins in the sketch, where conditions nest. Listed, not hidden.
+   * Drop each write the source never applies: a heavier write to the same
+   * element sets every field it sets under no condition it lacks, so wherever
+   * it applies, it loses. Kept, it would win wherever toned nests it later.
    */
-  function noteDeadConditions(part: string, contributions: Contribution[]) {
-    const base = contributions.filter((c) => !c.path.length)
-    for (const c of contributions) {
-      if (
-        !c.path.some((key) => key.startsWith(':') || key.startsWith('@within'))
-      )
-        continue
-      if (c.path.some(isPseudoKey)) continue
-      const winner = base.find(
-        (b) =>
-          b.declaration.property === c.declaration.property &&
-          byWeight(b, c) > 0,
-      )
-      if (winner)
+  function dropDead(part: string, contributions: Contribution[]) {
+    return contributions.filter((c) => {
+      const winner = contributions.find((d) => covers(d, c))
+      if (winner && c.path.length)
         notes.push(
-          `${part}: \`${c.selector}\` ${c.declaration.property} is overridden in the source by \`${winner.selector}\`; nested in the sketch, it wins`,
+          `${part}: \`${c.selector}\` ${c.declaration.property} is dead in the source, where \`${winner.selector}\` always wins; dropped`,
         )
-    }
+      return !winner
+    })
   }
 
-  return { sections, overrides, notes }
+  return { sections, overrides, sources, notes }
 }
 
 /**
@@ -675,12 +748,23 @@ export function buildSections(
 export function structuralSelector(
   selector: ComplexSelector,
   dynamic: Dynamic,
+  className: (name: string) => string = (name) => name,
 ): string {
+  // A class inside :is(), :not(), :has() or :where() is renamed as written.
+  const nested = (text: string) =>
+    text.replace(/\.(-?[_a-zA-Z][\w-]*)/g, (whole, name: string) =>
+      dynamic.stateClasses.has(name) ? whole : `.${className(name)}`,
+    )
   const text = selector.compounds.map((compound, index) => {
     const simples = compound.simples.map((simple) =>
-      simple.kind === 'class' && dynamic.stateClasses.has(simple.name)
-        ? `[data-${stateName(simple.name)}]`
-        : simple.text,
+      simple.kind === 'class'
+        ? dynamic.stateClasses.has(simple.name)
+          ? `[data-${stateName(simple.name)}]`
+          : `.${className(simple.name)}`
+        : simple.kind === 'pseudo-class' &&
+            ['is', 'not', 'has', 'where'].includes(simple.name)
+          ? nested(simple.text)
+          : simple.text,
     )
     const documentLevel = compound.simples.every(
       (simple) =>

@@ -17,6 +17,11 @@ test('arguments: page, system, out and the optional flags', () => {
       '--root',
       'r',
       '--exact',
+      '--class-prefix',
+      'hq-',
+      '--route',
+      '/b9/=/next',
+      '--route=/b9/order/=/next/order',
     ]),
   ).toEqual({
     page: 'p.html',
@@ -25,7 +30,12 @@ test('arguments: page, system, out and the optional flags', () => {
     replace: true,
     root: 'r',
     exact: true,
+    classPrefix: 'hq-',
+    routes: { '/b9/': '/next', '/b9/order/': '/next/order' },
   })
+  expect(() =>
+    parseImportArgs(['p.html', '--out', 'o', '--route', 'x']),
+  ).toThrow(/--route needs <path>=<route>/)
   expect(() => parseImportArgs(['p.html'])).toThrow(/expected toned import/)
   expect(() => parseImportArgs(['p.html', '--out', 'o', '--x'])).toThrow(
     /unknown flag --x/,

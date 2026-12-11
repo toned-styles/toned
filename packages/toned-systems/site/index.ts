@@ -143,6 +143,16 @@ export const SITE_MEDIA = {
 } as const
 
 /** The states every site has, by alias. */
+/** The vendor pseudo-elements a site part styles, each through `$bridge`. */
+export const SITE_BRIDGES = {
+  placeholder: { selector: '::placeholder', properties: ['color'] },
+  scrollbar: { selector: '::-webkit-scrollbar', properties: ['display'] },
+  'details-marker': {
+    selector: '::-webkit-details-marker',
+    properties: ['display'],
+  },
+} as const
+
 export const SITE_STATES = {
   disabled: ':disabled',
   'enabled-hover': ':enabled:hover',
@@ -781,14 +791,7 @@ export function defineSiteSystem<
       media: { ...SITE_MEDIA, ...brand.media } as typeof SITE_MEDIA & Media,
       states: { ...SITE_STATES, ...brand.states } as typeof SITE_STATES &
         States,
-      bridges: {
-        placeholder: { selector: '::placeholder', properties: ['color'] },
-        scrollbar: { selector: '::-webkit-scrollbar', properties: ['display'] },
-        'details-marker': {
-          selector: '::-webkit-details-marker',
-          properties: ['display'],
-        },
-      },
+      bridges: SITE_BRIDGES,
       contexts: (brand.contexts ?? {}) as Contexts,
     },
     externalCssVariables: [

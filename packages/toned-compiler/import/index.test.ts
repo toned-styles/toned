@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
 import { expect, test } from 'vitest'
 
 import { importPage } from './index.ts'
@@ -109,9 +112,16 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   expect(Object.keys(files).sort()).toEqual([
     'brand.ts',
     'document.sketch.tsx',
-    'effects.ts',
+    'document.styles.ts',
+    'effects.js',
+    'head.ts',
     'hero.sketch.tsx',
+    'hero.styles.ts',
+    'hero.tsx',
     'menu.sketch.tsx',
+    'menu.styles.ts',
+    'menu.tsx',
+    'page.tsx',
     'report.json',
     'report.md',
     'structural.css',
@@ -160,9 +170,11 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
   // The brand declares rise, so the structural sheet does not repeat it.
   expect(files['brand.ts']).toContain('    rise: {')
   expect(files['structural.css']).not.toContain('@keyframes rise')
-  expect(files['effects.ts']).toContain("menu.toggleAttribute('data-open')")
-  expect(files['effects.ts']).toContain(
-    "document.documentElement.toggleAttribute('data-js', true)",
+  expect(files['effects.js']).toContain("menu.toggleAttribute('data-open')")
+  // A head script runs before first paint, so it stays in the head.
+  expect(files['effects.js']).not.toContain('data-js')
+  expect(files['head.ts']).toContain(
+    "document.documentElement.toggleAttribute(\\'data-js\\', true)",
   )
   expect(report.scripts.unrewritten.map((u) => u.reason)).toEqual([
     'class name is not a literal: document.querySelector(pick()).classList.add(name)',
@@ -216,7 +228,7 @@ test('a gradient becomes a named brand background the sketch names', () => {
     'transition=opacity-translate',
   ])
   expect(files['brand.ts']).toContain(
-    "  transitions: {\n    'opacity-translate': [{\n      property: 'opacity',\n      duration: 300,\n    }, {\n      property: 'translate',\n      duration: 500,\n      delay: 100,\n    }],\n  },",
+    "  transitions: {\n    'opacity-translate': [\n      {\n        property: 'opacity',\n        duration: 300,\n      },\n      {\n        property: 'translate',\n        duration: 500,\n        delay: 100,\n      },\n    ],\n  },",
   )
 })
 
@@ -264,6 +276,30 @@ test('a value a script drives is a brand value of its site token', () => {
   expect(files['brand.ts']).toContain("'--p': 'number',")
 })
 
+test('a background read from a variable the page only assigns colours is a background colour', () => {
+  const { files, report } = importPage({
+    page: 'tinted.html',
+    html: `<!doctype html><html><head><style>
+:root { --blush: #e8c9bc }
+.card { background: var(--bg, #fff) }
+.card:hover { background-color: #eee }
+.t-blush { --bg: var(--blush) }
+.t-ink { --bg: #1f1c1a }
+.art { background: var(--tex) }
+.t-grain { --tex: url(grain.png) }
+</style></head><body><section class="hero"><div class="card t-blush">a</div><div class="card t-ink">b</div><div class="art t-grain">c</div></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  const outcome = (selector: string) =>
+    report.declarations.find(
+      (d) => d.selector === selector && d.property === 'background',
+    )!.outcome
+  expect(outcome('.card')).toMatchObject({ kind: 'token', prop: 'bgColor' })
+  // An image variable stays a whole background.
+  expect(outcome('.art')).toMatchObject({ kind: 'token', prop: 'bg' })
+  expect(files['brand.ts']).toContain("bgColor: ['var(--bg, #fff)']")
+})
+
 test('a class the markup carries and a script also toggles elsewhere is a part under that state', () => {
   const { files, report } = importPage({
     page: 'run.html',
@@ -288,7 +324,7 @@ if (document.querySelector('.phone').classList.contains('ios')) go()
   expect(sketch).toMatch(/':run': \{\s+opacity: '0'/)
   expect(sketch).toContain('data-run=""')
   expect(sketch).toContain('phone ios')
-  expect(files['effects.ts']).toContain("classList.contains('ios')")
+  expect(files['effects.js']).toContain("classList.contains('ios')")
 })
 
 test('html and body are the parts of a document sketch; * is the brand document layer', () => {
@@ -354,4 +390,348 @@ test('the focus ring is the document layer; a ring colour under a part is its --
   expect(
     report.declarations.find((d) => d.selector === '.viz *')?.outcome,
   ).toEqual({ kind: 'token', prop: 'animation.reducedMotion', token: 'none' })
+})
+
+test('toned: each section is a brand stylesheet of tokens and a component spreading it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+:root { --ink: #1e1b19; --paper: #f6f1ea }
+.hero { padding: 0 28px; background: var(--paper); --d: 2 }
+.hero h1 { font-size: 48px; line-height: 1.1; border: 1px solid var(--ink) }
+.hero h1:hover { color: var(--ink) }
+@media (min-width: 48rem) { .hero { padding: 0 64px } }
+</style></head><body>
+<section class="hero"><h1 class="title">Fish &amp; chips</h1></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['hero.styles.ts']).toBe(`import { brand } from './brand.ts'
+
+export const heroStyles = brand.stylesheet({
+  Root: {
+    paddingY: '0',
+    paddingX: '7',
+    bgColor: 'paper',
+    '--d': 2,
+    '@md': {
+      paddingY: '0',
+      paddingX: '16',
+    },
+  },
+  Title: {
+    typeRole: 'type-1',
+    borderWidth: 'thin',
+    borderColor: 'ink',
+    ':hover': {
+      textColor: 'ink',
+    },
+  },
+})
+`)
+  expect(files['hero.tsx']).toBe(`import { useStyles } from '@toned/react'
+
+import { heroStyles } from './hero.styles.ts'
+
+export function Hero() {
+  const s = useStyles(heroStyles)
+  return (
+    <section {...s.Root} data-toned-import="">
+      <h1 {...s.Title}>{"Fish & chips"}</h1>
+    </section>
+  )
+}
+`)
+})
+
+test('the page and its head: sections in body order inside main, head scripts kept for first paint', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html lang="en-GB"><head>
+<meta charset="utf-8">
+<title>Fish &amp; chips</title>
+<meta name="description" content="Fried.">
+<link rel="preconnect" href="https://fonts.example" crossorigin>
+<link rel="stylesheet" href="https://fonts.example/css">
+<link rel="stylesheet" href="site.css">
+<link rel="preload" as="image" imagesrcset="a.webp 1x" imagesizes="100vw" media="(min-width: 641px)">
+<script>document.documentElement.classList.add('js')</script>
+<script type="module" src="/orb.js"></script>
+<style>.hero { padding: 8px } .foot { margin: 0 }</style>
+</head><body>
+<nav class="nav">n</nav>
+<!-- the page -->
+<main id="top"><section class="hero">h</section><section class="menu">m</section></main>
+<footer class="foot">f</footer>
+<script>document.querySelector('.nav').classList.toggle('open')</script>
+<script type="module" src="/grain.js"></script>
+</body></html>`,
+    readAsset: (href) =>
+      href === 'site.css' ? '.menu { gap: 4px }' : undefined,
+  })
+  expect(files['page.tsx']).toBe(`import { Foot } from './foot.tsx'
+import { Hero } from './hero.tsx'
+import { Menu } from './menu.tsx'
+import { Nav } from './nav.tsx'
+
+export function Page() {
+  return (
+    <>
+      <Nav />
+      <main id="top">
+        <Hero />
+        <Menu />
+      </main>
+      <Foot />
+    </>
+  )
+}
+`)
+  expect(files['head.ts'])
+    .toBe(`/** The head of index.html, in document order: what the route renders in <head>. */
+export const head = {
+  htmlAttributes: {
+    lang: 'en-GB',
+  },
+  bodyAttributes: {},
+  title: 'Fish & chips',
+  meta: [
+    {
+      charSet: 'utf-8',
+    },
+    {
+      name: 'description',
+      content: 'Fried.',
+    },
+  ],
+  links: [
+    {
+      rel: 'preconnect',
+      href: 'https://fonts.example',
+      crossOrigin: '',
+    },
+    {
+      rel: 'stylesheet',
+      href: 'https://fonts.example/css',
+    },
+    {
+      rel: 'preload',
+      as: 'image',
+      imageSrcSet: 'a.webp 1x',
+      imageSizes: '100vw',
+      media: '(min-width: 641px)',
+    },
+  ],
+  scripts: [
+    {
+      children: 'document.documentElement.toggleAttribute(\\'data-js\\', true)',
+    },
+    {
+      type: 'module',
+      src: '/orb.js',
+    },
+    {
+      type: 'module',
+      src: '/grain.js',
+    },
+  ],
+}
+`)
+  expect(files['effects.js']).toContain(
+    "document.querySelector('.nav').toggleAttribute('data-open')",
+  )
+})
+
+test('a class prefix: kept classes carry it in markup, structural CSS, effects and the external scripts that read them', () => {
+  const { files, report } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head>
+<style>
+.nav { padding: 8px }
+.nav > .dot { padding: 2px }
+.nav .dot:nth-child(2n + 1) { padding: 4px }
+.orb { padding: 1px }
+</style>
+<script type="module" src="/orb.js"></script>
+</head><body>
+<nav class="nav"><i class="dot"></i><b class="hint">by and now</b></nav>
+<script>
+// a hint, by default
+document.querySelector('.nav').hidden = false
+</script>
+</body></html>`,
+    readAsset: (href) =>
+      href === '/orb.js'
+        ? "el.className = 'orb'\ndocument.querySelector('.dot')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n"
+        : undefined,
+    classPrefix: 'hq-',
+  })
+  expect(files['nav.tsx']).toContain('hq-nav')
+  expect(files['nav.tsx']).toContain('hq-dot')
+  // Prose in a script is not a reference: the hint is styled by tokens alone.
+  expect(files['nav.tsx']).not.toMatch(/\bhint\b/)
+  expect(files['effects.js']).toContain("querySelector('.hq-nav')")
+  expect(files['effects.js']).toContain('// a hint, by default')
+  // The orb is the script's own class, styled by the script and the page's CSS
+  // alike: it keeps its name everywhere. A class in the markup takes the prefix.
+  expect(files['public/orb.js']).toBe(
+    "el.className = 'orb'\ndocument.querySelector('.hq-dot')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n",
+  )
+  // A kept class in text the import cannot read as a selector is listed.
+  expect(report.scripts.unrewritten).toContainEqual({
+    origin: '/orb.js',
+    line: 5,
+    reason:
+      '.dot is named in text the import cannot read as a selector; it keeps its old name there',
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/\.(nav|dot)\b/)
+})
+
+test('a long section is a component of components, each within the line budget', () => {
+  const rows = (n: number) =>
+    Array.from({ length: n }, (_, i) => `<p class="row">r${i}</p>`).join('\n')
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.row { padding: 2px } .col { padding: 4px }</style></head><body>
+<section class="long"><div class="col">${rows(60)}</div><div class="col">${rows(60)}</div><aside class="col">${rows(60)}</aside></section>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const source = files['long.tsx']!
+  const functions = source.split(/\n(?=(?:export )?function )/).slice(1)
+  expect(functions.length).toBeGreaterThan(1)
+  expect(functions[0]).toMatch(/^export function Long\(\)/)
+  for (const body of functions)
+    expect(body.trimEnd().split('\n').length).toBeLessThanOrEqual(110)
+  for (const body of functions.slice(1)) {
+    const name = /^function (\w+)\(\)/.exec(body)![1]!
+    expect(source).toContain(`<${name} />`)
+  }
+  expect(source.match(/<p /g)!.length).toBe(180)
+})
+
+test("an inline script's dynamic import of a served file stays a runtime load; the file is read and rewritten", () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.tab { padding: 8px } .tab.on { padding: 4px }</style></head><body>
+<nav><a class="tab">a</a></nav><script>import('/viewer.js').then((v) => v.mount())</script></body></html>`,
+    readAsset: (href) =>
+      href === '/viewer.js'
+        ? "document.querySelector('.tab').classList.add('on')\n"
+        : undefined,
+  })
+  expect(files['effects.js']).toContain(
+    "import(/* @vite-ignore */ new URL('/viewer.js', location.href).href).then((v) => v.mount())",
+  )
+  expect(files['public/viewer.js']).toBe(
+    "document.querySelector('.tab').toggleAttribute('data-on', true)\n",
+  )
+})
+
+test('effects run once per rendered page: a second mount of the same markup skips them', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.a { padding: 2px }</style></head><body>
+<section class="a"><p>x</p></section><script>globalThis.runs.push(1)</script></body></html>`,
+    readAsset: () => undefined,
+  })
+  const source = files['effects.js']!.replace(
+    'export function runEffects',
+    'function runEffects',
+  )
+  const runs: number[] = []
+  let rendered: object = {}
+  const runEffects = new Function(
+    'document',
+    'globalThis',
+    `${source}\nreturn runEffects`,
+  )(
+    {
+      querySelector: (selector: string) =>
+        selector === '[data-toned-import]' ? rendered : null,
+    },
+    { runs },
+  ) as () => void
+  runEffects()
+  runEffects()
+  expect(runs).toEqual([1])
+  rendered = {}
+  runEffects()
+  expect(runs).toEqual([1, 1])
+})
+
+test('the line budget counts tags as the formatter prints them, one attribute per line', () => {
+  const src = (i: number) =>
+    `/assets/product/ring/ring-dark-silver-${i}-1600.webp`
+  const imgs = (n: number) =>
+    Array.from(
+      { length: n },
+      (_, i) =>
+        `<img class="pic" src="${src(i)}" srcset="${src(i)} 800w, ${src(i)} 1600w" sizes="(min-width: 1280px) 1280px, 100vw" alt="Ring ${i}" loading="lazy">`,
+    ).join('\n')
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.pic { padding: 2px } .col { padding: 4px }</style></head><body>
+<section class="long"><div class="col">${imgs(20)}</div><div class="col">${imgs(20)}</div><aside class="col">${imgs(20)}</aside></section>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const printed = execFileSync(
+    fileURLToPath(new URL('../../../node_modules/.bin/oxfmt', import.meta.url)),
+    ['--stdin-filepath=long.tsx'],
+    { input: files['long.tsx']!, encoding: 'utf8' },
+  )
+  const functions = printed.split(/\n(?=(?:export )?function )/).slice(1)
+  expect(functions.length).toBeGreaterThan(1)
+  for (const body of functions)
+    expect(body.trimEnd().split('\n').length).toBeLessThanOrEqual(150)
+  expect(printed.match(/<img/g)!.length).toBe(60)
+})
+
+test('a read external script is rewritten like an inline one and served from public/', () => {
+  const { files, report } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head>
+<style>.tab { padding: 8px } .tab.on { padding: 4px }</style>
+<script type="module" src="/tabs.js"></script>
+<script src="/missing.js"></script>
+</head><body><nav><a class="tab">a</a><a class="tab on">b</a></nav></body></html>`,
+    readAsset: (href) =>
+      href === '/tabs.js'
+        ? "for (const t of document.querySelectorAll('.tab'))\n  t.onclick = () => {\n    document.querySelector('.tab.on').classList.remove('on')\n    t.classList.add('on')\n  }\n"
+        : undefined,
+  })
+  expect(files['public/tabs.js']).toBe(
+    "for (const t of document.querySelectorAll('.tab'))\n  t.onclick = () => {\n    document.querySelector('.tab[data-on]').toggleAttribute('data-on', false)\n    t.toggleAttribute('data-on', true)\n  }\n",
+  )
+  expect(report.scripts.unrewritten).toEqual([
+    { origin: '/missing.js', line: 0, reason: 'external script, not read' },
+  ])
+})
+
+test("a script's relative imports are read and rewritten as well", () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head>
+<style>.art { padding: 8px } .art.nogl { padding: 4px }</style>
+<script type="module" src="/fx/main.js"></script>
+</head><body><div class="art">a</div></body></html>`,
+    readAsset: (href) =>
+      ({
+        '/fx/main.js':
+          "import { mount } from './lib/mount.js'\nimport 'https://cdn.example/x.js'\nmount()\n",
+        '/fx/lib/mount.js':
+          "import './fallback.js'\nexport const mount = () => document.querySelector('.art').classList.add('nogl')\n",
+        '/fx/lib/fallback.js':
+          "document.querySelector('.art.nogl')?.remove()\n",
+      })[href],
+  })
+  expect(files['public/fx/main.js']).toBeUndefined()
+  expect(files['public/fx/lib/mount.js']).toBe(
+    "import './fallback.js'\nexport const mount = () => document.querySelector('.art').toggleAttribute('data-nogl', true)\n",
+  )
+  expect(files['public/fx/lib/fallback.js']).toBe(
+    "document.querySelector('.art[data-nogl]')?.remove()\n",
+  )
 })

@@ -36,6 +36,7 @@ import {
   specializePlatform,
   TRUE,
 } from './predicates.ts'
+import { hostPart, splitPseudoPart } from './pseudo-elements.ts'
 import { resolveToken } from './resolve.ts'
 import { logicalFields } from './values.ts'
 
@@ -261,6 +262,11 @@ export function compileRules(
     if (predicate === FALSE) return
     if (platform === 'native') refuseContextStates(predicate)
     for (const [part, style] of Object.entries(rule)) {
+      // A pseudo element is web-only: a native host has none to style.
+      if (splitPseudoPart(part)) {
+        if (platform === 'native') continue
+        requiredExtensions.add('$pseudoElements')
+      }
       const entries: readonly TokenOperation[] = style[TOKEN_OPERATIONS] ?? []
       for (const entry of entries) {
         if (entry.key === '$$type' || entry.key === '$kind') {
@@ -291,7 +297,7 @@ export function compileRules(
         >
         const rootKey =
           source &&
-          source !== part &&
+          source !== hostPart(part) &&
           state &&
           Object.hasOwn(layers[entry.layer] ?? {}, path[0]!)
         // A declared state answers through a relation only when the system
@@ -364,7 +370,8 @@ export function compileRules(
   )
   if (platform === 'web') validateGridDeclarations(prepared, extensions)
   if (system.id)
-    for (const part of normalized.elementSet) kinds[part] ??= 'view'
+    for (const part of normalized.elementSet)
+      if (!splitPseudoPart(part)) kinds[part] ??= 'view'
   // Override layers are authoritative even when legacy nested traversal was
   // deferred beyond a later unconditional occurrence by the spelling adapter.
   operations.sort((left, right) => left.origin.layer - right.origin.layer)
@@ -408,7 +415,11 @@ export function compileRules(
   const plan: CompiledPlan = Object.freeze({
     id,
     platform,
-    parts: Object.freeze([...normalized.elementSet]),
+    parts: Object.freeze(
+      [...normalized.elementSet].filter(
+        (part) => platform === 'web' || !splitPseudoPart(part),
+      ),
+    ),
     kinds: Object.freeze(kinds),
     requiredExtensions: Object.freeze([...requiredExtensions]),
     channelSources: Object.freeze(channelSources),
@@ -699,7 +710,8 @@ export function resolvePlan(
             facts,
             plan.platform,
             options.preserveConditions,
-            operation.origin.part,
+            // A pseudo element's states are its host's.
+            hostPart(operation.origin.part),
           )
     if (predicate === FALSE) continue
     const fields = resolveToken(

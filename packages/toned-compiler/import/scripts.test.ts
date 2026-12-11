@@ -1,6 +1,12 @@
 import { expect, test } from 'vitest'
 
-import { readDynamic, rewriteScript } from './scripts.ts'
+import {
+  readDynamic,
+  renameScriptClasses,
+  rewriteScript,
+  scriptClassReferences,
+  unplacedClassMentions,
+} from './scripts.ts'
 
 const source = `document.documentElement.classList.add('js')
 beats.forEach((el, i) => { el.classList.toggle('on', i === b) })
@@ -40,7 +46,6 @@ test('class toggles that match a state become data attributes; the rest is liste
   expect(out.rewritten).toBe(7)
   expect(out.unrewritten.map((u) => [u.line, u.reason])).toEqual([
     [16, 'class name is not a literal: card.classList.add(cls)'],
-    [18, 'className write: el.className ='],
   ])
 })
 
@@ -70,4 +75,117 @@ if (q.classList.contains('open')) shut()`,
   ])
   expect([...dynamic.stateClasses]).toEqual(['open'])
   expect([...(dynamic.built ?? [])]).toEqual(['.open'])
+})
+
+const reads = `// the menu closes when a person taps outside it, and by default
+const MEDIA = 'img.photo, video'
+const box = el.querySelector(':scope > .grain.box')
+el.className = 'orgs-orb ' + side
+g.className = box ? 'grain box' : 'grain'
+host.innerHTML = '<span class="ri-label big">' + text + '</span>'
+document.querySelectorAll(\`.card[data-k="\${k}"]\`)
+el.setAttribute('class', 'tick')
+if (el.classList.contains('ios')) el.classList.replace('on', 'was')
+const note = "a by and now"
+const file = '/assets/orb.js'
+const name = 'ring.glb'
+`
+
+test('class references: selector strings and class markup, not prose or comments', () => {
+  expect([...scriptClassReferences(reads)].sort()).toEqual([
+    'big',
+    'box',
+    'card',
+    'grain',
+    'ios',
+    'on',
+    'orgs-orb',
+    'photo',
+    'ri-label',
+    'tick',
+    'was',
+  ])
+})
+
+test('a prefix renames each reference where the script reads or writes it, and nothing else', () => {
+  expect(renameScriptClasses(reads, (name) => `hq-${name}`)).toBe(
+    `// the menu closes when a person taps outside it, and by default
+const MEDIA = 'img.hq-photo, video'
+const box = el.querySelector(':scope > .hq-grain.hq-box')
+el.className = 'hq-orgs-orb ' + side
+g.className = box ? 'hq-grain hq-box' : 'hq-grain'
+host.innerHTML = '<span class="hq-ri-label hq-big">' + text + '</span>'
+document.querySelectorAll(\`.hq-card[data-k="\${k}"]\`)
+el.setAttribute('class', 'hq-tick')
+if (el.classList.contains('hq-ios')) el.classList.replace('hq-on', 'hq-was')
+const note = "a by and now"
+const file = '/assets/orb.js'
+const name = 'ring.glb'
+`,
+  )
+})
+
+test('a class named where the import cannot tell a selector from text is listed', () => {
+  const code =
+    "const a = '.grain'\nconst css = `\n.hint { inset: 0 }\n.grain { opacity: .5 }`\nconst y = `${p.hint - m.grain}px`\n"
+  expect(unplacedClassMentions(code, new Set(['hint', 'grain']))).toEqual([
+    { line: 2, name: 'hint' },
+    { line: 3, name: 'grain' },
+  ])
+})
+
+test('a state class in a selector string is its data attribute', () => {
+  const result = rewriteScript(
+    "const d = $('.draw', halo), on = document.querySelectorAll('.tab.on > a, :not(.on)')\nconst t = 'on'\n",
+    new Set(['draw', 'on']),
+    0,
+  )
+  expect(result.code).toBe(
+    "const d = $('[data-draw]', halo), on = document.querySelectorAll('.tab[data-on] > a, :not([data-on])')\nconst t = 'on'\n",
+  )
+})
+
+test('a state class in markup a script builds is reported, not rewritten', () => {
+  const result = rewriteScript(
+    'box.innerHTML = \'<a class="tab on">x</a>\'\n',
+    new Set(['on']),
+    3,
+  )
+  expect(result.code).toBe('box.innerHTML = \'<a class="tab on">x</a>\'\n')
+  expect(result.unrewritten).toEqual([
+    {
+      line: 3,
+      reason:
+        'state class .on in markup the script builds; the stylesheet reads [data-on]',
+    },
+  ])
+})
+
+test("a class the script's own stylesheet reads stays a class in that script", () => {
+  const code =
+    "const css = `.label.on { opacity: 1 }`\nlab.classList.toggle('on', show)\nel.classList.add('ready')\n"
+  const result = rewriteScript(code, new Set(['on', 'ready']), 1)
+  expect(result.code).toBe(
+    "const css = `.label.on { opacity: 1 }`\nlab.classList.toggle('on', show)\nel.toggleAttribute('data-ready', true)\n",
+  )
+  expect(result.unrewritten).toEqual([
+    { line: 2, reason: "stays a class: the script's own stylesheet reads .on" },
+  ])
+})
+
+test('shader source is not a stylesheet: its swizzles name no class', () => {
+  const code =
+    'export const FS = /* glsl */ `\nint a = int(c.a * 255.0);\n`\nconst css = `.a { opacity: 0 }`\n'
+  expect(unplacedClassMentions(code, new Set(['a']))).toEqual([
+    { line: 3, name: 'a' },
+  ])
+})
+
+test('a className write is listed only when it can set a state', () => {
+  const code =
+    "c.className = 'orb'\ng.className = big ? 'grain box' : 'grain'\nn.className = 'tab on'\nm.className = 'tab ' + kind\n"
+  expect(rewriteScript(code, new Set(['on']), 1).unrewritten).toEqual([
+    { line: 3, reason: "className write: n.className = 'tab on'" },
+    { line: 4, reason: "className write: m.className = 'tab ' + kind" },
+  ])
 })

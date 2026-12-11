@@ -185,6 +185,8 @@ export type Outcome =
     }
   | { kind: 'raw'; reason: string }
   | { kind: 'structural'; reason: string }
+  /** Written into a brand definition (an animation's timing); no key. */
+  | { kind: 'carried'; reason: string }
 
 const T = DEFAULT_TOLERANCE
 
@@ -205,6 +207,16 @@ const BACKGROUNDS: Record<string, string> = {
   backgroundImage: 'bgImage',
 }
 const isImage = (value: string) => /gradient\(|url\(/.test(value)
+/** Background layer words: a position, size, repeat or attachment. */
+const LAYER =
+  /(^|\s)(center|top|bottom|left|right|contain|cover|no-repeat|repeat|repeat-x|repeat-y|space|round|fixed|scroll|local)(\s|$)|\//
+/**
+ * A value the site's background tokens name: an image or gradient, or a
+ * `background` shorthand that sets a layer's position, size or repeat.
+ */
+const isBackground = (property: string, value: string) =>
+  Boolean(BACKGROUNDS[property]) &&
+  (isImage(value) || (property === 'background' && LAYER.test(value)))
 /**
  * The site token a whole value a script drives extends, by property. Lengths
  * become sizes and transitions brand transitions instead.
@@ -585,9 +597,7 @@ export function buildVocabulary(
   let backgroundIndex = 0
   for (const [raw] of tally(
     uses.flatMap((use) =>
-      BACKGROUNDS[use.property] && isImage(use.value)
-        ? [squash(use.value)]
-        : [],
+      isBackground(use.property, use.value) ? [squash(use.value)] : [],
     ),
   ))
     backgrounds[`bg-${++backgroundIndex}`] = raw
@@ -705,7 +715,7 @@ export function buildVocabulary(
   for (const use of uses) {
     const name = DRIVEN(use.property)
     const value = squash(use.value)
-    if (!name || (BACKGROUNDS[use.property] && isImage(value))) continue
+    if (!name || isBackground(use.property, value)) continue
     const lacking = use.runtime?.length
       ? true
       : KEYWORDS[use.property]
@@ -941,7 +951,7 @@ export function classify(
       MARGIN[property] ||
       OFFSETS.has(property) ||
       property === 'inset'
-    const image = BACKGROUNDS[property] && isImage(value)
+    const image = isBackground(property, value)
     if (!lengths && !image && !FREE.has(property) && property !== 'transition')
       return {
         kind: 'raw',
@@ -956,7 +966,7 @@ export function classify(
   if (CSS_WIDE.test(value))
     return { kind: 'raw', reason: `CSS-wide keyword ${value} has no token` }
 
-  const background = BACKGROUNDS[property] && isImage(value)
+  const background = isBackground(property, value)
   if (background) {
     const name = Object.keys(vocab.backgrounds ?? {}).find(
       (key) => vocab.backgrounds![key] === value,

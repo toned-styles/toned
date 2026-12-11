@@ -3,7 +3,11 @@
  *
  * Flags: `--replace` overwrites an existing `--out`; `--root <dir>` resolves
  * absolute asset paths (`/css/site.css`); `--sketch-module <path>` is where
- * sketches import `defineSketch` from (default `../define.ts`).
+ * sketches import `defineSketch` from (default `../define.ts`); `--exact`
+ * keeps every value its own token; `--class-prefix <prefix>` names each kept
+ * class with the prefix, in the markup, the CSS and the scripts that read it.
+ * `--route <path>=<route>`, repeatable, sends links to an imported page's
+ * path to the route that serves it in the port.
  *
  * @module import/command
  */
@@ -28,13 +32,18 @@ export interface ImportArgs {
   sketchModule?: string
   /** Zero tolerance: every value keeps its own token, for a faithful port. */
   exact?: boolean
+  /** A prefix for the classes the port keeps, such as `hq-`. */
+  classPrefix?: string
+  /** Each imported page's path to the route that serves it in the port. */
+  routes?: Record<string, string>
 }
 
 export const IMPORT_USAGE =
-  'toned import <page.html> --system <module|none> --out <dir> [--replace] [--root <dir>] [--sketch-module <path>] [--exact]'
+  'toned import <page.html> --system <module|none> --out <dir> [--replace] [--root <dir>] [--sketch-module <path>] [--exact] [--class-prefix <prefix>] [--route <path>=<route>]...'
 
 export function parseImportArgs(args: string[]): ImportArgs {
   const flags: Record<string, string | true> = {}
+  const routes: Record<string, string> = {}
   const positional: string[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
@@ -44,7 +53,15 @@ export function parseImportArgs(args: string[]): ImportArgs {
     }
     const [name, inline] = arg.slice(2).split(/=(.*)/s)
     if (name === 'replace' || name === 'exact') flags[name] = true
-    else if (['system', 'out', 'root', 'sketch-module'].includes(name!)) {
+    else if (name === 'route') {
+      const value = inline ?? args[++i] ?? ''
+      const [path, route] = value.split(/=(.*)/s)
+      if (!path || !route)
+        throw new Error(`--route needs <path>=<route>; ${IMPORT_USAGE}`)
+      routes[path] = route
+    } else if (
+      ['system', 'out', 'root', 'sketch-module', 'class-prefix'].includes(name!)
+    ) {
       const value = inline ?? args[++i]
       if (!value) throw new Error(`--${name} needs a value; ${IMPORT_USAGE}`)
       flags[name!] = value
@@ -62,6 +79,10 @@ export function parseImportArgs(args: string[]): ImportArgs {
     ...(typeof flags['sketch-module'] === 'string'
       ? { sketchModule: flags['sketch-module'] }
       : {}),
+    ...(typeof flags['class-prefix'] === 'string'
+      ? { classPrefix: flags['class-prefix'] }
+      : {}),
+    ...(Object.keys(routes).length ? { routes } : {}),
   }
 }
 
@@ -99,9 +120,13 @@ export async function runImport(args: ImportArgs): Promise<ImportResult> {
     ...(system ? { system } : {}),
     ...(args.sketchModule ? { sketchModule: args.sketchModule } : {}),
     ...(args.exact ? { exact: true } : {}),
+    ...(args.classPrefix ? { classPrefix: args.classPrefix } : {}),
+    ...(args.routes ? { routes: args.routes } : {}),
   })
-  mkdirSync(out, { recursive: true })
-  for (const [name, text] of Object.entries(result.files))
+  for (const [name, text] of Object.entries(result.files)) {
+    // A rewritten external script keeps its path: `public/orgs/orb.js`.
+    mkdirSync(dirname(join(out, name)), { recursive: true })
     writeFileSync(join(out, name), text)
+  }
   return result
 }

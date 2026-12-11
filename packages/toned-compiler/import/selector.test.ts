@@ -67,7 +67,7 @@ test('pseudo-classes, state classes and dynamic attributes on the subject become
   })
   expect(plan('.item:nth-child(2)::after')).toMatchObject({
     match: '.item',
-    conditions: [':nth-child(2)'],
+    conditions: [':nth-child-2'],
     pseudoElement: '::after',
   })
   expect(plan('a[href="#how"]')).toMatchObject({
@@ -76,7 +76,8 @@ test('pseudo-classes, state classes and dynamic attributes on the subject become
   })
   expect(plan('.x:not(.on)')).toMatchObject({
     match: '.x',
-    conditions: [':not([data-on])'],
+    conditions: [':not-data-on'],
+    states: { 'not-data-on': ':not([data-on])' },
   })
 })
 
@@ -103,7 +104,7 @@ test('descendant state selectors become parent conditions', () => {
 test('a child with no class of its own is each child the parent holds, under its conditions', () => {
   expect(plan('.copy > :nth-child(2)')).toMatchObject({
     match: '.copy > *',
-    conditions: [':nth-child(2)'],
+    conditions: [':nth-child-2'],
   })
   expect(plan('.copy > *')).toMatchObject({
     match: '.copy > *',
@@ -210,7 +211,8 @@ test('a :not() of static markup is the markup to decide', () => {
   // A :not() of a state stays a condition.
   expect(plan('.x:not(.on)')).toMatchObject({
     match: '.x',
-    conditions: [':not([data-on])'],
+    conditions: [':not-data-on'],
+    states: { 'not-data-on': ':not([data-on])' },
   })
 })
 
@@ -287,4 +289,29 @@ test('a list inside :is() or :where() is one selector per branch', () => {
   // A branch that cannot sit in place keeps the selector whole.
   expect(texts('.x:is(.a b)')).toEqual(['.x:is(.a b)'])
   expect(texts('.x:is(div)')).toEqual(['.x:is(div)'])
+})
+
+test('a pseudo-class the core does not build in is a state the brand declares, named after its selector', () => {
+  expect(plan('.dot:first-child')).toMatchObject({
+    match: '.dot',
+    conditions: [':first-child'],
+    states: { 'first-child': ':first-child' },
+  })
+  expect(plan('.copy > :nth-child(2)')).toMatchObject({
+    conditions: [':nth-child-2'],
+    states: { 'nth-child-2': ':nth-child(2)' },
+  })
+  expect(plan('.field:disabled')).toMatchObject({
+    conditions: [':disabled'],
+    states: { disabled: ':disabled' },
+  })
+  expect(plan('.x:not(:first-child)')).toMatchObject({
+    conditions: [':not-first-child'],
+    states: { 'not-first-child': ':not(:first-child)' },
+  })
+  // The built-in pseudo-classes stay as they are, with nothing declared.
+  expect(plan('.btn:focus-visible')).toMatchObject({
+    conditions: [':focus-visible'],
+    states: {},
+  })
 })

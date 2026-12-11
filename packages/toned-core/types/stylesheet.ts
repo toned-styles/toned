@@ -35,8 +35,16 @@ declare const CROSS_PART: unique symbol
 declare const CROSS_ELEMENT: unique symbol
 export type DefaultSystemKind = { readonly [DEFAULT_KIND]: 'view' }
 
+import type { StyleBridgeCheck, ValidateBridge } from './bridges.ts'
 import type { ComposableParts } from './composition.ts'
 import type { Config, Platform } from './config.ts'
+import type {
+  ContextInCondition,
+  ContextMarker,
+  DeclaredContexts,
+  ValidateContextMarker,
+  WithinKey,
+} from './contexts.ts'
 import type {
   ElementKeyError,
   FirstBadAtom,
@@ -62,14 +70,6 @@ import type {
   TokenStyle,
   TokenStyleDeclaration,
 } from './tokens.ts'
-import type { StyleBridgeCheck, ValidateBridge } from './bridges.ts'
-import type {
-  ContextInCondition,
-  ContextMarker,
-  DeclaredContexts,
-  ValidateContextMarker,
-  WithinKey,
-} from './contexts.ts'
 import type { StyleVariablesCheck } from './variables.ts'
 import type { ValidVariantKey } from './variant-keys.ts'
 
@@ -252,6 +252,10 @@ export interface ResolvedTokenStyle<S extends TokenStyleDeclaration> {
  * }
  * ```
  */
+/** The pseudo element keys a part takes; `PSEUDO_ELEMENTS` in
+ *  core/pseudo-elements.ts lists the same keys at runtime. */
+export type PseudoElementKey = '::before' | '::after'
+
 export type ElementStyleNew<
   S extends TokenStyleDeclaration,
   AvailablePseudo extends string = Pseudo | InferStatePseudos<S>,
@@ -283,9 +287,23 @@ export type ElementStyleNew<
     ? // `string & {}` keeps the declared markers as completions while an
       // undeclared one reaches the validation, whose TonedError names them.
       | ContextMarker<S>
-        | (string & {})
-        | readonly (ContextMarker<S> | (string & {}))[]
+      | (string & {})
+      | readonly (ContextMarker<S> | (string & {}))[]
     : ContextInCondition
+} & {
+  /**
+   * The part's `::before` / `::after` pseudo element: token fields under the
+   * part's own conditions. Web only; native drops the block.
+   */
+  [P in PseudoElementKey]?: ElementStyleNew<
+    S,
+    AvailablePseudo,
+    AvailableBreakpoints,
+    ET,
+    Host,
+    Parts,
+    false
+  >
 } & {
   /** Inside the nearest provider of a declared context (system/contexts.ts). */
   [K in WithinKey<S, Host>]?: ElementStyleNew<
@@ -733,53 +751,53 @@ export type ValidateDeclaration<
         : K extends '$context'
           ? ValidateContextMarker<Input[K], Shape[K], S>
           : [
-            K extends '$style' | `$named$_${string}`
-              ? false
-              : K extends `$${string}`
-                ? true
-                : false,
-          ] extends [true]
-        ? // A `$` member is a VALUE (`$webRules: webRules(…)`, a `$grid`
-          // definition, `$compose`), never nested rules — only `$style` (and
-          // a variant's named fragments, which are rules) are walked.
-          // Descending into a constructed value would re-walk its whole type
-          // (csstype's ~800 properties for every `$webRules`) per sheet.
-          Light extends true
-          ? unknown
-          : ValidLeaf<Input[K], Shape[K]>
-        : K extends '$style'
-          ? ValidateStyle<Input[K], Shape[K], S, Parts, Local, Light, Root>
-          : Light extends true
-            ? Input[K] extends object
-              ? Input[K] extends readonly unknown[]
-                ? unknown
-                : NonNullable<Shape[K]> extends object
-                  ? ValidateDeclaration<
-                      Input[K],
-                      NonNullable<Shape[K]>,
-                      S,
-                      Parts,
-                      K extends Parts ? true : Local,
-                      Light,
-                      Root
-                    >
+                K extends '$style' | `$named$_${string}`
+                  ? false
+                  : K extends `$${string}`
+                    ? true
+                    : false,
+              ] extends [true]
+            ? // A `$` member is a VALUE (`$webRules: webRules(…)`, a `$grid`
+              // definition, `$compose`), never nested rules — only `$style` (and
+              // a variant's named fragments, which are rules) are walked.
+              // Descending into a constructed value would re-walk its whole type
+              // (csstype's ~800 properties for every `$webRules`) per sheet.
+              Light extends true
+              ? unknown
+              : ValidLeaf<Input[K], Shape[K]>
+            : K extends '$style'
+              ? ValidateStyle<Input[K], Shape[K], S, Parts, Local, Light, Root>
+              : Light extends true
+                ? Input[K] extends object
+                  ? Input[K] extends readonly unknown[]
+                    ? unknown
+                    : NonNullable<Shape[K]> extends object
+                      ? ValidateDeclaration<
+                          Input[K],
+                          NonNullable<Shape[K]>,
+                          S,
+                          Parts,
+                          K extends Parts ? true : Local,
+                          Light,
+                          Root
+                        >
+                      : unknown
                   : unknown
-              : unknown
-            : Input[K] extends readonly unknown[]
-              ? ValidLeaf<Input[K], Shape[K]>
-              : Input[K] extends object
-                ? NonNullable<Shape[K]> extends object
-                  ? ValidateDeclaration<
-                      Input[K],
-                      NonNullable<Shape[K]>,
-                      S,
-                      Parts,
-                      K extends Parts ? true : Local,
-                      Light,
-                      Root
-                    >
-                  : ValidLeaf<Input[K], Shape[K]>
-                : ValidLeaf<Input[K], Shape[K]>
+                : Input[K] extends readonly unknown[]
+                  ? ValidLeaf<Input[K], Shape[K]>
+                  : Input[K] extends object
+                    ? NonNullable<Shape[K]> extends object
+                      ? ValidateDeclaration<
+                          Input[K],
+                          NonNullable<Shape[K]>,
+                          S,
+                          Parts,
+                          K extends Parts ? true : Local,
+                          Light,
+                          Root
+                        >
+                      : ValidLeaf<Input[K], Shape[K]>
+                    : ValidLeaf<Input[K], Shape[K]>
     : ValidateSpecial<Input, Shape, S, Parts, Local, K, false, Root>
 } & StaticConditionCheck<Input, S> &
   PlatformAliasCheck<Input>
@@ -846,78 +864,63 @@ type ValidateSpecial<
    */
   Light extends boolean = false,
   Root = unknown,
-> = K extends QueryKey
-  ? ValidQueryKey<K, S, Parts, Local> extends true
-    ? K extends ShapeKeys<Shape>
-      ? ValidateDeclaration<
-          Input[K],
-          NonNullable<Shape[K]>,
-          S,
-          Parts,
-          K extends Parts ? true : Local,
-          Light,
-          Root
-        >
-      : RejectedKey<K, Shape, S, Parts>
-    : QueryKeyError<S, Parts, Local>
-  : K extends ConditionExprKey
-    ? [ConditionExprError<K, S>] extends [never]
+> = K extends PseudoElementKey
+  ? K extends ShapeKeys<Shape>
+    ? ValidateDeclaration<
+        Input[K],
+        NonNullable<Shape[K]>,
+        S,
+        Parts,
+        Local,
+        Light,
+        Root
+      >
+    : RejectedKey<K, Shape, S, Parts>
+  : K extends QueryKey
+    ? ValidQueryKey<K, S, Parts, Local> extends true
       ? K extends ShapeKeys<Shape>
         ? ValidateDeclaration<
             Input[K],
             NonNullable<Shape[K]>,
             S,
             Parts,
-            Local,
+            K extends Parts ? true : Local,
             Light,
             Root
           >
         : RejectedKey<K, Shape, S, Parts>
-      : ConditionExprError<K, S>
-    : [
-          typeof CROSS_ELEMENT extends ShapeKeys<Shape> ? true : false,
-          IsCrossElementKey<K, Parts, S>,
-        ] extends [true, true]
-      ? ValidateDeclaration<
-          Input[K],
-          NonNullable<Shape[typeof CROSS_ELEMENT & ShapeKeys<Shape>]>,
-          S,
-          Parts,
-          Local,
-          false,
-          Root
-        >
-      : // Peeled with `infer`, never as `${Parts}${Pseudo}`: building that union
-        // per written key would make each sheet cost parts × pseudos again.
-        K extends `${infer _Part extends Parts}:${infer Rest}`
-        ? `:${Rest}` extends Pseudo | InferStatePseudos<S>
-          ? K extends ShapeKeys<Shape>
-            ? ValidateDeclaration<
-                Input[K],
-                NonNullable<Shape[K]>,
-                S,
-                Parts,
-                K extends Parts ? true : Local,
-                false,
-                Root
-              >
-            : typeof CROSS_PART extends ShapeKeys<Shape>
-              ? ValidateDeclaration<
-                  Input[K],
-                  NonNullable<Shape[typeof CROSS_PART]>,
-                  S,
-                  never,
-                  Local,
-                  false,
-                  Root
-                >
-              : RejectedKey<K, Shape, S, Parts>
+      : QueryKeyError<S, Parts, Local>
+    : K extends ConditionExprKey
+      ? [ConditionExprError<K, S>] extends [never]
+        ? K extends ShapeKeys<Shape>
+          ? ValidateDeclaration<
+              Input[K],
+              NonNullable<Shape[K]>,
+              S,
+              Parts,
+              Local,
+              Light,
+              Root
+            >
           : RejectedKey<K, Shape, S, Parts>
-        : K extends `:${string}:${string}`
-          ? ValidCompound<
-              K,
-              Pseudo | InferStatePseudos<S> | InferStateChannels<S>
-            > extends true
+        : ConditionExprError<K, S>
+      : [
+            typeof CROSS_ELEMENT extends ShapeKeys<Shape> ? true : false,
+            IsCrossElementKey<K, Parts, S>,
+          ] extends [true, true]
+        ? ValidateDeclaration<
+            Input[K],
+            NonNullable<Shape[typeof CROSS_ELEMENT & ShapeKeys<Shape>]>,
+            S,
+            Parts,
+            Local,
+            false,
+            Root
+          >
+        : // Peeled with `infer`, never as `${Parts}${Pseudo}`: building that union
+          // per written key would make each sheet cost parts × pseudos again.
+          K extends `${infer _Part extends Parts}:${infer Rest}`
+          ? `:${Rest}` extends Pseudo | InferStatePseudos<S>
             ? K extends ShapeKeys<Shape>
               ? ValidateDeclaration<
                   Input[K],
@@ -925,14 +928,41 @@ type ValidateSpecial<
                   S,
                   Parts,
                   K extends Parts ? true : Local,
-                  Light,
+                  false,
                   Root
                 >
-              : RejectedKey<K, Shape, S, Parts>
+              : typeof CROSS_PART extends ShapeKeys<Shape>
+                ? ValidateDeclaration<
+                    Input[K],
+                    NonNullable<Shape[typeof CROSS_PART]>,
+                    S,
+                    never,
+                    Local,
+                    false,
+                    Root
+                  >
+                : RejectedKey<K, Shape, S, Parts>
             : RejectedKey<K, Shape, S, Parts>
-          : [ChannelNotDeclared<K, S>] extends [never]
-            ? RejectedKey<K, Shape, S, Parts>
-            : ChannelNotDeclared<K, S>
+          : K extends `:${string}:${string}`
+            ? ValidCompound<
+                K,
+                Pseudo | InferStatePseudos<S> | InferStateChannels<S>
+              > extends true
+              ? K extends ShapeKeys<Shape>
+                ? ValidateDeclaration<
+                    Input[K],
+                    NonNullable<Shape[K]>,
+                    S,
+                    Parts,
+                    K extends Parts ? true : Local,
+                    Light,
+                    Root
+                  >
+                : RejectedKey<K, Shape, S, Parts>
+              : RejectedKey<K, Shape, S, Parts>
+            : [ChannelNotDeclared<K, S>] extends [never]
+              ? RejectedKey<K, Shape, S, Parts>
+              : ChannelNotDeclared<K, S>
 
 /** The condition-expression key shapes (`'@md&!lg'`), whose atoms are
  *  checked against the declared conditions. */

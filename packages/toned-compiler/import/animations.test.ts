@@ -187,17 +187,16 @@ test('animation longhands join the animation that plays on the same elements: a 
     prop: 'animation',
     token: 'zoom',
   })
-  // The grouped longhands are carried by the animation they shape; .b's
-  // shorthand comes later and sets its own, and .c plays none.
+  // The grouped longhands are carried by the animation they shape, and
+  // write no key: .e, which plays nothing, does not start playing zoom.
+  // .b's shorthand comes later and sets its own, and .c plays none.
   expect(outcome('.a, .b, .c, .e', 'animation-timeline')).toEqual({
-    kind: 'token',
-    prop: 'animation',
-    token: 'zoom',
+    kind: 'carried',
+    reason: 'carried by the brand animation zoom',
   })
   expect(outcome('.b', 'animation-timeline')).toEqual({
-    kind: 'token',
-    prop: 'animation',
-    token: 'dim',
+    kind: 'carried',
+    reason: 'carried by the brand animation dim',
   })
   expect(outcome('.b', 'animation')).toEqual({
     kind: 'token',
@@ -233,4 +232,61 @@ test('a keyframe declaration is carried by the brand animations its keyframes be
     token: 'rise rise-2',
   })
   expect(frame('1turn')).toBeUndefined()
+})
+
+test('a bare animation-name keeps the timing an earlier shorthand gave the same element, and a longhand the animations carry emits nothing', () => {
+  const { rules, declarations } = parseStylesheet(
+    `
+    @keyframes rise { from { translate: 0 .35em } }
+    @keyframes sharp { from { opacity: 0 } }
+    @keyframes soft { from { opacity: 0 } 45% { opacity: .9 } to { opacity: 0 } }
+    .say > span, .say > span > span { animation: rise linear both; animation-timeline: scroll(root) }
+    .say > span > span { animation-name: sharp }
+    .say > span > span + span { animation-name: soft }
+  `,
+    { origin: 'style:0', line: 1 },
+  )
+  const uses: Use[] = declarations.map((d) => ({
+    id: d.id,
+    property: d.property.replace(/-(\w)/g, (_, c: string) => c.toUpperCase()),
+    value: d.value,
+    rule: d.ruleId,
+  }))
+  // The outer span, the inner spans, and the second inner span.
+  const matches: Record<string, string[]> = {
+    '.say > span, .say > span > span': ['outer', 'inner', 'second'],
+    '.say > span > span': ['inner', 'second'],
+    '.say > span > span + span': ['second'],
+  }
+  const selectorOf = new Map(rules.map((r) => [r.id, r.selector]))
+  const result = brandAnimations({
+    rules,
+    uses,
+    valueOf: (d) => d.value,
+    elementsOf: (rule) => new Set(matches[selectorOf.get(rule) ?? ''] ?? []),
+  })
+  for (const name of ['rise', 'sharp', 'soft'])
+    expect(result.animations[name]).toMatchObject({
+      easing: 'linear',
+      fillMode: 'both',
+      timeline: 'scroll(root)',
+    })
+  const outcome = (selector: string, property: string) =>
+    result.outcomes.get(
+      declarations.find(
+        (d) => d.selector === selector && d.property === property,
+      )!.id,
+    )
+  expect(outcome('.say > span > span', 'animation-name')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'sharp',
+  })
+  // Every animation that plays where the timeline applies carries it.
+  expect(
+    outcome('.say > span, .say > span > span', 'animation-timeline'),
+  ).toEqual({
+    kind: 'carried',
+    reason: 'carried by the brand animations rise, sharp, soft',
+  })
 })

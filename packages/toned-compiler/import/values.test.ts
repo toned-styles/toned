@@ -2,6 +2,8 @@ import { expect, test } from 'vitest'
 
 import {
   camel,
+  colorVariables,
+  isColorValue,
   measureClamp,
   measureColor,
   measureShadow,
@@ -74,4 +76,25 @@ test('property names to camelCase', () => {
   expect(camel('background-color')).toBe('backgroundColor')
   expect(camel('-webkit-backdrop-filter')).toBe('WebkitBackdropFilter')
   expect(camel('--x-y')).toBe('--x-y')
+})
+
+test('a variable the page only ever assigns colours is a colour, and so is a value built from them', () => {
+  const assigned = new Map([
+    ['--bg', ['#F6ECE7', 'var(--blush)', 'rgba(0,0,0,.5)']],
+    ['--tint', ['var(--bg)']],
+    ['--tex', ['url(grain.png)']],
+    ['--mixed', ['#fff', 'var(--tex)']],
+  ])
+  const colors = colorVariables(assigned, new Map([['--blush', '#E8C9BC']]))
+  expect([...colors].sort()).toEqual(['--bg', '--tint'])
+  expect(isColorValue('var(--bg, #fff)', colors)).toBe(true)
+  expect(isColorValue('var(--tint, var(--bg))', colors)).toBe(true)
+  expect(isColorValue('color-mix(in oklab, #fff, var(--bg) 40%)', colors)).toBe(
+    true,
+  )
+  expect(isColorValue('transparent', colors)).toBe(true)
+  expect(isColorValue('var(--tex)', colors)).toBe(false)
+  expect(isColorValue('var(--mixed, #fff)', colors)).toBe(false)
+  expect(isColorValue('var(--bg, url(a.png))', colors)).toBe(false)
+  expect(isColorValue('var(--bg) url(a.png)', colors)).toBe(false)
 })

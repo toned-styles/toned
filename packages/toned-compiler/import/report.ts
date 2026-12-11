@@ -52,6 +52,8 @@ export interface Report {
     token: number
     raw: number
     structural: number
+    /** Declarations a brand definition carries, such as an animation's timing. */
+    carried: number
   }
   vocabulary: Record<keyof Vocabulary, number>
   targets: typeof TARGETS

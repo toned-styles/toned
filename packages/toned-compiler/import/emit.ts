@@ -5,9 +5,16 @@
  * @module import/emit
  */
 import type { SourceDeclaration, SourceRule } from './css.ts'
-import { attr, classes, type HtmlElement, type HtmlNode } from './html.ts'
+import {
+  attr,
+  classes,
+  type HtmlElement,
+  type HtmlNode,
+  type Page,
+} from './html.ts'
 import { parseSelectorList, stateName, type Dynamic } from './selector.ts'
 import { structuralSelector, type SketchSection } from './structure.ts'
+import type { TokenRules } from './tokens.ts'
 import type { Vocabulary } from './vocabulary.ts'
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
@@ -22,8 +29,16 @@ export function literal(value: unknown, indent = ''): string {
   if (typeof value === 'string') return quote(value)
   if (typeof value === 'number' || typeof value === 'boolean')
     return String(value)
-  if (Array.isArray(value))
-    return `[${value.map((item) => literal(item, indent)).join(', ')}]`
+  if (Array.isArray(value)) {
+    // A list of records reads one record to a line.
+    if (!value.some((item) => item && typeof item === 'object'))
+      return `[${value.map((item) => literal(item, indent)).join(', ')}]`
+    if (!value.length) return '[]'
+    const inner = `${indent}  `
+    return `[\n${value
+      .map((item) => `${inner}${literal(item, inner)},`)
+      .join('\n')}\n${indent}]`
+  }
   if (value && typeof value === 'object') {
     const entries = Object.entries(value)
     if (!entries.length) return '{}'
@@ -47,6 +62,9 @@ const REACT_NAMES: Record<string, string> = {
   rowspan: 'rowSpan',
   crossorigin: 'crossOrigin',
   srcset: 'srcSet',
+  imagesrcset: 'imageSrcSet',
+  imagesizes: 'imageSizes',
+  charset: 'charSet',
   autocomplete: 'autoComplete',
   autoplay: 'autoPlay',
   autofocus: 'autoFocus',
@@ -157,6 +175,8 @@ const attributeValue = (value: string) =>
 export interface MarkupOptions {
   /** Class names that structural CSS or a script still reads. */
   keptClasses: ReadonlySet<string>
+  /** A kept class's name in the port: the import's class prefix applied. */
+  className?: (name: string) => string
   stateClasses: ReadonlySet<string>
   /** Collects what the markup drops: inline handlers, external scripts. */
   dropped: { line: number; reason: string }[]
@@ -166,8 +186,14 @@ export interface MarkupOptions {
 export function sectionJsx(
   section: SketchSection,
   options: MarkupOptions,
+  /** The element to render, the section's root unless a component's own. */
+  root: HtmlElement = section.root,
+  /** Elements rendered by their own component: the name to render instead. */
+  extracted: ReadonlyMap<HtmlElement, string> = new Map(),
 ): string {
   const element = (node: HtmlElement, indent: string): string => {
+    const component = node === root ? undefined : extracted.get(node)
+    if (component) return `${indent}<${component} />`
     if (node.tag === 'script') {
       if (attr(node, 'src'))
         options.dropped.push({
@@ -180,7 +206,9 @@ export function sectionJsx(
     const part = section.partOf.get(node)
     const props: string[] = []
     if (part) props.push(`{...s.${part}}`)
-    const kept = classes(node).filter((name) => options.keptClasses.has(name))
+    const kept = classes(node)
+      .filter((name) => options.keptClasses.has(name))
+      .map((name) => options.className?.(name) ?? name)
     if (kept.length)
       props.push(
         part
@@ -259,7 +287,7 @@ export function sectionJsx(
     return lines
   }
 
-  return element(section.root, '    ')
+  return element(root, '    ')
 }
 
 /** Text as a JSX child: plain when it can be, a string expression otherwise. */
@@ -314,6 +342,281 @@ export function sketchSource(
   ].join('\n')
 }
 
+/** A section's component name: `sec-2` is `Sec2`. */
+export const componentName = (section: string) =>
+  section
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join('')
+    .replace(/^(?=\d)/, 'S')
+
+/** A section's stylesheet name: `sec-2` is `sec2Styles`. */
+export const stylesName = (section: string) => {
+  const name = componentName(section)
+  return `${name[0]!.toLowerCase()}${name.slice(1)}Styles`
+}
+
+/** One section's `*.styles.ts`: its parts as a brand stylesheet of tokens. */
+export function stylesSource(
+  section: SketchSection,
+  tokens: TokenRules | Record<string, TokenRules>,
+  brandModule = './brand.ts',
+): string {
+  return [
+    `import { brand } from ${quote(brandModule)}`,
+    '',
+    `export const ${stylesName(section.name)} = brand.stylesheet(${literal(tokens)})`,
+    '',
+  ].join('\n')
+}
+
+/** One section's component: the sketch's markup, spreading its stylesheet. */
+export function componentSource(
+  section: SketchSection,
+  options: MarkupOptions,
+): string {
+  const styles = stylesName(section.name)
+  const main = componentName(section.name)
+  const extracted = componentsOf(section, options, main)
+  const roots = [section.root, ...extracted.keys()]
+  const component = (root: HtmlElement) => [
+    `${root === section.root ? 'export ' : ''}function ${extracted.get(root) ?? main}() {`,
+    `  const s = useStyles(${styles})`,
+    '  return (',
+    sectionJsx(section, options, root, extracted),
+    '  )',
+    '}',
+  ]
+  return [
+    "import { useStyles } from '@toned/react'",
+    '',
+    `import { ${styles} } from ${quote(`./${section.name}.styles.ts`)}`,
+    '',
+    roots.map((root) => component(root).join('\n')).join('\n\n'),
+    '',
+  ].join('\n')
+}
+
+/** JSX lines one component renders, as the formatter prints them. */
+export const COMPONENT_LINES = 100
+
+/** The formatter's line width. */
+const PRINT_WIDTH = 100
+
+/**
+ * The lines one emitted JSX line takes once formatted: a tag wider than the
+ * print width breaks one attribute per line, between its opening and closing
+ * lines, and text wraps at the width.
+ */
+export function printedLines(line: string): number {
+  if (line.length <= PRINT_WIDTH) return 1
+  const tag = /^\s*<([A-Za-z][\w.]*)/.exec(line)
+  if (!tag) return Math.ceil(line.length / PRINT_WIDTH)
+  let attributes = 0
+  let depth = 0
+  let quote = ''
+  let inWord = false
+  let i = tag[0].length
+  for (; i < line.length; i++) {
+    const c = line[i]!
+    if (quote) {
+      if (c === quote) quote = ''
+      continue
+    }
+    if (depth > 0) {
+      if (c === '{') depth++
+      else if (c === '}') depth--
+      else if (c === '"' || c === "'" || c === '`') quote = c
+      continue
+    }
+    if (c === '>' || (c === '/' && line[i + 1] === '>')) break
+    if (c === '"' || c === "'") quote = c
+    else if (c === '{') {
+      depth++
+      if (!inWord) attributes++
+      inWord = true
+    } else if (/\s/.test(c)) inWord = false
+    else if (!inWord) {
+      attributes++
+      inWord = true
+    }
+  }
+  const rest = line.slice(i).replace(/^\/?>/, '')
+  return attributes + 2 + (rest.trim() ? 2 : 0)
+}
+
+/**
+ * The parts of a long section that become components of their own, in
+ * document order: while a component renders more than `COMPONENT_LINES`, its
+ * largest subtree that fits the budget moves into a component, named for its
+ * part, so each stays readable and the page keeps its exact markup.
+ */
+function componentsOf(
+  section: SketchSection,
+  options: MarkupOptions,
+  main: string,
+): Map<HtmlElement, string> {
+  const extracted = new Map<HtmlElement, string>()
+  const names = new Set([main])
+  const size = (root: HtmlElement) =>
+    sectionJsx(section, options, root, extracted)
+      .split('\n')
+      .reduce((sum, line) => sum + printedLines(line), 0)
+  const below = (root: HtmlElement): HtmlElement[] =>
+    root.children.flatMap((child) =>
+      child.type !== 'element' || child.tag === 'script' || extracted.has(child)
+        ? []
+        : [child, ...below(child)],
+    )
+  const name = (node: HtmlElement) => {
+    const part = section.partOf.get(node)
+    const base = part
+      ? part.startsWith(main)
+        ? part
+        : `${main}${part}`
+      : `${main}${componentName(node.tag)}`
+    let unique = base
+    for (let n = 2; names.has(unique); n++) unique = `${base}${n}`
+    names.add(unique)
+    return unique
+  }
+  const fit = (root: HtmlElement) => {
+    while (size(root) > COMPONENT_LINES) {
+      let best: { node: HtmlElement; lines: number } | undefined
+      for (const node of below(root)) {
+        const lines = size(node)
+        if (
+          lines <= COMPONENT_LINES &&
+          lines > 1 &&
+          (!best || lines > best.lines)
+        )
+          best = { node, lines }
+      }
+      if (!best) return
+      extracted.set(best.node, name(best.node))
+    }
+  }
+  fit(section.root)
+  // Document order: a component's own components follow it.
+  const order = [...walkElements(section.root)].filter((node) =>
+    extracted.has(node),
+  )
+  return new Map(order.map((node) => [node, extracted.get(node)!]))
+}
+
+function* walkElements(node: HtmlElement): Generator<HtmlElement> {
+  yield node
+  for (const child of node.children)
+    if (child.type === 'element') yield* walkElements(child)
+}
+
+/** An element's attributes as React props, `class` and `style` aside. */
+const reactProps = (node: HtmlElement): Record<string, string> =>
+  Object.fromEntries(
+    node.attrs
+      .filter(([name]) => name !== 'class' && name !== 'style')
+      .map(([name, value]) => [reactName(name, node.tag), value]),
+  )
+
+const textOf = (node: HtmlElement) =>
+  node.children
+    .map((child) => (child.type === 'text' ? child.value : ''))
+    .join('')
+
+/**
+ * The page: its sections in body order, under the page's own `<main>`. A
+ * body-level element that is neither a section nor `<main>` is a script,
+ * style or template the route carries, so it is not repeated here.
+ */
+export function pageSource(
+  sections: { name: string; element: HtmlElement }[],
+  body: HtmlElement | undefined,
+): string {
+  const names = new Map(
+    sections.map((section) => [section.element, componentName(section.name)]),
+  )
+  const lines = (node: HtmlElement, indent: string): string[] =>
+    node.children.flatMap((child) => {
+      if (child.type !== 'element') return []
+      const name = names.get(child)
+      if (name) return [`${indent}<${name} />`]
+      if (child.tag !== 'main') return []
+      const attributes = Object.entries(reactProps(child))
+        .map(([prop, value]) => ` ${prop}=${attributeValue(value)}`)
+        .join('')
+      return [
+        `${indent}<main${attributes}>`,
+        ...lines(child, `${indent}  `),
+        `${indent}</main>`,
+      ]
+    })
+  const used = [...names.values()].sort()
+  return [
+    ...used.map(
+      (name) =>
+        `import { ${name} } from ${quote(`./${sections.find((s) => componentName(s.name) === name)!.name}.tsx`)}`,
+    ),
+    '',
+    'export function Page() {',
+    '  return (',
+    '    <>',
+    ...(body ? lines(body, '      ') : []),
+    '    </>',
+    '  )',
+    '}',
+    '',
+  ].join('\n')
+}
+
+/**
+ * The page's head as data, in the shape a router's head takes: the title,
+ * meta and links in document order, and the scripts. An inline head script
+ * runs before first paint, so it stays a head script, rewritten like the
+ * effects; an external script keeps its place in the list. A stylesheet the
+ * import read is left out: its rules are the brand and the structural CSS.
+ */
+export function headSource(
+  pageName: string,
+  page: Page,
+  imported: (href: string) => boolean,
+  inlineHead: ReadonlyMap<number, string>,
+): string {
+  const head = {
+    htmlAttributes: reactProps(page.root),
+    bodyAttributes: page.body ? reactProps(page.body) : {},
+    title: '',
+    meta: [] as Record<string, string>[],
+    links: [] as Record<string, string>[],
+    scripts: [] as Record<string, string>[],
+  }
+  for (const node of page.head?.children ?? []) {
+    if (node.type !== 'element') continue
+    if (node.tag === 'title') head.title = textOf(node)
+    else if (node.tag === 'meta') head.meta.push(reactProps(node))
+    else if (node.tag === 'link') {
+      const rel = (attr(node, 'rel') ?? '').split(/\s+/)
+      const href = attr(node, 'href')
+      if (!(rel.includes('stylesheet') && href && imported(href)))
+        head.links.push(reactProps(node))
+    }
+  }
+  for (const script of page.scripts) {
+    if (script.src)
+      head.scripts.push({
+        ...(script.type ? { type: script.type } : {}),
+        src: script.src,
+      })
+    else if (inlineHead.has(script.line))
+      head.scripts.push({ children: inlineHead.get(script.line)! })
+  }
+  return [
+    `/** The head of ${pageName}, in document order: what the route renders in <head>. */`,
+    `export const head = ${literal(head)}`,
+    '',
+  ].join('\n')
+}
+
 /**
  * The structural stylesheet: each structural declaration under its rule,
  * selectors anchored to the import and reading state attributes.
@@ -322,6 +625,7 @@ export function structuralCss(
   rules: SourceRule[],
   reasons: ReadonlyMap<number, string>,
   dynamic: Dynamic,
+  className: (name: string) => string = (name) => name,
 ): string {
   const lines: string[] = []
   const open: string[] = []
@@ -332,7 +636,7 @@ export function structuralCss(
     const selector =
       rule.kind === 'style'
         ? parseSelectorList(rule.selector)
-            .map((complex) => structuralSelector(complex, dynamic))
+            .map((complex) => structuralSelector(complex, dynamic, className))
             .join(', ')
         : rule.selector
     const why = [...new Set(declarations.map((d) => reasons.get(d.id)!))]
@@ -388,8 +692,18 @@ export function effectsSource(page: string, scripts: EffectScript[]): string {
     '/**',
     ` * The inline scripts of ${page}, in document order. Class toggles on`,
     ' * states are rewritten as data attributes. Run once after the page mounts.',
+    " * The page's own JavaScript, as it ran there; a head script is in head.ts.",
     ' */',
-    'export function runEffects(): void {',
+    'const ran = new WeakSet()',
+    '',
+    'export function runEffects() {',
+    '  // The scripts ran once per page load. A second mount of the same markup',
+    "  // (React's StrictMode) skips them; a fresh render of the page runs them.",
+    "  const page = document.querySelector('[data-toned-import]')",
+    '  if (page) {',
+    '    if (ran.has(page)) return',
+    '    ran.add(page)',
+    '  }',
     ...body,
     '}',
     '',

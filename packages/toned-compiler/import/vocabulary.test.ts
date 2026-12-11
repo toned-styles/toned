@@ -273,6 +273,27 @@ test('paint keywords are tokens; gradients and images are named brand background
   expect(declaredProperties(page, v, roles)).toEqual({ fill: ['url(#tmpg)'] })
 })
 
+test('a background shorthand that sets layers but no image is a named brand background', () => {
+  const page = [
+    decl('background', 'center / contain no-repeat'),
+    decl('background', 'rgba(250,248,245,.8) center / 16px no-repeat'),
+    decl('background', 'transparent center / 16px no-repeat'),
+    decl('background', '#fff'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.backgrounds).toEqual({
+    'bg-1': 'center / contain no-repeat',
+    'bg-2': 'rgba(250,248,245,.8) center / 16px no-repeat',
+    'bg-3': 'transparent center / 16px no-repeat',
+  })
+  expect(page.slice(0, 3).map((u) => nameIn(v)(u.property, u.value))).toEqual([
+    'bg=bg-1',
+    'bg=bg-2',
+    'bg=bg-3',
+  ])
+  expect(nameIn(v)('background', '#fff')).toMatch(/^bgColor=/)
+})
+
 test('a transition no site group fits becomes a named brand transition, exact per layer', () => {
   const page = [
     decl(

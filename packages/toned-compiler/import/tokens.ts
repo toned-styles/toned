@@ -1,0 +1,110 @@
+/**
+ * A section's folded styles in toned's own terms: each raw CSS value replaced
+ * by the tokens its declaration's outcome names.
+ *
+ * The sketch keeps raw CSS so it previews without a system; the port needs
+ * the brand's typed props instead. Nesting, keys and order are the sketch's,
+ * so both render the same rules. A shorthand outcome (`paddingY + paddingX`)
+ * becomes its props in order; the type role a size, line height and tracking
+ * share is written once. A value whose declaration has no token outcome is an
+ * error, never a fallback: the import's report already counts it.
+ *
+ * @module import/tokens
+ */
+import { SITE_BRIDGES } from '@toned/systems/site'
+
+import type { Rules, Sources } from './structure.ts'
+import { words } from './values.ts'
+import type { Outcome } from './vocabulary.ts'
+
+export type TokenRules = { [key: string]: string | number | TokenRules }
+
+const BRIDGE_BY_SELECTOR = new Map(
+  Object.entries(SITE_BRIDGES).map(([name, bridge]) => [
+    bridge.selector as string,
+    { name, properties: bridge.properties as readonly string[] },
+  ]),
+)
+
+/** A vendor pseudo-element block, as the site bridge that styles it. Its
+ * values stay raw CSS: a bridge carries them to the pseudo-element. */
+function bridgeOf(
+  key: string,
+  block: Rules,
+  where: string,
+): [name: string, values: Record<string, string>] {
+  const bridge = BRIDGE_BY_SELECTOR.get(key)
+  if (!bridge)
+    throw new Error(
+      `${where}${key}: no site bridge styles this pseudo-element; the site declares ${Object.keys(SITE_BRIDGES).join(', ')}`,
+    )
+  const values: Record<string, string> = {}
+  for (const [property, value] of Object.entries(block)) {
+    if (typeof value === 'object' || !bridge.properties.includes(property))
+      throw new Error(
+        `${where}${key}: the ${bridge.name} bridge styles ${bridge.properties.join(', ')}, not ${property}`,
+      )
+    values[property] = String(value)
+  }
+  return [bridge.name, values]
+}
+
+export function tokenRules(
+  rules: Rules,
+  sources: Sources,
+  outcomeOf: (id: number) => Outcome | undefined,
+  /** Parameters typed as numbers, written as numbers. */
+  numeric: ReadonlySet<string>,
+  where = '',
+): TokenRules {
+  const out: TokenRules = {}
+  for (const [key, value] of Object.entries(rules)) {
+    if (
+      typeof value === 'object' &&
+      key.startsWith('::') &&
+      key !== '::before' &&
+      key !== '::after'
+    ) {
+      const [name, values] = bridgeOf(key, value, where)
+      const bridges = (out['$bridge'] ?? {}) as TokenRules
+      bridges[name] = values
+      out['$bridge'] = bridges
+      continue
+    }
+    if (typeof value === 'object') {
+      out[key] = tokenRules(
+        value,
+        sources,
+        outcomeOf,
+        numeric,
+        `${where}${key} `,
+      )
+      continue
+    }
+    if (key === '$context') {
+      out[key] = value
+      continue
+    }
+    const id = sources.get(rules)?.get(key)
+    const outcome = id === undefined ? undefined : outcomeOf(id)
+    // A brand definition carries it: the part writes nothing.
+    if (outcome?.kind === 'carried') continue
+    if (outcome?.kind !== 'token')
+      throw new Error(
+        `${where}${key}: ${value} has no token outcome (${outcome?.kind ?? 'no declaration'})`,
+      )
+    const props = outcome.prop.split(' + ')
+    const tokens = props.length > 1 ? words(outcome.token) : [outcome.token]
+    if (tokens.length !== props.length)
+      throw new Error(
+        `${where}${key}: ${props.length} props (${outcome.prop}) but ${tokens.length} tokens (${outcome.token})`,
+      )
+    for (const [i, prop] of props.entries()) {
+      const token = tokens[i]!
+      // A later value wins, as in the cascade: it moves to the end.
+      delete out[prop]
+      out[prop] = numeric.has(prop) ? Number(token) : token
+    }
+  }
+  return out
+}

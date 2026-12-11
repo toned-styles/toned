@@ -26,6 +26,8 @@ export type ScriptBlock = {
   id?: string
   src?: string
   type?: string
+  /** In `<head>`: it runs before the body is parsed, so before first paint. */
+  head: boolean
 }
 export type Section = {
   name: string
@@ -39,6 +41,8 @@ export type Section = {
 
 export type Page = {
   root: HtmlElement
+  head?: HtmlElement
+  body?: HtmlElement
   styles: StyleBlock[]
   links: { href: string; line: number }[]
   scripts: ScriptBlock[]
@@ -84,6 +88,9 @@ export const readPage = (html: string): Page => {
       .map((child) => ('value' in child ? child.value : ''))
       .join('')
 
+  const inHead = (element?: HtmlElement): boolean =>
+    !!element && (element.tag === 'head' || inHead(element.parent))
+
   const convert = (node: T.Element, parent?: HtmlElement): HtmlElement => {
     const location = node.sourceCodeLocation
     const element: HtmlElement = {
@@ -113,6 +120,7 @@ export const readPage = (html: string): Page => {
         id: attr(element, 'id'),
         src,
         type: attr(element, 'type'),
+        head: inHead(parent),
       })
     } else if (node.tagName === 'link') {
       const rel = (attr(element, 'rel') ?? '').split(/\s+/)
@@ -148,10 +156,14 @@ export const readPage = (html: string): Page => {
   if (!html5) throw new Error('the page has no <html> element')
   page.root = convert(html5)
 
-  const body = page.root.children.find(
-    (node): node is HtmlElement =>
-      node.type === 'element' && node.tag === 'body',
-  )
+  const child = (tag: string) =>
+    page.root.children.find(
+      (node): node is HtmlElement =>
+        node.type === 'element' && node.tag === tag,
+    )
+  const body = child('body')
+  page.head = child('head')
+  page.body = body
   const top: HtmlElement[] = []
   for (const node of body?.children ?? []) {
     if (node.type !== 'element' || NOT_CONTENT.has(node.tag)) continue

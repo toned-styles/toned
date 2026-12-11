@@ -194,15 +194,34 @@ export function brandAnimations(input: {
       if (theirs.has(element)) return true
     return false
   }
-  /** The longhands that shape one use, by field, the latest winning. */
-  const joined = (use: Use, shorthand: boolean) => {
+  /** Whether `other` applies wherever `use` does, conditions included. */
+  const reaches = (use: Use, other: Use) => {
     const at = atRulesOf.get(use.rule) ?? []
+    return (
+      (atRulesOf.get(other.rule) ?? []).every((a) => at.includes(a)) &&
+      overlaps(use.rule, other.rule)
+    )
+  }
+  /**
+   * The latest earlier shorthand on the same elements: a bare
+   * `animation-name` keeps the timing it set.
+   */
+  const baseOf = (use: Use) =>
+    input.uses.findLast(
+      (other) =>
+        other.property === 'animation' &&
+        other.id < use.id &&
+        !other.runtime?.length &&
+        other.value !== 'none' &&
+        reaches(use, other),
+    )
+  /** The longhands that shape one use, by field, the latest winning. */
+  const joined = (use: Use, after: number | undefined) => {
     const found = new Map<string, Use>()
     for (const longhand of longhands) {
-      if (shorthand && longhand.id < use.id) continue
-      if (!(atRulesOf.get(longhand.rule) ?? []).every((a) => at.includes(a)))
-        continue
-      if (!overlaps(use.rule, longhand.rule)) continue
+      // A shorthand resets the longhands written before it.
+      if (after !== undefined && longhand.id < after) continue
+      if (!reaches(use, longhand)) continue
       const field = LONGHANDS[longhand.property as Longhand]
       const current = found.get(field)
       if (!current || current.id < longhand.id) found.set(field, longhand)
@@ -229,8 +248,13 @@ export function brandAnimations(input: {
         ? { name: use.value }
         : undefined
     if (!base) continue
-    const parsed: ParsedAnimation = { ...base }
-    const shaping = joined(use, shorthand)
+    const inherited = shorthand ? undefined : baseOf(use)
+    const timing = inherited && parseAnimation(inherited.value)
+    const parsed: ParsedAnimation = {
+      ...(timing && { ...timing, name: base.name }),
+      ...base,
+    }
+    const shaping = joined(use, shorthand ? use.id : inherited?.id)
     for (const [field, longhand] of shaping) {
       const value = longhandValue(
         field as (typeof LONGHANDS)[Longhand],
@@ -303,9 +327,8 @@ export function brandAnimations(input: {
       longhand.id,
       absorbed.has(longhand.id)
         ? {
-            kind: 'token',
-            prop: 'animation',
-            token: [...absorbed.get(longhand.id)!].join(' '),
+            kind: 'carried',
+            reason: `carried by the brand animation${absorbed.get(longhand.id)!.size > 1 ? 's' : ''} ${[...absorbed.get(longhand.id)!].join(', ')}`,
           }
         : {
             kind: 'raw',

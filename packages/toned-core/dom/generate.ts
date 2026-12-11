@@ -1,4 +1,9 @@
 import {
+  PSEUDO_ELEMENTS,
+  pseudoElementFields,
+  pseudoMarker,
+} from '../core/pseudo-elements.ts'
+import {
   resolveAlphaChannels,
   resolveConfiguredToken,
 } from '../core/resolve.ts'
@@ -36,6 +41,10 @@ import { bridgeVarName, camelToKebab } from '../utils/css.ts'
  * @module dom/generate
  */
 import { conditionRule, isMediaCondition } from '../utils/media-query.ts'
+import {
+  assertDistinctValueClasses,
+  valueClassName,
+} from '../utils/value-class.ts'
 
 /** Four-sided shorthands: the longhands a rule may replace with the shorthand
  *  when it sets all four to one value. */
@@ -461,6 +470,7 @@ export function generate<const S extends TokenStyleDeclaration>(
       }
     }
 
+    assertDistinctValueClasses(key, token.values)
     const animationToken =
       (token as { animationRole?: string }).animationRole === 'animation'
     // oxlint-disable-next-line typescript/no-explicit-any -- token values are dynamically typed
@@ -516,7 +526,7 @@ export function generate<const S extends TokenStyleDeclaration>(
         cssRule += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, cssValue)};`
       }
 
-      const ruleKey = `${key}_${value}`
+      const ruleKey = `${key}_${valueClassName(value)}`
 
       // The class NAME may contain characters that are valid in a class
       // attribute but meta-characters in a selector — `paddingX_0.5` needs to
@@ -602,7 +612,7 @@ export function generate<const S extends TokenStyleDeclaration>(
             cssRule += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, fields[cssProp])};`
           }
           if (!cssRule) return
-          const ruleKey = `@${bpKey}:${key}_${value}`
+          const ruleKey = `@${bpKey}:${key}_${valueClassName(value)}`
           const selector = ruleKey.replace(/[^a-zA-Z0-9_-]/g, (c) => `\\${c}`)
           block += `${scope}.${selector}{${cssRule}}`
         })
@@ -610,6 +620,14 @@ export function generate<const S extends TokenStyleDeclaration>(
       if (block) styles += `${conditionRule(condition)} {${block}}`
     }
   }
+
+  // Pseudo element fields (core/pseudo-elements.ts): the host carries
+  // `--toned-<pseudo>-<field>` and the marker class; this rule draws it.
+  for (const { name, selector } of PSEUDO_ELEMENTS)
+    for (const field of pseudoElementFields(declaration, !!opts?.id)) {
+      const marker = pseudoMarker(name, field)
+      styles += `${scope}.${marker}${selector}{${camelToKebab(field)}:var(--${marker})}`
+    }
 
   // `inherits: false` is load-bearing: an unregistered custom property
   // inherits, and a parent's wash would cascade onto every descendant's colour.
