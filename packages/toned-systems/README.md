@@ -35,3 +35,52 @@ subscribe to providers or React context.
 `@toned/systems/defineCssToken` is a compatibility helper for CSS-oriented token
 vocabularies; portable systems should use semantic resolvers and explicit backend
 capability checks.
+
+## `@toned/systems/site`
+
+`defineSiteSystem(brand)` builds a complete web system for a marketing site
+from one brand object. The brand states only what is its own; layout, flex,
+inset, z-index, opacity, cursor, object-fit, aspect ratio, quarter-rem spacing,
+colour alpha, hairline borders (`borderWidth`, `borderTopWidth`,
+`borderBottomWidth`), `weight`, `italic`, transitions, a `placeholder` bridge
+and a compositor-layer hint come with it.
+
+```ts
+import { defineAnimations } from '@toned/core'
+import { defineSiteSystem, fluid, glass } from '@toned/systems/site'
+
+export const site = defineSiteSystem({
+  id: 'my-site',
+  colors: ['paper', 'ink', 'line', 'signal'],
+  fonts: ['sans', 'display'],
+  type: {
+    hero: { fontFamily: 'var(--font-display)', fontSize: fluid(2.75, 6.5) },
+    body: { fontFamily: 'var(--font-sans)', fontSize: '1.0625rem' },
+  },
+  radii: { sm: '0.5rem', lg: '1.25rem' },
+  shadows: { card: '0 8px 24px -12px rgb(30 27 25 / 0.14)' },
+  materials: { glass: glass({ fill: 'paper', alpha: 72, blur: 18 }) },
+  widths: { text: '40rem', content: '80rem' },
+  fluid: { section: fluid(5.5, 9.5), gutter: fluid(1.25, 2.5) },
+  grids: { lead: 'minmax(0, 5fr) minmax(0, 7fr)' },
+  ease: 'cubic-bezier(0.2, 0.7, 0.1, 1)',
+  durations: { fast: 160, base: 320, slow: 640 },
+  animations: defineAnimations({/* … */}),
+})
+```
+
+| Token                                                         | Values                                                                                        |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `bgColor`, `textColor`, `borderColor`, `svgFill`, `svgStroke` | a brand colour, or a colour with any alpha (`'ink/12'`)                                       |
+| spacing (`padding*`, `gap`, sizes)                            | quarter-rem steps (`6` is `1.5rem`), a `fluid` step name, `'auto'`, `'100%'`                  |
+| `typeRole`, `radius`, `elevation`, `material`, `contentWidth` | the brand's names (`radius` adds `none` and `full`; `elevation` adds `none`)                  |
+| `gridCols`                                                    | `1`–`6` or `12` equal columns, or a named template                                            |
+| `transition`                                                  | `colors`, `opacity`, `transform`, `shadow`, `all`, optionally `/<duration>` (`'colors/slow'`) |
+| `layer`                                                       | `'own'`: a separate compositor layer for an overlay such as film grain                        |
+
+`fluid(min, max)` grows from `min` rem at a 360px viewport to `max` rem at
+1440px. Colours and fonts are custom properties the site sets itself
+(`--color-<name>`, `--font-<name>`); the system declares them as external
+variables. Media conditions default to `sm`, `md`, `lg`, `xl` and `can-hover`,
+and states to the common aria and structural selectors; `media` and `states`
+in the brand add to or replace them.

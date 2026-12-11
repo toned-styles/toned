@@ -1,0 +1,212 @@
+import { defineAnimations } from '@toned/core'
+import { describe, expect, test } from 'vitest'
+
+import { defineSiteSystem, fluid, glass } from './index.ts'
+
+const brand = defineSiteSystem({
+  id: 'test-site',
+  colors: ['paper', 'ink', 'signal'],
+  fonts: ['sans', 'display'],
+  type: {
+    hero: { fontFamily: 'var(--font-display)', fontSize: fluid(2.75, 6.5) },
+    body: { fontFamily: 'var(--font-sans)', fontSize: '1.0625rem' },
+  },
+  radii: { sm: '0.5rem', lg: '1.25rem' },
+  shadows: { card: '0 8px 24px -12px rgb(0 0 0 / 0.14)' },
+  materials: { glass: glass({ fill: 'paper', alpha: 72, blur: 18 }) },
+  widths: { text: '40rem', content: '76rem' },
+  fluid: { section: fluid(5.5, 9.5), gutter: fluid(1.25, 2.5) },
+  grids: { split: '1fr 1fr', lead: 'minmax(0, 5fr) minmax(0, 7fr)' },
+  ease: 'cubic-bezier(0.2, 0.7, 0.1, 1)',
+  durations: { fast: 160, base: 320, slow: 640 },
+  animations: defineAnimations({
+    fade: {
+      keyframes: { from: { opacity: '0' }, to: { opacity: '1' } },
+      duration: 700,
+      easing: 'ease-out',
+      iterations: 1,
+      reducedMotion: 'none',
+    },
+  }),
+})
+
+const run = (input: Record<string, unknown>) =>
+  brand.exec({ tokens: {}, useClassName: false, platform: 'web' }, input)
+    .style as Record<string, unknown>
+
+describe('fluid', () => {
+  test('interpolates linearly between 360px and 1440px viewports', () => {
+    expect(fluid(5.5, 9.5)).toBe(
+      'clamp(5.5rem, calc(4.1667rem + 5.9259vw), 9.5rem)',
+    )
+  })
+
+  test('refuses a minimum above the maximum', () => {
+    expect(() => fluid(4, 2)).toThrow(/min/)
+  })
+})
+
+describe('defineSiteSystem', () => {
+  test('colours resolve to the brand custom properties', () => {
+    expect(
+      run({ bgColor: 'paper', textColor: 'ink', borderColor: 'signal' }),
+    ).toEqual({
+      backgroundColor: 'var(--color-paper)',
+      color: 'var(--color-ink)',
+      borderTopColor: 'var(--color-signal)',
+      borderRightColor: 'var(--color-signal)',
+      borderBottomColor: 'var(--color-signal)',
+      borderLeftColor: 'var(--color-signal)',
+    })
+  })
+
+  test('any colour takes an alpha without enumerating it', () => {
+    const style = run({ bgColor: 'ink/12' })
+    expect(JSON.stringify(style)).toContain('--color-ink')
+    expect(JSON.stringify(style)).toContain('0.12')
+  })
+
+  test('spacing is quarter-rem steps plus the brand fluid steps', () => {
+    expect(run({ padding: 6, paddingY: 'section', gap: 'gutter' })).toEqual({
+      paddingLeft: '1.5rem',
+      paddingRight: '1.5rem',
+      paddingTop: fluid(5.5, 9.5),
+      paddingBottom: fluid(5.5, 9.5),
+      gap: fluid(1.25, 2.5),
+    })
+  })
+
+  test('type roles, radii, shadows and widths come from the brand', () => {
+    expect(
+      run({
+        typeRole: 'body',
+        radius: 'lg',
+        elevation: 'card',
+        contentWidth: 'text',
+      }),
+    ).toEqual({
+      fontFamily: 'var(--font-sans)',
+      fontSize: '1.0625rem',
+      borderRadius: '1.25rem',
+      boxShadow: '0 8px 24px -12px rgb(0 0 0 / 0.14)',
+      width: '100%',
+      maxWidth: '40rem',
+    })
+  })
+
+  test('a material is one token for the whole surface', () => {
+    const style = run({ material: 'glass' })
+    expect(style['backdropFilter']).toBe('blur(18px) saturate(1.4)')
+    expect(String(style['backgroundColor'])).toContain('--color-paper')
+  })
+
+  test('grid columns take a count or a named template', () => {
+    expect(run({ gridCols: 3 })).toEqual({
+      display: 'grid',
+      gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+    })
+    expect(run({ gridCols: 'lead' })).toEqual({
+      display: 'grid',
+      gridTemplateColumns: 'minmax(0, 5fr) minmax(0, 7fr)',
+    })
+  })
+
+  test('a transition names its properties and optionally a duration', () => {
+    expect(run({ transition: 'colors' })).toEqual({
+      transitionProperty: 'color, background-color, border-color',
+      transitionDuration: '320ms',
+      transitionTimingFunction: 'cubic-bezier(0.2, 0.7, 0.1, 1)',
+    })
+    expect(run({ transition: 'transform/slow' })['transitionDuration']).toBe(
+      '640ms',
+    )
+  })
+
+  test('the base layout vocabulary is there without re-declaring it', () => {
+    expect(
+      run({
+        position: 'absolute',
+        inset: 0,
+        zIndex: '10',
+        opacity: 0.5,
+        cursor: 'pointer',
+        pointerEvents: 'none',
+        objectFit: 'cover',
+        aspectRatio: '4/5',
+      }),
+    ).toEqual({
+      position: 'absolute',
+      top: '0',
+      right: '0',
+      bottom: '0',
+      left: '0',
+      zIndex: '10',
+      opacity: 0.5,
+      cursor: 'pointer',
+      pointerEvents: 'none',
+      objectFit: 'cover',
+      aspectRatio: '4/5',
+    })
+  })
+
+  test('hairlines, weight and italic come with it', () => {
+    expect(
+      run({ borderTopWidth: 'thin', weight: 'semibold', italic: true }),
+    ).toEqual({
+      borderTopWidth: '1px',
+      borderTopStyle: 'solid',
+      fontWeight: '600',
+      fontStyle: 'italic',
+    })
+  })
+
+  test('an overlay can ask for its own compositor layer', () => {
+    expect(run({ layer: 'own' })).toEqual({ willChange: 'transform' })
+  })
+
+  test('declares the brand colours and fonts as external variables', () => {
+    const vars =
+      (brand.config as { externalCssVariables?: readonly string[] } | undefined)
+        ?.externalCssVariables ?? []
+    expect([...vars].sort()).toEqual(
+      [
+        '--color-ink',
+        '--color-paper',
+        '--color-signal',
+        '--font-display',
+        '--font-sans',
+      ].sort(),
+    )
+  })
+})
+
+describe('typing', () => {
+  test('brand names type-check and unknown names do not', () => {
+    brand.stylesheet({
+      Root: {
+        bgColor: 'ink/12',
+        paddingY: 'section',
+        transition: 'colors/slow',
+        gridCols: 'lead',
+        material: 'glass',
+        typeRole: 'hero',
+        radius: 'full',
+        elevation: 'card',
+        animation: 'fade',
+      },
+    })
+    brand.stylesheet({
+      // @ts-expect-error -- not a brand colour
+      Root: { bgColor: 'teal' },
+    })
+    brand.stylesheet({
+      // @ts-expect-error -- not a brand duration
+      Root: { transition: 'colors/glacial' },
+    })
+    brand.stylesheet({
+      // @ts-expect-error -- not a fluid step
+      Root: { paddingY: 'enormous' },
+    })
+    expect(true).toBe(true)
+  })
+})
