@@ -49,7 +49,8 @@
     "./motion": "./motion/index.ts",
     "./adaptive": "./adaptive/index.ts",
     "./adaptive/web": "./adaptive/web.ts",
-    "./adaptive/native": "./adaptive/native.ts"
+    "./adaptive/native": "./adaptive/native.ts",
+    "./nearest": "./nearest/index.ts"
   },
   "publishConfig": {
     "access": "public",

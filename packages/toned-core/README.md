@@ -1335,3 +1335,29 @@ numeric native targets, computed pixel/numeric web targets, interruption, reduce
 motion, entry and retained-host exit. See the [motion contract](motion/README.md)
 for the finite property vocabulary, lifecycle rules and native JS-thread boundary.
 React's committed ref adapter is `useMotion` from `@toned/react/motion`.
+
+## Nearest token (`@toned/core/nearest`)
+
+`nearest(palette, kind, raw)` names the token closest to a raw CSS value, with its distance. Tools
+that turn literals into tokens share it: the sketch studio, code actions and import.
+
+```ts
+import { nearest } from '@toned/core/nearest'
+
+const palette = {
+  colors: { ink: '#1e1b19', paper: '#f6f1ea' },
+  lengths: { '4': '1rem', '6': '1.5rem' },
+  durations: { fast: '160ms', base: '320ms' },
+}
+nearest(palette, 'color', 'rgba(30,27,25,.12)') // { token: 'ink/12', distance: 0, unit: 'ΔE', within: true, … }
+nearest(palette, 'length', '25px') // { token: '6', distance: 1, unit: 'px', within: true, … }
+```
+
+| Kind       | Distance                                       | Default tolerance |
+| ---------- | ---------------------------------------------- | ----------------- |
+| `color`    | OKLab ΔE, black to white is 100; alpha is kept | 2                 |
+| `length`   | px at a 16px root (`px`, `rem`, `em`, `0`)     | 2                 |
+| `duration` | ms (`ms`, `s`)                                 | 50                |
+
+A value it cannot measure (`auto`, `50%`, `clamp(…)`, `var(…)`) returns `undefined`. Pass
+`{ tolerance: { color: 1 } }` to tighten a kind.
