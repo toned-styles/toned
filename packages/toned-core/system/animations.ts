@@ -367,6 +367,10 @@ const resting = (frame: AnimationFrame | undefined, keyframes: string) =>
  */
 export function animationCss(
   animations: Readonly<Record<string, AnimationInput>>,
+  /** Whether a part can override a mode: the system registers the
+   *  `reducedMotion` token. Without it no variant can be named, so none is
+   *  emitted. */
+  overrides = true,
 ): string {
   const timed: Record<string, AnimationInput> = {}
   const scrolled: Record<string, AnimationInput> = {}
@@ -374,10 +378,10 @@ export function animationCss(
     (isAnimationDefinition(entry) && entry.timeline !== undefined
       ? scrolled
       : timed)[name] = entry
-  const gated = keyframesCss(scrolled)
+  const gated = keyframesCss(scrolled, overrides)
   return gated
-    ? `${keyframesCss(timed)}${SCROLL_TIMELINE_SUPPORTS} {${gated}}`
-    : keyframesCss(timed)
+    ? `${keyframesCss(timed, overrides)}${SCROLL_TIMELINE_SUPPORTS} {${gated}}`
+    : keyframesCss(timed, overrides)
 }
 
 /**
@@ -390,6 +394,7 @@ export const SCROLL_TIMELINE_SUPPORTS =
 
 function keyframesCss(
   animations: Readonly<Record<string, AnimationInput>>,
+  overrides: boolean,
 ): string {
   let styles = ''
   let reduced = ''
@@ -416,7 +421,7 @@ function keyframesCss(
       reduced += keyframesRule(`toned_${name}`, own)
       named.set(own, `toned_${name}`)
     }
-    for (const mode of overrideModes(entry, name)) {
+    for (const mode of overrides ? overrideModes(entry, name) : []) {
       const variant = resting(reducedMotionFrame(entry, mode, name), body)
       let keyframes = named.get(variant)
       if (!keyframes) {
