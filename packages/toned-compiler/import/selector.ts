@@ -712,18 +712,22 @@ export function planSelector(
     if (
       state &&
       !statics.length &&
-      matchParts.length &&
+      (matchParts.length || (index === 0 && state.kind === 'class')) &&
       !(state.kind === 'class' && dynamic.documentClasses.has(state.name))
     ) {
-      // An ancestor known only by its state (`.dots [aria-current] i`): the
-      // elements at its position that hold a reader provide the context.
+      // An ancestor known only by its state (`.dots [aria-current] i`, or a
+      // leading `.open .plus` a script sets on some element): the elements at
+      // its position that hold a reader provide the context. Only a state the
+      // scripts set on the document makes it the document's.
       const alias = ancestorAlias(state)
       if (typeof alias === 'object') return fail(alias.reason)
-      const before = compounds[index - 1]!.simples.filter(
+      const before = (compounds[index - 1]?.simples ?? []).filter(
         (s) => s.kind === 'class' || s.kind === 'id' || s.kind === 'type',
       )
       const context = stateName(
-        `${before.length ? primaryName(before) : 'item'}-${state.name}`,
+        index === 0
+          ? state.name
+          : `${before.length ? primaryName(before) : 'item'}-${state.name}`,
       )
       matchParts.push({ combinator: compound.combinator, text: '*' })
       plan.contexts[context] = {

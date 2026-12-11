@@ -683,3 +683,17 @@ test('a context an ancestor class provides answers from any enclosing provider, 
     providers: 'any',
   })
 })
+
+test('an ancestor known only by a state a script sets on an element is provided by that element, not by the document', () => {
+  const { result } = setup(
+    `.open .plus { transform: rotate(45deg) }`,
+    `<!doctype html><html><body><section class="wk"><figure><button class="plus">+</button></figure></section><script>const b = document.querySelector('.plus'); b.addEventListener('click', () => { const fig = b.closest('figure'); fig.classList.toggle('open', true) })</script></body></html>`,
+  )
+  const contexts = result.sections[0]!.contexts
+  expect(Object.values(contexts).some((context) => 'root' in context)).toBe(
+    false,
+  )
+  expect(Object.values(contexts)).toContainEqual(
+    expect.objectContaining({ states: ['open'], providers: 'any' }),
+  )
+})
