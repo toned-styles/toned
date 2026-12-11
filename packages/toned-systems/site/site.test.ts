@@ -180,6 +180,68 @@ describe('defineSiteSystem', () => {
   })
 })
 
+describe('page behaviour', () => {
+  const page = defineSiteSystem({
+    id: 'page-site',
+    colors: ['paper'],
+    fonts: ['sans'],
+    type: {},
+    radii: {},
+    shadows: {},
+    materials: {},
+    widths: {},
+    fluid: {},
+    grids: {},
+    ease: 'ease',
+    durations: { base: 320 },
+    animations: defineAnimations({}),
+    contexts: { js: { root: '[data-js]' }, hero: { states: ['in'] } },
+    states: { in: '[data-in]' },
+    variables: ['--p', '--i'],
+  })
+
+  test('contexts pass through: a no-JS gate and a section state', () => {
+    const sheet = page.stylesheet({
+      Root: {
+        opacity: 1,
+        '@within js': { opacity: 0 },
+        '@within hero:in': { opacity: 1 },
+      },
+    })
+    expect(sheet).toBeDefined()
+    expect(() =>
+      // @ts-expect-error -- not a declared context
+      page.stylesheet({ Root: { '@within menu': { opacity: 0 } } }),
+    ).toThrow(/unknown context 'menu'/)
+  })
+
+  test('runtime variables a script writes are declared, not renamed', () => {
+    const vars =
+      (page.config as { externalCssVariables?: readonly string[] } | undefined)
+        ?.externalCssVariables ?? []
+    expect(vars).toEqual(expect.arrayContaining(['--p', '--i']))
+    page.stylesheet({
+      Root: { $style: { opacity: 'calc(1 - var(--p) * 1.6)' } },
+    })
+  })
+
+  test('scrollbars and the details marker are bridges', () => {
+    page.stylesheet({
+      Root: {
+        $bridge: {
+          scrollbar: { display: 'none' },
+          'details-marker': { display: 'none' },
+        },
+      },
+    })
+    expect(() =>
+      page.stylesheet({
+        Root: { $bridge: { marker: { display: 'none' } } as never },
+      }),
+    ).toThrow(/marker/)
+  })
+})
+
 describe('typing', () => {
   test('brand names type-check and unknown names do not', () => {
     brand.stylesheet({

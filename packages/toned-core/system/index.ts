@@ -12,6 +12,7 @@ export {
   reducedMotionFrame,
 } from './animations.ts'
 export type { AnimationFrame, NativeAnimation } from './animations.ts'
+export type { ContextDeclaration, Contexts } from './contexts.ts'
 export { defineConfig, getConfig, setConfig } from './config.ts'
 export type { TokenSystem } from './definers.ts'
 export {
