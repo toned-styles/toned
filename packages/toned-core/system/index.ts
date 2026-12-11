@@ -13,6 +13,7 @@ export {
 } from './animations.ts'
 export type { AnimationFrame, NativeAnimation } from './animations.ts'
 export type { ContextDeclaration, Contexts } from './contexts.ts'
+export type { StateDeclaration, StateRelation } from './states.ts'
 export { defineConfig, getConfig, setConfig } from './config.ts'
 export type { TokenSystem } from './definers.ts'
 export {

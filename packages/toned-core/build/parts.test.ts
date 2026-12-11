@@ -705,3 +705,55 @@ describe('a part whose every rule is shared', () => {
     expect(resolved.A.className).toMatch(/br--_p\w+/)
   })
 })
+
+describe('a sheet whose variant axes each restyle their own part', () => {
+  const steps = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
+  type Step = (typeof steps)[number]
+  const grid = ui
+    .stylesheet({
+      Root: { gap: 0 },
+      Note: { opacity: 0 },
+      Label: { opacity: 0 },
+    })
+    .variants(
+      ($: Variants<{ a: Step; b: Step; c: Step }>) => ({
+        ...Object.fromEntries(
+          steps.map((step) => [
+            $.a(step),
+            { Root: { ':hover': { gap: step === '0' ? 4 : 12 } } },
+          ]),
+        ),
+        ...Object.fromEntries(
+          steps.map((step) => [
+            $.b(step),
+            { Note: { ':hover': { opacity: step === '0' ? 0.5 : 1 } } },
+          ]),
+        ),
+        ...Object.fromEntries(
+          steps.map((step) => [
+            $.c(step),
+            { Label: { ':hover': { opacity: step === '0' ? 0.5 : 1 } } },
+          ]),
+        ),
+      }),
+      { defaults: { a: '0', b: '0', c: '0' } },
+    )
+  const subset = buildStyles(ui, { subset: { sheets: [grid] } })
+  const compiled = createWebRenderer(ui, { manifest: subset.manifest })
+
+  // 11 x 11 x 11 combinations outnumber the cap, but each part reads one
+  // axis: eleven styles a part, compiled whatever the others hold.
+  it('compiles every combination: a part counts only the axes that restyle it', () => {
+    for (const variants of [
+      {},
+      { a: '9', b: '3', c: '7' },
+      { b: '0', c: '9' },
+    ] as const) {
+      const resolved = compiled.resolve(grid, { variants })
+      for (const part of ['Root', 'Note', 'Label'] as const) {
+        expect(resolved[part].style).toEqual({})
+        expect(resolved[part].className).toMatch(/pt--_p[0-9a-z]+/)
+      }
+    }
+  })
+})

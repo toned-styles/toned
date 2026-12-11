@@ -1,0 +1,14 @@
+{
+  "extends": ["@toned-config/typescript/lib", "@toned-config/typescript/react"],
+  "references": [
+    {
+      "path": "../../config/build"
+    },
+    {
+      "path": "../toned-core"
+    }
+  ],
+  "compilerOptions": {
+    "jsx": "react-jsx"
+  }
+}

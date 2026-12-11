@@ -1,0 +1,68 @@
+{
+  "name": "@toned/behaviour",
+  "version": "0.1.0",
+  "description": "Headless behaviours for toned parts: state, ARIA, keyboard, holds and timing, bound to server-rendered markup.",
+  "keywords": [
+    "accessibility",
+    "behaviour",
+    "design-system",
+    "headless",
+    "toned"
+  ],
+  "homepage": "https://toned.style",
+  "bugs": {
+    "url": "https://github.com/toned-styles/toned/issues"
+  },
+  "license": "MIT",
+  "author": "Artur Kenzhaev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/toned-styles/toned.git",
+    "directory": "packages/toned-behaviour"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "imports": {
+    "#dev": {
+      "production": "./dev/production.ts",
+      "default": "./dev/development.ts"
+    }
+  },
+  "exports": {
+    ".": "./index.ts",
+    "./web": "./web/index.ts",
+    "./react": "./react/index.ts",
+    "./families": "./families/index.ts",
+    "./collection": "./collection/index.ts",
+    "./contracts": "./contracts/index.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "directory": ".dist",
+    "linkDirectory": false
+  },
+  "scripts": {
+    "prepublishOnly": "bun run build",
+    "build": "bun -e 'import(`@toned-config/build`)'"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@toned-config/build": "workspace:*",
+    "@toned-config/typescript": "workspace:*",
+    "@toned/core": "workspace:~",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "happy-dom": "^20.14.5",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "peerDependencies": {
+    "@toned/core": "workspace:~",
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}
