@@ -234,3 +234,20 @@ function tint(a) {
   ])
   expect(placed!.fragments).toEqual([])
 })
+
+test('a class value with an expression in it is listed: its classes stay as written', () => {
+  const code = [
+    'const at = n.at',
+    'box.innerHTML = `<span class="ann ${at}">${n.text}</span>`',
+    "el.className = 'card ' + kind",
+    'ok.innerHTML = `<b class="ann">${n.text}</b>`',
+  ].join('\n')
+  expect(rewriteScript(code, new Set(), 1).unrewritten).toEqual([
+    {
+      line: 2,
+      reason:
+        'class value "ann ${at}" has an expression in it; the import cannot give it a part, so it keeps these classes',
+    },
+    { line: 3, reason: "className write: el.className = 'card ' + kind" },
+  ])
+})

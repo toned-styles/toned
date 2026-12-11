@@ -964,6 +964,21 @@ export const rewriteScript = (
   const list = (index: number, reason: string) =>
     unrewritten.push({ line: firstLine + lineOf(code, index), reason })
 
+  // A `class="…"` a template fills with an expression has no constant value to
+  // give a part: it keeps what it writes, so it is listed rather than left.
+  for (const literal of literals(code)) {
+    if (code[literal.start - 1] !== '`') continue
+    for (const match of literal.masked.matchAll(MARKUP_CLASS_VALUE)) {
+      const start = literal.start + match.index
+      const written = code.slice(start, start + match[0].length)
+      if (written.includes('${'))
+        list(
+          start,
+          `class value ${written.replace(/^class\s*=\s*\\?/, '').replace(/\\(["'])$/, '$1')} has an expression in it; the import cannot give it a part, so it keeps these classes`,
+        )
+    }
+  }
+
   for (const call of classListCalls(code)) {
     const names = call.method === 'toggle' ? call.args.slice(0, 1) : call.args
     const literals = names.map(literal)
