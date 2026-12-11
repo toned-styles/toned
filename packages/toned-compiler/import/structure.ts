@@ -21,6 +21,7 @@ import { classes, walk, type HtmlElement, type Page } from './html.ts'
 import { compileMatcher } from './match.ts'
 import {
   compare,
+  expandIs,
   parseSelectorList,
   planSelector,
   specificity,
@@ -164,6 +165,7 @@ export function planRules(
   dynamic: Dynamic,
   scope: HtmlElement[],
 ): PlannedRule[] {
+  let animated: Map<HtmlElement, Set<string>> | undefined
   return rules.map((rule) => {
     const planned: PlannedRule = {
       rule,
@@ -184,26 +186,77 @@ export function planRules(
     }
     planned.media = media.keys
     planned.addedMedia = media.added
-    for (const selector of parseSelectorList(rule.selector)) {
-      const plan = planSelector(selector, dynamic)
-      if (plan.structural) {
-        planned.reason = plan.structural
-        planned.applied = []
-        return planned
+    const animatedOnly = rule.declarations.every(
+      (declaration) => declaration.property === 'animation-play-state',
+    )
+    for (const written of parseSelectorList(rule.selector))
+      for (const selector of expandIs(written)) {
+        const plan = planSelector(selector, dynamic, { animatedOnly })
+        if (plan.structural) {
+          planned.reason = plan.structural
+          planned.applied = []
+          return planned
+        }
+        const matches = compileMatcher(plan.match)
+        const pseudo = plan.pseudoElement ?? ''
+        planned.applied.push({
+          plan,
+          specificity: specificity(written),
+          elements: new Set(
+            scope.filter(
+              (element) =>
+                matches(element) &&
+                (!plan.animatedOnly ||
+                  (animated ??= animatedElements(rules, dynamic, scope))
+                    .get(element)
+                    ?.has(pseudo)),
+            ),
+          ),
+        })
       }
-      const matches = compileMatcher(plan.match)
-      planned.applied.push({
-        plan,
-        specificity: specificity(selector),
-        elements: new Set(scope.filter(matches)),
-      })
-    }
     if (planned.applied.every((applied) => !applied.elements.size))
       planned.reason = builtByScript(rule.selector, dynamic.built)
         ? 'matches no element in the markup; a script builds it'
         : 'matches no element in the markup, and no script builds it: unused'
     return planned
   })
+}
+
+/**
+ * The elements some rule gives an animation, with the pseudo-elements
+ * (`''` for the element itself) it animates, in any state or media.
+ */
+function animatedElements(
+  rules: SourceRule[],
+  dynamic: Dynamic,
+  scope: HtmlElement[],
+): Map<HtmlElement, Set<string>> {
+  const animated = new Map<HtmlElement, Set<string>>()
+  for (const rule of rules) {
+    if (rule.kind !== 'style') continue
+    if (
+      !rule.declarations.some(
+        (declaration) =>
+          (declaration.property === 'animation' ||
+            declaration.property === 'animation-name') &&
+          declaration.value.trim() !== 'none',
+      )
+    )
+      continue
+    for (const written of parseSelectorList(rule.selector))
+      for (const selector of expandIs(written)) {
+        const plan = planSelector(selector, dynamic)
+        if (plan.structural) continue
+        const matches = compileMatcher(plan.match)
+        for (const element of scope)
+          if (matches(element)) {
+            const pseudos = animated.get(element) ?? new Set<string>()
+            pseudos.add(plan.pseudoElement ?? '')
+            animated.set(element, pseudos)
+          }
+      }
+  }
+  return animated
 }
 
 /**
@@ -398,6 +451,11 @@ export function buildSections(
     const elements = section.elements ?? [...walk(section.element)]
     const contributionsOf = new Map<HtmlElement, Contribution[]>()
     const signatureOf = new Map<HtmlElement, string>()
+    // Contexts found by position: their provider match and their readers.
+    const placed = new Map<
+      string,
+      { match: string; readers: Set<HtmlElement> }
+    >()
 
     for (const element of elements) {
       const contributions: Contribution[] = []
@@ -410,6 +468,14 @@ export function buildSections(
           Object.assign(sketch.states, plan.states)
           for (const [name, context] of Object.entries(plan.contexts)) {
             const known = (sketch.contexts[name] ??= {})
+            if (context.match) {
+              const entry = placed.get(name) ?? {
+                match: context.match,
+                readers: new Set(),
+              }
+              entry.readers.add(element)
+              placed.set(name, entry)
+            }
             if (context.root) known.root = context.root
             if (context.states)
               known.states = [
@@ -456,9 +522,18 @@ export function buildSections(
     const providers = new Map<HtmlElement, string[]>()
     for (const [name, context] of Object.entries(sketch.contexts)) {
       if (context.root) continue
+      const position = placed.get(name)
+      const atPosition = position && compileMatcher(position.match)
+      const readers = position ? [...position.readers] : []
       for (const element of elements) {
-        const names = classes(element).map(stateName)
-        if (!names.includes(name)) continue
+        if (atPosition) {
+          // At its position, and holding one of its readers.
+          if (
+            !atPosition(element) ||
+            !readers.some((reader) => holds(element, reader))
+          )
+            continue
+        } else if (!classes(element).map(stateName).includes(name)) continue
         providers.set(element, [...(providers.get(element) ?? []), name])
         signatureOf.set(
           element,
@@ -634,4 +709,11 @@ export function structuralSelector(
     return `${combinator}${body}`
   })
   return text.join('')
+}
+
+/** Whether `ancestor` holds `element` below it. */
+function holds(ancestor: HtmlElement, element: HtmlElement): boolean {
+  for (let node = element.parent; node; node = node.parent)
+    if (node === ancestor) return true
+  return false
 }

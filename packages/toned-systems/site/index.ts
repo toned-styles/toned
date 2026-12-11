@@ -16,6 +16,7 @@ import type { ContextDeclaration } from '@toned/core/system'
 import type { CSSProperties } from 'react'
 
 import * as layout from '../base/layout.ts'
+import { siteDocumentCss, type SiteDocument } from './document.ts'
 
 type Declarations = Readonly<Record<string, string | number>>
 
@@ -73,6 +74,8 @@ const round = (value: number) => Number(value.toFixed(4))
  * A size that grows linearly from `min` rem at a 360px viewport to `max` rem
  * at 1440px, and holds outside that range.
  */
+export { siteDocumentCss, type SiteDocument } from './document.ts'
+
 export function fluid(min: number, max: number): string {
   if (!(min <= max)) {
     throw new Error(`fluid(${min}, ${max}): min must not exceed max`)
@@ -207,6 +210,11 @@ export type SiteBrand<
   media?: Media
   /** Added to, or replacing, the default aria and structural states. */
   states?: States
+  /**
+   * The document layer: box-sizing, the reduced-motion stop and the focus
+   * ring every element follows. The system's `documentCss` renders it.
+   */
+  document?: SiteDocument
   /**
    * Context markers. A section's state for the parts inside it
    * (`hero: { states: ['in'] }`, read as `'@within hero:in'`), or a document
@@ -759,7 +767,7 @@ export function defineSiteSystem<
           })
   }
 
-  return defineSystem({
+  const system = defineSystem({
     id: brand.id,
     targets: ['web'],
     tokens: { ...tokens, ...declared } as unknown as ExtendedTokens<
@@ -794,5 +802,9 @@ export function defineSiteSystem<
       | `--font-${Fonts[number]}`
       | Variables[number]
     )[],
+  })
+  return Object.assign(system, {
+    /** The document layer, for the page's global sheet. */
+    documentCss: siteDocumentCss(brand.document),
   })
 }

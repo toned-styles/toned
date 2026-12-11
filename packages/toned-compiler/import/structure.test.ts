@@ -126,10 +126,11 @@ test('rules with no toned form or no element are structural, with a reason', () 
   const reasons = Object.fromEntries(
     planned.map((rule) => [rule.rule.selector, rule.reason]),
   )
-  expect(reasons['.hero:has(.btn)']).toBe(':has has no toned form')
-  expect(reasons['.title + .btn']).toBe(
-    'sibling combinator (+ or ~) has no toned form',
+  expect(reasons['.hero:has(.btn)']).toBe(
+    ':has(.btn) names .btn, which the port does not keep; :has() reads tags, attributes and states',
   )
+  // The markup decides a sibling of static classes: the first .btn follows .title.
+  expect(reasons['.title + .btn']).toBeUndefined()
   expect(reasons['.gone']).toMatch(/^matches no element/)
   expect(
     planned.find((rule) => rule.rule.selector === '.hero')?.reason,
@@ -149,6 +150,13 @@ test('a section folds into parts with media, context, state and pseudo keys', ()
     Root: { padding: '16px', '@supports-display-grid': { display: 'grid' } },
     Title: { color: '#111', '@within js': { opacity: '0' } },
     Btn: {
+      color: 'red',
+      margin: '0',
+      ':hover': { color: 'blue' },
+      '@md': { padding: '8px' },
+      ':open': { opacity: '.5' },
+    },
+    Btn2: {
       color: 'red',
       ':hover': { color: 'blue' },
       '@md': { padding: '8px' },
@@ -286,4 +294,66 @@ test('branches that each hold an !important value keep their order', () => {
     ':nth-child(2)',
     ':nth-child(3)',
   ])
+})
+
+test('a context found by position is provided by the elements that hold its readers', () => {
+  const sheet = `.dots [aria-current="true"] i { opacity: 1 }`
+  const page = `<!doctype html><html><body>
+<section class="hero"><div class="dots">
+<button aria-current="true"><i></i></button><button><i></i></button><span>x</span>
+</div></section>
+<script>document.querySelector('button').setAttribute('aria-current', 'true')</script>
+</body></html>`
+  const { result } = setup(sheet, page)
+  const [hero] = result.sections
+  expect(hero!.contexts).toEqual({
+    'dots-aria-current': { states: ['aria-current-true'] },
+  })
+  expect(hero!.styles).toEqual({
+    Root: {},
+    Button: { $context: 'dots-aria-current' },
+    I: { '@within dots-aria-current:aria-current-true': { opacity: '1' } },
+  })
+  const parts = [...hero!.partOf.entries()].map(([el, part]) => [el.tag, part])
+  expect(parts.filter(([tag]) => tag === 'span')).toEqual([])
+})
+
+test('a play state under a universal subject reaches only the elements that animate', () => {
+  const sheet = `.spin { animation: turn 1s infinite }
+.glow::after { content: ''; animation: pulse 2s infinite }
+.strip.zz * , .strip.zz *::after { animation-play-state: paused !important }`
+  const page = `<!doctype html><html><body>
+<section class="strip"><i class="spin"></i><b>still</b><span class="glow"></span></section>
+<script>document.querySelector('.strip').classList.toggle('zz', true)</script>
+</body></html>`
+  const { planned, result } = setup(sheet, page)
+  const [strip] = result.sections
+  expect(planned[2]!.reason).toBeUndefined()
+  const within = Object.keys(strip!.styles.Spin!).find((key) =>
+    key.startsWith('@within'),
+  )!
+  expect(strip!.styles.Spin![within]).toEqual({ animationPlayState: 'paused' })
+  expect(strip!.styles.Glow![within]).toEqual({
+    '::after': { animationPlayState: 'paused' },
+  })
+  expect(strip!.styles.B).toBeUndefined()
+})
+
+test('a rule naming its subjects in :is() styles each branch, ranked as written', () => {
+  const sheet = `.spin, .ring i { animation: turn 1s infinite }
+.ring i { animation-play-state: running }
+.hero.zz :is(.spin, .ring i) { animation-play-state: paused !important }`
+  const page = `<!doctype html><html><body>
+<section class="hero"><i class="spin"></i><b class="ring"><i></i></b></section>
+<script>document.querySelector('.hero').classList.toggle('zz', true)</script>
+</body></html>`
+  const { planned, result } = setup(sheet, page)
+  expect(planned[2]!.reason).toBeUndefined()
+  const [hero] = result.sections
+  const paused = (part: string) =>
+    Object.entries(hero!.styles[part]!).find(([key]) =>
+      key.startsWith('@within'),
+    )?.[1]
+  expect(paused('Spin')).toEqual({ animationPlayState: 'paused' })
+  expect(paused('I')).toEqual({ animationPlayState: 'paused' })
 })

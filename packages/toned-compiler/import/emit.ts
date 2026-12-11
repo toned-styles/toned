@@ -414,6 +414,7 @@ export function brandSource(
   runtime: string[] = [],
   animations: Record<string, unknown> = {},
   parameters: Record<string, unknown> = {},
+  document: Record<string, unknown> = {},
 ): string {
   const durations = { ...vocab.durations }
   if (durations.base === undefined) durations.base = 320
@@ -473,6 +474,10 @@ export function brandSource(
       }${runtime.length ? `\n  variables: ${literal(runtime, '  ')},` : ''}${
         Object.keys(parameters).length
           ? `\n  parameters: ${literal(parameters, '  ')},`
+          : ''
+      }${
+        Object.keys(document).length
+          ? `\n  document: ${literal(document, '  ')},`
           : ''
       }\n}`,
     )

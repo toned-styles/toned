@@ -15,6 +15,7 @@ import {
   type SourceDeclaration,
   type SourceRule,
 } from './css.ts'
+import { documentLayer, focusRingRewrites } from './document.ts'
 import {
   brandSource,
   effectsSource,
@@ -34,7 +35,7 @@ import {
   type Report,
 } from './report.ts'
 import { readDynamic, rewriteScript } from './scripts.ts'
-import { parseSelectorList } from './selector.ts'
+import { expandIs, parseSelectorList } from './selector.ts'
 import {
   buildSections,
   planRules,
@@ -200,8 +201,15 @@ export function importPage(options: ImportOptions): ImportResult {
     (section) => section.elements ?? [...walk(section.element)],
   )
   const carried = new Set(scope.flatMap((element) => classes(element)))
+  // A ring colour under an ancestor is planned as that ancestor's --focus-ring.
+  const ringRewrites = focusRingRewrites(rules)
+  const ringIds = new Set(
+    [...ringRewrites.values()].flatMap((rule) =>
+      rule.declarations.map((d) => d.id),
+    ),
+  )
   const planned = planRules(
-    rules,
+    rules.map((rule) => ringRewrites.get(rule.id) ?? rule),
     {
       ...dynamic,
       markupStates: new Set(
@@ -232,7 +240,9 @@ export function importPage(options: ImportOptions): ImportResult {
     }
     uses.push({
       id: declaration.id,
-      property: camel(declaration.property),
+      property: ringIds.has(declaration.id)
+        ? '--focus-ring'
+        : camel(declaration.property),
       value: value.value,
       rule: declaration.ruleId,
       ...(value.runtime.length ? { runtime: value.runtime } : {}),
@@ -274,9 +284,34 @@ export function importPage(options: ImportOptions): ImportResult {
     uses.filter((use) => !rootDeclaration.has(use.id)),
     scriptVars,
   )
+  const document = documentLayer(rules, valueOf)
+  // A reduced-motion stop is carried when every animation it can reach
+  // already stops under reduced motion.
+  const allStop = Object.values(motion.animations).every(
+    (animation) => animation.reducedMotion === 'none',
+  )
+  const ruleOf = new Map(rules.map((rule) => [rule.id, rule]))
+  const declarationById = new Map(declarations.map((d) => [d.id, d]))
+  const motionStop = (id: number): Outcome | undefined => {
+    const declaration = declarationById.get(id)
+    if (!declaration || !allStop) return undefined
+    const rule = ruleOf.get(declaration.ruleId)
+    if (
+      rule?.kind !== 'style' ||
+      !rule.atRules.some((at) => /prefers-reduced-motion:\s*reduce/.test(at)) ||
+      !(
+        (declaration.property === 'animation' ||
+          declaration.property === 'animation-name') &&
+        declaration.value.trim() === 'none'
+      )
+    )
+      return undefined
+    return { kind: 'token', prop: 'animation.reducedMotion', token: 'none' }
+  }
   const outcomes = new Map<number, Outcome>()
   for (const [id, reason] of structural) {
-    const carried = motion.outcomes.get(id)
+    const carried =
+      motion.outcomes.get(id) ?? document.outcomes.get(id) ?? motionStop(id)
     // Keyframes the brand declares leave the structural sheet.
     if (carried) structural.delete(id)
     outcomes.set(id, carried ?? { kind: 'structural', reason })
@@ -355,7 +390,7 @@ export function importPage(options: ImportOptions): ImportResult {
       rule.kind === 'style' &&
       rule.declarations.some((d) => structural.has(d.id))
     )
-      for (const complex of parseSelectorList(rule.selector))
+      for (const complex of parseSelectorList(rule.selector).flatMap(expandIs))
         for (const compound of complex.compounds)
           for (const simple of compound.simples)
             if (simple.kind === 'class') keptClasses.add(simple.name)
@@ -400,6 +435,7 @@ export function importPage(options: ImportOptions): ImportResult {
         .sort(),
       motion.animations,
       parameters.parameters,
+      document.document,
     )
   }
 
