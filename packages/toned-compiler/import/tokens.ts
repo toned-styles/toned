@@ -11,13 +11,18 @@
  *
  * @module import/tokens
  */
+import { pseudoElementByKey } from '@toned/core/core'
 import { SITE_BRIDGES } from '@toned/systems/site'
 
 import type { Rules, Sources } from './structure.ts'
 import { words } from './values.ts'
-import type { Outcome } from './vocabulary.ts'
+import { STEP_PROPS, type Outcome } from './vocabulary.ts'
 
-export type TokenRules = { [key: string]: string | number | TokenRules }
+const STEP = /^-?\d+(\.\d+)?$/
+
+export type TokenRules = {
+  [key: string]: string | number | string[] | TokenRules
+}
 
 const BRIDGE_BY_SELECTOR = new Map(
   Object.entries(SITE_BRIDGES).map(([name, bridge]) => [
@@ -56,14 +61,17 @@ export function tokenRules(
   /** Parameters typed as numbers, written as numbers. */
   numeric: ReadonlySet<string>,
   where = '',
+  /** The token a block's rules compose for a prop, when more than one sets
+   * it: a type role, or a border rule a width and a shorthand share. */
+  composedOf: (block: Rules, prop: string) => string | undefined = () =>
+    undefined,
 ): TokenRules {
   const out: TokenRules = {}
   for (const [key, value] of Object.entries(rules)) {
     if (
       typeof value === 'object' &&
       key.startsWith('::') &&
-      key !== '::before' &&
-      key !== '::after'
+      !pseudoElementByKey(key)
     ) {
       const [name, values] = bridgeOf(key, value, where)
       const bridges = (out['$bridge'] ?? {}) as TokenRules
@@ -78,11 +86,13 @@ export function tokenRules(
         outcomeOf,
         numeric,
         `${where}${key} `,
+        composedOf,
       )
       continue
     }
-    if (key === '$context') {
-      out[key] = value
+    if (key === '$context' && typeof value === 'string') {
+      const names = value.split(' ')
+      out[key] = names.length > 1 ? names : value
       continue
     }
     const id = sources.get(rules)?.get(key)
@@ -91,10 +101,13 @@ export function tokenRules(
     if (outcome?.kind === 'carried') continue
     if (outcome?.kind !== 'token')
       throw new Error(
-        `${where}${key}: ${value} has no token outcome (${outcome?.kind ?? 'no declaration'})`,
+        `${where}${key}: ${value} has no token outcome (${outcome ? `${outcome.kind}${'reason' in outcome ? `: ${outcome.reason}` : ''}` : 'no declaration'})`,
       )
     const props = outcome.prop.split(' + ')
-    const tokens = props.length > 1 ? words(outcome.token) : [outcome.token]
+    const composed =
+      props.length === 1 ? composedOf(rules, outcome.prop) : undefined
+    const tokens =
+      props.length > 1 ? words(outcome.token) : [composed ?? outcome.token]
     if (tokens.length !== props.length)
       throw new Error(
         `${where}${key}: ${props.length} props (${outcome.prop}) but ${tokens.length} tokens (${outcome.token})`,
@@ -103,7 +116,10 @@ export function tokenRules(
       const token = tokens[i]!
       // A later value wins, as in the cascade: it moves to the end.
       delete out[prop]
-      out[prop] = numeric.has(prop) ? Number(token) : token
+      out[prop] =
+        numeric.has(prop) || (STEP_PROPS.has(prop) && STEP.test(token))
+          ? Number(token)
+          : token
     }
   }
   return out

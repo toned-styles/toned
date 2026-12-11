@@ -195,8 +195,54 @@ test('a sibling with no state is the markup to decide', () => {
     conditions: [':hover'],
   })
   expect(plan('.list > li + li')).toMatchObject({ match: '.list > li + li' })
-  // A sibling in a state needs a relation the importer does not plan yet.
-  expect(plan('.tab.on + .panel').structural).toMatch(/sibling .* state/)
+  // A sibling the port names only by a class it drops cannot hold a state.
+  expect(plan('.tab.on + .panel').structural).toMatch(/:has.*\.tab/)
+})
+
+test('a sibling in a state is a state of the parent that holds both', () => {
+  expect(plan('.opt input:checked + .box')).toMatchObject({
+    match: '.opt input + .box',
+    within: ['@within holds-input:has-child-input-checked'],
+    states: { 'has-child-input-checked': ':has(> input:checked)' },
+    contexts: {
+      'holds-input': {
+        parentOf: '.opt input + .box',
+        states: ['has-child-input-checked'],
+      },
+    },
+    siblings: [
+      { child: '.opt input + .box', sibling: 'input', adjacent: true },
+    ],
+  })
+  // Further down, the parent of the sibling's neighbour still provides it.
+  expect(plan('.devs input:checked ~ .box .pic img')).toMatchObject({
+    match: '.devs input ~ .box .pic img',
+    within: ['@within holds-input:has-child-input-checked'],
+    contexts: { 'holds-input': { parentOf: '.devs input ~ .box' } },
+    siblings: [
+      { child: '.devs input ~ .box', sibling: 'input', adjacent: false },
+    ],
+  })
+  // An ancestor's own state stays its own context.
+  expect(plan('.sw .opt:hover input:not(:checked) + .box')).toMatchObject({
+    within: [
+      '@within opt:hover',
+      '@within holds-input:has-child-input-not-checked',
+    ],
+    states: { 'has-child-input-not-checked': ':has(> input:not(:checked))' },
+  })
+})
+
+test('the root holding several states is one document context', () => {
+  expect(plan(':root:not(.js):has(#dev-ring:checked) .kit')).toMatchObject({
+    match: '.kit',
+    within: ['@within not-data-js-has-dev-ring-checked'],
+    contexts: {
+      'not-data-js-has-dev-ring-checked': {
+        root: ':not([data-js]):has(#dev-ring:checked)',
+      },
+    },
+  })
 })
 
 test('a :not() of static markup is the markup to decide', () => {
@@ -225,8 +271,12 @@ test(':has() on the subject is a state named after what it holds', () => {
   expect(plan('.opt:has(.on)')).toMatchObject({
     states: { 'has-data-on': ':has([data-on])' },
   })
-  // A class the port does not keep cannot be named in a state.
+  // A class the port does not keep cannot be named in a state; an id it
+  // keeps can.
   expect(plan('.opt:has(.chip)').structural).toMatch(/:has.*\.chip/)
+  expect(plan('.opt:has(#dev-ring:checked)')).toMatchObject({
+    states: { 'has-dev-ring-checked': ':has(#dev-ring:checked)' },
+  })
   // On an ancestor it is a state that ancestor's context declares.
   expect(plan('.opt:has(input:checked) .x')).toMatchObject({
     match: '.opt .x',
@@ -314,4 +364,16 @@ test('a pseudo-class the core does not build in is a state the brand declares, n
     conditions: [':focus-visible'],
     states: {},
   })
+})
+
+test('a state name keeps the combinators its selector reads', () => {
+  expect(plan('.a:has(> input:checked)').conditions).toEqual([
+    ':has-child-input-checked',
+  ])
+  expect(plan('.a:has(input:checked)').conditions).toEqual([
+    ':has-input-checked',
+  ])
+  expect(plan('.a:has(input + .on)').conditions).toEqual([
+    ':has-input-next-data-on',
+  ])
 })

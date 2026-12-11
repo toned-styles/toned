@@ -609,6 +609,39 @@ describe('steps', () => {
   })
 })
 
+describe('alphas', () => {
+  test('a brand adds the wash steps the shared alpha scale lacks, so they compile to classes', () => {
+    const site = defineSiteSystem({
+      ...bare,
+      id: 'washes',
+      colors: ['ink'],
+      alphas: [12, 84],
+    })
+    const sheet = site.stylesheet({ Veil: { bgColor: 'ink/12' } })
+    const { css, manifest } = buildStyles(site, { sheets: [sheet] })
+    const veil = createWebRenderer(site, { manifest }).resolve(sheet).Veil
+    expect(JSON.stringify(veil.style ?? {})).not.toContain('toned-alpha')
+    expect(css).toContain('0.12')
+  })
+})
+
+describe('type roles', () => {
+  test('a role under font: inherit inherits every longhand but its own', () => {
+    const site = defineSiteSystem({
+      ...bare,
+      id: 'inherits',
+      type: { control: { font: 'inherit', fontSize: '14px' } },
+    })
+    const sheet = site.stylesheet({ Button: { typeRole: 'control' } })
+    const { css, manifest } = buildStyles(site, { sheets: [sheet] })
+    const button = createWebRenderer(site, { manifest }).resolve(sheet).Button
+    expect(css).toContain(
+      '.inherits--typeRole_control{font:inherit;font-size:14px;}',
+    )
+    expect(button.className).toContain('inherits--typeRole_control')
+  })
+})
+
 describe('margin', () => {
   test('a document offsets one element from its flow on the space scale', () => {
     expect(run({ marginTop: 7, marginBottom: 0 })).toMatchObject({
@@ -659,6 +692,45 @@ describe('parameters', () => {
         parameters: { i: 'number' },
       }),
     ).toThrow(/parameter i is not a custom property/)
+  })
+})
+
+describe('registered parameters', () => {
+  const tinted = defineSiteSystem({
+    ...bare,
+    id: 'tint',
+    parameters: {
+      '--paper': {
+        syntax: '<color>',
+        initial: '#F7F4EF',
+        values: ['#F3F3F1', '#F9F4EA'],
+      },
+      '--lift': { syntax: '<number>', initial: '0', inherits: false },
+    },
+  })
+
+  test('a registered parameter is a typed custom property the document layer registers', () => {
+    expect(tinted.documentCss).toContain(
+      "@property --paper{syntax:'<color>';inherits:true;initial-value:#F7F4EF}",
+    )
+    expect(tinted.documentCss).toContain(
+      "@property --lift{syntax:'<number>';inherits:false;initial-value:0}",
+    )
+    const style = tinted.exec(
+      { tokens: {}, useClassName: false, platform: 'web' },
+      { '--paper': '#F9F4EA', '--lift': 2 },
+    ).style as Record<string, unknown>
+    expect(style).toMatchObject({ '--paper': '#F9F4EA', '--lift': '2' })
+  })
+
+  test('a registered parameter other than a number lists its values', () => {
+    expect(() =>
+      defineSiteSystem({
+        ...bare,
+        id: 'bad',
+        parameters: { '--paper': { syntax: '<color>', initial: '#fff' } },
+      }),
+    ).toThrow(/--paper is a <color>; list the values a part may set/)
   })
 })
 
@@ -755,6 +827,21 @@ describe('motion literals', () => {
 })
 
 describe('pseudo elements', () => {
+  test('a site draws scroll buttons, scroll markers and the marker group, with their own states', () => {
+    const site = defineSiteSystem({ ...bare, id: 'scroll', colors: ['ink'] })
+    const sheet = site.stylesheet({
+      Track: {
+        '::scroll-button(*)': { opacity: 0, ':disabled': { opacity: 0.35 } },
+        '::scroll-marker-group': { display: 'flex' },
+      },
+    })
+    const { css, manifest } = buildStyles(site, { sheets: [sheet] })
+    const track = createWebRenderer(site, { manifest }).resolve(sheet).Track
+    expect(track.className).toContain('scroll--toned-scroll-button-opacity')
+    expect(css).toContain('::scroll-button(*):disabled{opacity:')
+    expect(css).toContain('::scroll-marker-group{display:')
+  })
+
   test("a part's ::before block draws through the host, and the build emits its rules", () => {
     const site = defineSiteSystem({
       ...bare,

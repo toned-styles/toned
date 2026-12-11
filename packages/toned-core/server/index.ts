@@ -15,12 +15,24 @@ import {
   systemDefinition,
 } from '../build/manifest.ts'
 import {
+  partAtoms,
+  partClass,
+  partHash,
+  partMarkers,
+  withoutChannels,
+  partPrefix,
+  sharePrefix,
+} from '../build/parts.ts'
+import { assertPlanInSubset } from '../build/subset.ts'
+import {
+  type CompiledPlan,
   compilePlan,
   compileRules,
   explain as explainPlan,
   foldOperations,
   resolvePlan,
 } from '../core/plan.ts'
+import { pseudoMarker } from '../core/pseudo-elements.ts'
 import { getStylesheetPlan } from '../stylesheet/plans.ts'
 import {
   lowerNativeAnimation,
@@ -37,11 +49,8 @@ import type {
   TokenSystem,
   Tokens,
 } from '../types/index.ts'
-import {
-  certifyImmutableReference,
-  immutableSnapshot,
-  isImmutableSnapshot,
-} from '../utils/immutable.ts'
+import { cssVariableTokens } from '../utils/css-variable-tokens.ts'
+import { immutableSnapshot, isImmutableSnapshot } from '../utils/immutable.ts'
 import { BoundedMemo, plainKey } from '../utils/plain-key.ts'
 import { resolvePlatformKeys } from '../utils/platform.ts'
 import { SYMBOL_DEFAULTS } from '../utils/symbols.ts'
@@ -85,6 +94,9 @@ export interface PureRenderer<S extends TokenStyleDeclaration> {
   readonly tokens: SystemTheme<S>
   readonly manifest: BuildManifest | undefined
   validate(sheet: object): void
+  /** A resolved part as this renderer's build wrote it: the class of a
+   *  part style the subset build compiled (build/parts.ts), or unchanged. */
+  compilePart(props: ResolvedProps): ResolvedProps
   readonly t: TokenSystem<S>['t']
   resolve<T extends object>(
     sheet: T,
@@ -96,15 +108,7 @@ export interface PureRenderer<S extends TokenStyleDeclaration> {
   ): ReturnType<typeof explainPlan> & { output: SheetOutput<T> }
 }
 
-/** CSS custom-property references without mutable process-global token state. */
-export function cssVariableTokens(): Tokens {
-  return certifyImmutableReference(
-    new Proxy(Object.freeze(Object.create(null)) as Tokens, {
-      get: (_target, key) =>
-        typeof key === 'string' ? `var(--${key})` : undefined,
-    }),
-  )
-}
+export { cssVariableTokens } from '../utils/css-variable-tokens.ts'
 
 /** Explicit lightweight token composition, usable before a CSS manifest exists. */
 export function createTokenStyles<S extends TokenStyleDeclaration>(
@@ -154,6 +158,46 @@ export function createRenderer<S extends TokenStyleDeclaration>(
       conditions: [...sourceManifest.conditions],
       ...(sourceManifest.extensions
         ? { extensions: [...sourceManifest.extensions] }
+        : {}),
+      ...(sourceManifest.subset
+        ? {
+            subset: {
+              atoms: [...sourceManifest.subset.atoms],
+              pseudoElements: [...sourceManifest.subset.pseudoElements],
+              states: [...sourceManifest.subset.states],
+              alphas: [...sourceManifest.subset.alphas],
+              media: [...sourceManifest.subset.media],
+              ...(sourceManifest.subset.parts
+                ? { parts: [...sourceManifest.subset.parts] }
+                : {}),
+              ...(sourceManifest.subset.bare
+                ? { bare: [...sourceManifest.subset.bare] }
+                : {}),
+              ...(sourceManifest.subset.shared
+                ? {
+                    shared: sourceManifest.subset.shared.map((list) => [
+                      ...list,
+                    ]),
+                  }
+                : {}),
+              ...(sourceManifest.subset.carried
+                ? { carried: [...sourceManifest.subset.carried] }
+                : {}),
+              ...(sourceManifest.subset.carriedStates
+                ? { carriedStates: [...sourceManifest.subset.carriedStates] }
+                : {}),
+              ...(sourceManifest.subset.carriedPseudo
+                ? { carriedPseudo: [...sourceManifest.subset.carriedPseudo] }
+                : {}),
+              ...(sourceManifest.subset.pseudoAnimations
+                ? {
+                    pseudoAnimations: [
+                      ...sourceManifest.subset.pseudoAnimations,
+                    ],
+                  }
+                : {}),
+            },
+          }
         : {}),
     })
   const backend = Object.freeze({
@@ -206,6 +250,89 @@ export function createRenderer<S extends TokenStyleDeclaration>(
     if (lowered.animation && played) played[part] = lowered.animation
     return { ...props, style: lowered.style }
   }
+  const assertSubset = (plan: CompiledPlan, compiledSheet = false) => {
+    if (backend.id === 'css-vars' && manifest?.subset)
+      assertPlanInSubset(
+        manifest.systemId,
+        manifest.subset,
+        system.system,
+        plan,
+        !!system.id,
+        compiledSheet,
+      )
+  }
+  // A part style the subset build compiled renders as its class
+  // (build/parts.ts); any other style stays inline.
+  const compiledParts =
+    backend.id === 'css-vars' && manifest?.subset?.parts?.length
+      ? new Map(manifest.subset.parts.map((hash, index) => [hash, index]))
+      : undefined
+  const prefix = partPrefix(system)
+  const shared = compiledParts && manifest?.subset?.shared
+  const sharedPrefix = sharePrefix(system)
+  /** A part's class, and the classes of the conditions it shares. */
+  const bare = new Set(compiledParts ? manifest?.subset?.bare : undefined)
+  const partClasses = (index: number) =>
+    [
+      ...(bare.has(index) ? [] : [partClass(prefix, index)]),
+      ...(shared?.[index] ?? []).map((group) => partClass(sharedPrefix, group)),
+    ].join(' ')
+  // An atom only compiled parts carry has no rule of its own: a rendering
+  // the build never compiled that needs one would lose its style.
+  // So has a pseudo element field only compiled parts draw.
+  const carried =
+    backend.id === 'css-vars' &&
+    (manifest?.subset?.carried?.length ||
+      manifest?.subset?.carriedPseudo?.length)
+      ? new Set([
+          ...(manifest.subset.carried ?? []),
+          ...(manifest.subset.carriedPseudo ?? []).map((entry) => {
+            const [name = '', field = ''] = entry.split(':')
+            return pseudoMarker(name, field)
+          }),
+        ])
+      : undefined
+  const namespace = system.id ? `${system.id}--` : ''
+  const loose = (props: ResolvedProps): ResolvedProps => {
+    if (carried)
+      for (const name of (props.className ?? '').split(/\s+/)) {
+        const key = name.startsWith(namespace)
+          ? name.slice(namespace.length)
+          : name
+        if (carried.has(key))
+          throw new Error(
+            `Toned renderer: a part renders ${name}, which only compiled parts carry, with a style the subset build never compiled (other tokens, variants or facts); render it in a sheet buildStyles({ subset }) compiles, or regenerate CSS`,
+          )
+      }
+    return props
+  }
+  const compiled = (props: ResolvedProps): ResolvedProps => {
+    const hash = compiledParts && partHash(props.style)
+    if (!hash) return loose(props)
+    // A part that carries its atoms leaves only the markers on the element.
+    const carrying = partHash(
+      props.style,
+      partAtoms(props.className ?? '', system.id).join(' '),
+    )
+    // A compiled part draws its pseudo elements in its own rules: it leaves
+    // their channels off the element.
+    const className = withoutChannels(props.className ?? '', system.id)
+    if (carrying && compiledParts!.has(carrying))
+      return {
+        className: [
+          ...partMarkers(className, system.id),
+          partClasses(compiledParts!.get(carrying)!),
+        ].join(' '),
+        style: EMPTY_STYLE,
+      }
+    if (!compiledParts!.has(hash)) return loose(props)
+    loose({ className, style: props.style })
+    return {
+      className:
+        `${className} ${partClasses(compiledParts!.get(hash)!)}`.trim(),
+      style: EMPTY_STYLE,
+    }
+  }
   const validated = new WeakSet<object>()
   const validate = (sheet: object) => {
     if (validated.has(sheet)) return
@@ -223,7 +350,9 @@ export function createRenderer<S extends TokenStyleDeclaration>(
         manifest,
         resolvePlatformKeys(plan.rules, backend.platform),
       )
-    backend.validatePlan?.(compilePlan(system, sheet, backend.platform))
+    const compiled = compilePlan(system, sheet, backend.platform)
+    backend.validatePlan?.(compiled)
+    assertSubset(compiled, true)
     validated.add(sheet)
   }
   const inputs = (sheet: object, input: RuntimeInput) => ({
@@ -260,6 +389,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
     tokens,
     manifest,
     validate,
+    compilePart: compiled,
     t: createTokenComposer(
       () => system,
       () => ({
@@ -277,6 +407,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
           assertManifestConditions(manifest, rules)
         const plan = compileRules(system, rules, backend.platform)
         backend.validatePlan?.(plan)
+        assertSubset(plan)
         if (backend.id === 'css-vars')
           return resolveCssPlan(plan, system, tokens, {})['Root']!
         const selected =
@@ -338,15 +469,14 @@ export function createRenderer<S extends TokenStyleDeclaration>(
                 lower(foldOperations(selected[part]!), played, part),
               )
       } else {
-        Object.assign(
-          result,
-          resolveCssPlan(
-            compilePlan(system, sheet, 'web'),
-            system,
-            activeTokens,
-            facts,
-          ),
+        const resolved = resolveCssPlan(
+          compilePlan(system, sheet, 'web'),
+          system,
+          activeTokens,
+          facts,
         )
+        for (const [part, props] of Object.entries(resolved))
+          result[part] = compiled(props)
       }
       const output = immutableSnapshot(result) as SheetOutput<T>
       for (const [part, animation] of Object.entries(played))
@@ -359,6 +489,7 @@ export function createRenderer<S extends TokenStyleDeclaration>(
   return renderer
 }
 const MAX_RESOLUTIONS_PER_SHEET = 64
+const EMPTY_STYLE = Object.freeze({})
 
 export function createWebRenderer<S extends TokenStyleDeclaration>(
   system: TokenSystem<S>,

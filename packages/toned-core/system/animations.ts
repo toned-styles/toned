@@ -31,7 +31,8 @@ import type {
 } from '../types/tokens.ts'
 import { isAnimationDefinition } from '../types/tokens.ts'
 import { serializeCssValue } from '../utils/css-value.ts'
-import { camelToKebab } from '../utils/css.ts'
+import { camelToKebab, transformsApart } from '../utils/css.ts'
+import { valueClassName } from '../utils/value-class.ts'
 
 /** The media condition toned owns for reduced motion. */
 export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
@@ -267,6 +268,29 @@ export function animationTokens(
     : undefined
 }
 
+/**
+ * The animations a subset build plays: those whose `animation` token value
+ * (`rise`, or an override `rise~keep`) is among the atoms its sheets use.
+ * Every other animation's keyframes and reduced-motion forms stay out.
+ */
+export function playedAnimations(
+  animations: Readonly<Record<string, AnimationInput>>,
+  tokens: Readonly<Record<string, unknown>> | undefined,
+  atoms: ReadonlySet<string>,
+): Record<string, AnimationInput> {
+  const key = animationTokens(tokens, animations)?.keys.animation
+  const values = new Set<string>()
+  if (key)
+    for (const atom of atoms)
+      if (atom.startsWith(`${key}_`))
+        values.add(atom.slice(key.length + 1).split('~')[0]!)
+  return Object.fromEntries(
+    Object.entries(animations).filter(([name]) =>
+      values.has(valueClassName(name)),
+    ),
+  )
+}
+
 /** The token value a part's override folds into: `pulse~keep`. */
 export const overrideValue = (name: string, mode: ReducedMotion) =>
   `${name}~${modeSlug(mode)}`
@@ -325,24 +349,34 @@ export function frameCss(frame: AnimationFrame): string {
       : typeof value === 'number'
         ? `${value}px`
         : value
+  const apart = transformsApart(
+    Object.keys(frame).map((property) =>
+      property.replace(/^(translate|scale)[XY]$/, '$1'),
+    ),
+  )
+  const put = (property: string, value: string) => {
+    css += `${property}:${apart(property, value)};`
+  }
   let translated = false
   let scaled = false
   for (const [property, value] of Object.entries(frame)) {
     if (property === 'translateX' || property === 'translateY') {
       if (translated) continue
       translated = true
-      css += `translate:${px(frame['translateX'])} ${px(frame['translateY'])};`
+      put('translate', `${px(frame['translateX'])} ${px(frame['translateY'])}`)
     } else if ((property === 'scaleX' || property === 'scaleY') && !scaled) {
       scaled = true
       const base = Number(frame['scale'] ?? 1)
-      css += `scale:${base * Number(frame['scaleX'] ?? 1)} ${base * Number(frame['scaleY'] ?? 1)};`
+      put(
+        'scale',
+        `${base * Number(frame['scaleX'] ?? 1)} ${base * Number(frame['scaleY'] ?? 1)}`,
+      )
     } else if (property === 'scaleX' || property === 'scaleY') continue
     else if (property === 'scale' && ('scaleX' in frame || 'scaleY' in frame))
       continue
     else if (property === 'rotate' && typeof value === 'number')
-      css += `rotate:${value}deg;`
-    else
-      css += `${camelToKebab(property)}:${serializeCssValue(property, value)};`
+      put('rotate', `${value}deg`)
+    else put(camelToKebab(property), serializeCssValue(property, value))
   }
   return css
 }
@@ -367,21 +401,49 @@ const resting = (frame: AnimationFrame | undefined, keyframes: string) =>
  */
 export function animationCss(
   animations: Readonly<Record<string, AnimationInput>>,
+  played: Readonly<Record<string, AnimationInput>> = animations,
   /** Whether a part can override a mode: the system registers the
    *  `reducedMotion` token. Without it no variant can be named, so none is
    *  emitted. */
   overrides = true,
 ): string {
+  const names = keyframesNames(animations)
   const timed: Record<string, AnimationInput> = {}
   const scrolled: Record<string, AnimationInput> = {}
-  for (const [name, entry] of Object.entries(animations))
+  for (const [name, entry] of Object.entries(played))
     (isAnimationDefinition(entry) && entry.timeline !== undefined
       ? scrolled
       : timed)[name] = entry
-  const gated = keyframesCss(scrolled, overrides)
+  const gated = keyframesCss(scrolled, names, overrides)
   return gated
-    ? `${keyframesCss(timed, overrides)}${SCROLL_TIMELINE_SUPPORTS} {${gated}}`
-    : keyframesCss(timed, overrides)
+    ? `${keyframesCss(timed, names, overrides)}${SCROLL_TIMELINE_SUPPORTS} {${gated}}`
+    : keyframesCss(timed, names, overrides)
+}
+
+/**
+ * The name each animation's keyframes go by: the first animation's with the
+ * same keyframes, reduced-motion form, last frame and kind of timeline. Animations that
+ * differ only in timing (an importer's `on`, `on-2`, `on-3`) play one
+ * `@keyframes`, each with its own duration, delay and easing.
+ */
+export function keyframesNames(
+  animations: Readonly<Record<string, AnimationInput>>,
+): ReadonlyMap<string, string> {
+  const first = new Map<string, string>()
+  const names = new Map<string, string>()
+  for (const [name, entry] of Object.entries(animations)) {
+    if (!isAnimationDefinition(entry)) continue
+    const key = JSON.stringify([
+      entry.keyframes,
+      entry.reducedMotion,
+      endOffset(entry),
+      entry.timeline !== undefined,
+    ])
+    const known = first.get(key)
+    if (known === undefined) first.set(key, name)
+    else names.set(name, known)
+  }
+  return names
 }
 
 /**
@@ -394,18 +456,23 @@ export const SCROLL_TIMELINE_SUPPORTS =
 
 function keyframesCss(
   animations: Readonly<Record<string, AnimationInput>>,
+  names: ReadonlyMap<string, string>,
   overrides: boolean,
 ): string {
   let styles = ''
   let reduced = ''
   let variables = ''
-  for (const [name, entry] of Object.entries(animations)) {
+  const written = new Set<string>()
+  for (const [played, entry] of Object.entries(animations)) {
     // A bare keyframes record (a declaration built without defineAnimations)
     // has no reduced-motion behaviour to emit.
     if (!isAnimationDefinition(entry)) {
-      styles += keyframesRule(`toned_${name}`, authored(entry))
+      styles += keyframesRule(`toned_${played}`, authored(entry))
       continue
     }
+    const name = names.get(played) ?? played
+    if (written.has(name)) continue
+    written.add(name)
     const body = authored(entry.keyframes)
     styles += keyframesRule(`toned_${name}`, body)
     if (entry.reducedMotion === undefined) continue
@@ -473,6 +540,7 @@ const ANIMATION_FIELDS = [
   'animationIterationCount',
   'animationDirection',
   'animationFillMode',
+  'animationPlayState',
   'animationTimeline',
   'animationRange',
 ] as const

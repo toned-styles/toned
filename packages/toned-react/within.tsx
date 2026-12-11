@@ -18,13 +18,19 @@ export const WithinContext = createContext<Readonly<Record<string, boolean>>>(
   Object.freeze({}),
 )
 
-/** The facts below a provider of `markers`, over the inherited `facts`. */
+/** The facts below a provider of `markers`, over the inherited `facts`. A
+ * context `answersAny` names keeps what outer providers gave (system/contexts.ts). */
 export function provideWithin(
   facts: Readonly<Record<string, boolean>>,
   markers: readonly string[],
+  answersAny: (name: string) => boolean = () => false,
 ): Readonly<Record<string, boolean>> {
   const next: Record<string, boolean> = {}
-  const names = new Set(markers.map((marker) => marker.split('=')[0]!))
+  const names = new Set(
+    markers
+      .map((marker) => marker.split('=')[0]!)
+      .filter((name) => !answersAny(name)),
+  )
   for (const [key, value] of Object.entries(facts)) {
     const name = /^@within ([^=:]+)/.exec(key)?.[1]
     if (!name || !names.has(name)) next[key] = value

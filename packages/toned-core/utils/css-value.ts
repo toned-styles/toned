@@ -21,7 +21,7 @@ export function serializeCssValue(property: string, value: unknown): string {
   return String(value)
 }
 
-const CSS_WIDE_KEYWORDS = new Set([
+export const CSS_WIDE_KEYWORDS: ReadonlySet<string> = new Set([
   'inherit',
   'initial',
   'unset',

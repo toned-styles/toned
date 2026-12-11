@@ -15,6 +15,7 @@ import { defineAnimations } from '@toned/core'
 import {
   DEFAULT_TOLERANCE,
   deltaE,
+  parseLength,
   type Rgba,
   type Tolerance,
 } from '@toned/core/nearest'
@@ -26,6 +27,7 @@ import { splitList } from './css.ts'
 import {
   animationDurations,
   measureClamp,
+  sameFluid,
   measureColor,
   measureShadow,
   measureTransition,
@@ -36,6 +38,9 @@ import {
 } from './values.ts'
 
 export type TypeRole = {
+  /** `font: inherit` (or another CSS-wide keyword) under the role's own
+   * fields: every longhand the rule does not set keeps that keyword. */
+  font?: string
   fontFamily?: string
   fontSize: string
   lineHeight?: string
@@ -313,6 +318,16 @@ const MARGIN: Record<string, string> = {
   marginRight: 'marginRight',
 }
 const OFFSETS = new Set(['top', 'left', 'right', 'bottom'])
+/**
+ * The site props a space step writes to: the scale holds numbers, so a step
+ * there is a number, never the string of one, which the site would pass
+ * through as a unitless length.
+ */
+export const STEP_PROPS: ReadonlySet<string> = new Set([
+  ...Object.values(SPACE),
+  ...Object.values(MARGIN),
+  ...OFFSETS,
+])
 const TYPE_PROPS = new Set([
   'fontSize',
   'lineHeight',
@@ -377,7 +392,12 @@ const TRANSITIONS: Record<string, string> = {
 const squash = (value: string) => value.replace(/\s+/g, ' ').trim()
 const hex = ({ r, g, b }: Rgba) =>
   `#${[r, g, b].map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`
-const alphaStep = (a: number) => Math.round(a * 20) * 5
+/**
+ * An alpha in percent: the nearest 5% step the shared scale has, or, at zero
+ * colour tolerance, the page's own value to a tenth of a percent.
+ */
+const alphaStep = (a: number, exact = false) =>
+  exact ? Math.round(a * 1000) / 10 : Math.round(a * 20) * 5
 
 const tally = <K>(items: K[]) => {
   const counts = new Map<K, number>()
@@ -431,8 +451,21 @@ function typeTuples(uses: Use[]) {
   for (const use of uses) {
     if (!TYPE_PROPS.has(use.property)) continue
     const tuple = byRule.get(use.rule) ?? {}
-    if (use.property === 'font') Object.assign(tuple, parseFont(use.value))
-    else tuple[use.property as keyof TypeRole] = squash(use.value)
+    if (use.property === 'font' && CSS_WIDE.test(use.value.trim())) {
+      // The keyword resets every longhand before it; later ones override it.
+      byRule.set(use.rule, { font: use.value.trim() })
+      continue
+    }
+    if (use.property === 'font') {
+      // A shorthand sets every font longhand again, an earlier keyword's
+      // too; letter spacing is not one of them.
+      const { letterSpacing } = tuple
+      byRule.set(use.rule, {
+        ...(letterSpacing ? { letterSpacing } : {}),
+        ...parseFont(use.value),
+      })
+      continue
+    } else tuple[use.property as keyof TypeRole] = squash(use.value)
     byRule.set(use.rule, tuple)
   }
   return byRule
@@ -443,7 +476,7 @@ function parseFont(value: string): Partial<TypeRole> {
   const parts = words(value)
   const index = parts.findIndex((word) => {
     const [size] = word.split('/')
-    return toPx(size!) !== undefined || measureClamp(size!) !== undefined
+    return sizeKey(size!) !== undefined
   })
   if (index < 0) return {}
   const [fontSize, lineHeight] = parts[index]!.split('/')
@@ -454,11 +487,85 @@ function parseFont(value: string): Partial<TypeRole> {
   }
 }
 
+/** A font size as px, to order and key roles only: an `em` reads as if at
+ * the root, and the role keeps the size as written. */
 const sizeKey = (size: string): number | undefined => {
-  const px = toPx(size)
+  const px = parseLength(size.trim())
   if (px !== undefined) return Math.round(px)
   const fluid = measureClamp(size)
   return fluid ? Math.round(fluid.max) : undefined
+}
+
+/**
+ * The type one element's declarations compose when two or more rules set it.
+ * The cascade keeps each field from the rule that wins it (`h1` sets the line
+ * height, `.hero h1` the size), so the element's role is all of them together;
+ * one rule's role alone would drop the others' fields.
+ */
+export function composedType(
+  uses: readonly Use[],
+): Partial<TypeRole> | undefined {
+  const typed = uses.filter(
+    (use) => TYPE_PROPS.has(use.property) && !use.runtime?.length,
+  )
+  if (new Set(typed.map((use) => use.rule)).size < 2) return undefined
+  return typeTuples(typed.map((use) => ({ ...use, rule: 0 }))).get(0)
+}
+
+/** The width longhands each border shorthand sets. */
+const WIDTHS_OF: Record<string, readonly string[]> = {
+  border: ['borderWidth', 'borderTopWidth', 'borderBottomWidth'],
+  borderTop: ['borderTopWidth'],
+  borderBottom: ['borderBottomWidth'],
+}
+
+/**
+ * The border rules one element's declarations compose, by width longhand.
+ * A width alone keeps the style the element has, but a part writes one rule
+ * per side: `border: 4px solid` then `border-width: 3px` on one element is a
+ * 3px solid rule, written whole (`borderWidth: 'px3'`).
+ */
+export function composedRules(
+  uses: readonly Use[],
+): Record<string, string> | undefined {
+  const styles: Record<string, string> = {}
+  const out: Record<string, string> = {}
+  for (const use of uses) {
+    if (use.runtime?.length) continue
+    const widths = WIDTHS_OF[use.property]
+    if (widths) {
+      const { style } = borderParts(use.value)
+      for (const prop of widths) {
+        delete out[prop]
+        if (style) styles[prop] = style
+        else delete styles[prop]
+      }
+      continue
+    }
+    const alone = WIDTHS.has(use.property) && widthRule(use.value)
+    const style = styles[use.property]
+    if (alone && style) out[use.property] = `${alone.width} ${style}`
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/** A composed rule's site name: its width and style, as a shorthand's. */
+export function composedRuleName(value: string): string | undefined {
+  const { width, style } = borderParts(value)
+  const px = toPx(width ?? '')
+  return px === undefined || !style ? undefined : ruleName(px, style)
+}
+
+/** The vocabulary's type role for a tuple, if it has one. */
+export function roleOf(
+  vocab: Vocabulary,
+  tuple: Partial<TypeRole>,
+): string | undefined {
+  const key = roleKey(tuple)
+  if (!key) return undefined
+  return Object.keys(vocab.type).find(
+    (role) => roleKey(vocab.type[role]!) === key,
+  )
 }
 
 const roleKey = (tuple: Partial<TypeRole>) => {
@@ -468,6 +575,7 @@ const roleKey = (tuple: Partial<TypeRole>) => {
     squash(tuple.fontSize),
     tuple.lineHeight ?? '',
     tuple.letterSpacing ?? '',
+    tuple.font ?? '',
   ].join('|')
 }
 
@@ -479,6 +587,12 @@ export function buildVocabulary(
   uses: Use[],
   rootVars: ReadonlyMap<string, string>,
   tolerance: Tolerance = T,
+  /** What several rules compose on one element: type tuples
+   * (`composedType`) and border rules (`composedRules`). */
+  composed: {
+    types?: readonly Partial<TypeRole>[]
+    rules?: readonly string[]
+  } = {},
 ): Vocabulary {
   const live = uses.filter((use) => !use.runtime?.length)
   const seedsOf = (test: (value: string) => boolean) =>
@@ -514,7 +628,7 @@ export function buildVocabulary(
       colorUses
         .map((raw) => measureColor(raw)!.a)
         .filter((a) => a < 1)
-        .map(alphaStep),
+        .map((a) => alphaStep(a, tolerance.color === 0)),
     ),
   ].sort((a, b) => a - b)
 
@@ -525,9 +639,7 @@ export function buildVocabulary(
   const fluidClusters = cluster(
     tally(clampUses),
     measureClamp,
-    (a, b) =>
-      Math.abs(a.min - b.min) <= tolerance.length &&
-      Math.abs(a.max - b.max) <= tolerance.length,
+    (a, b) => sameFluid(a, b, tolerance.length),
     seedsOf((value) => !!measureClamp(value)),
   )
   const fluid: Record<string, string> = {}
@@ -562,12 +674,16 @@ export function buildVocabulary(
       : [],
   )
   const radii: Record<string, string> = {}
+  const exactLength = tolerance.length === 0
+  const kept = radiusUses.filter((raw) => !isFull(raw, exactLength))
   for (const c of cluster(
-    tally(radiusUses.filter((raw) => !isFull(raw))),
+    tally(kept.filter((raw) => !isPercent(raw))),
     toPx,
     (a, b) => Math.abs(a - b) <= tolerance.length,
   ))
     if (c.measured > 0) radii[`r${measuredName(c.measured)}`] = c.seed
+  // A percent radius follows the element's size, so no length stands for it.
+  for (const raw of kept.filter(isPercent)) radii[`r${raw.trim()}`] = raw.trim()
 
   // Shadows.
   const shadowUses = live.flatMap((use) =>
@@ -579,6 +695,14 @@ export function buildVocabulary(
     sameShadow(a, b, tolerance),
   ))
     shadows[`shadow-${++shadowIndex}`] = c.seed
+  // A shadow that reads a runtime variable (a ring in the page's surface
+  // colour) has no measure to cluster by: each is a token, as written.
+  for (const use of uses)
+    if (use.property === 'boxShadow' && use.runtime?.length) {
+      const value = squash(use.value)
+      if (!Object.values(shadows).includes(value))
+        shadows[`shadow-${++shadowIndex}`] = value
+    }
 
   // Materials.
   const materials: Record<string, string> = {}
@@ -652,6 +776,10 @@ export function buildVocabulary(
     const name = ruleName(px, style)
     if (name !== 'thin') rules[name] = `${width} ${style}`
   }
+  for (const value of composed.rules ?? []) {
+    const name = composedRuleName(value)
+    if (name && name !== 'thin') rules[name] = value
+  }
 
   // Transitions no site group fits, named by their properties.
   const transitions: Record<string, BrandTransitionLayer[]> = {}
@@ -680,14 +808,14 @@ export function buildVocabulary(
   ))
     fonts[name] = value
   let fontIndex = 0
-  const tuples = typeTuples(live)
-  for (const tuple of tuples.values()) {
+  const tuples = [...typeTuples(live).values(), ...(composed.types ?? [])]
+  for (const tuple of tuples) {
     if (!tuple.fontFamily) continue
     if (!Object.values(fonts).includes(tuple.fontFamily))
       fonts[`font-${++fontIndex}`] = tuple.fontFamily
   }
   const roles = tally(
-    [...tuples.values()].flatMap((tuple) => {
+    tuples.flatMap((tuple) => {
       const key = roleKey(tuple)
       return key ? [key] : []
     }),
@@ -700,8 +828,10 @@ export function buildVocabulary(
         (sizeKey(b.split('|')[1]!) ?? 0) - (sizeKey(a.split('|')[1]!) ?? 0),
     )
   for (const [index, key] of sorted.entries()) {
-    const [fontFamily, fontSize, lineHeight, letterSpacing] = key.split('|')
+    const [fontFamily, fontSize, lineHeight, letterSpacing, font] =
+      key.split('|')
     type[`type-${index + 1}`] = {
+      ...(font ? { font } : {}),
       ...(fontFamily ? { fontFamily } : {}),
       fontSize: fontSize!,
       ...(lineHeight ? { lineHeight } : {}),
@@ -775,10 +905,17 @@ export function buildVocabulary(
   }
 }
 
-const isFull = (raw: string) => {
+/**
+ * Whether a radius is the site's `full` (9999px). At zero length tolerance
+ * only that value is; otherwise a circle's 50% and any pill radius from
+ * 999px up round to it.
+ */
+const isFull = (raw: string, exact = false) => {
   const px = toPx(raw)
+  if (exact) return px === 9999
   return raw.trim() === '50%' || (px !== undefined && px >= 999)
 }
+const isPercent = (raw: string) => /^[\d.]+%$/.test(raw.trim())
 
 const sameLayer = (a: ShadowLayer, b: ShadowLayer, T: Tolerance) =>
   a.inset === b.inset &&
@@ -787,7 +924,8 @@ const sameLayer = (a: ShadowLayer, b: ShadowLayer, T: Tolerance) =>
   (!a.color || !b.color
     ? a.color === b.color
     : deltaE(a.color, b.color) <= T.color &&
-      Math.abs(a.color.a - b.color.a) <= 0.05)
+      // An exact import keeps every alpha; otherwise they merge in 5% steps.
+      Math.abs(a.color.a - b.color.a) <= (T.color === 0 ? 0 : 0.05))
 
 const sameShadow = (a: ShadowLayer[], b: ShadowLayer[], T: Tolerance) =>
   a.length === b.length && a.every((layer, i) => sameLayer(layer, b[i]!, T))
@@ -803,7 +941,7 @@ const nearestColor = (vocab: Vocabulary, raw: string): Hit | undefined => {
     if (!own) continue
     const distance = deltaE(own, color)
     if (!best || distance < best.distance) {
-      const pct = alphaStep(color.a)
+      const pct = alphaStep(color.a, vocab.tolerance?.color === 0)
       best = {
         token: color.a >= 1 ? name : `${name}/${pct}`,
         distance,
@@ -820,10 +958,13 @@ const nearestSpace = (vocab: Vocabulary, raw: string): Hit | undefined => {
     return { token: value, distance: 0, unit: 'px' }
   const clamp = measureClamp(value)
   if (clamp) {
+    const exact = vocab.tolerance?.length === 0
     let best: Hit | undefined
     for (const [name, own] of Object.entries(vocab.fluid)) {
       const fluid = measureClamp(own)
-      if (!fluid) continue
+      // Ends past tolerance still give a drift hit; a different scaling never
+      // does, and an exact import has a token for each clamp as written.
+      if (!fluid || !sameFluid(fluid, clamp, exact ? 0 : Infinity)) continue
       const distance = Math.max(
         Math.abs(fluid.min - clamp.min),
         Math.abs(fluid.max - clamp.max),
@@ -945,6 +1086,12 @@ export function classify(
   if (extended && vocab.values?.[extended]?.includes(value))
     return token(extended, { token: value })
   if (property === 'animationRange') return token('range', { token: value })
+  if (property === 'boxShadow' && use.runtime?.length) {
+    const name = Object.keys(vocab.shadows).find(
+      (key) => vocab.shadows[key] === value,
+    )
+    if (name) return token('elevation', { token: name })
+  }
   if (use.runtime?.length) {
     const lengths =
       SPACE[property] ||
@@ -958,6 +1105,9 @@ export function classify(
         reason: `reads a runtime variable (${use.runtime.join(', ')})`,
       }
   }
+  // `font: inherit` under the rule's own size is part of the rule's role.
+  if (property === 'font' && roles.get(use.rule))
+    return token('typeRole', { token: roles.get(use.rule)! })
   if (value === 'inherit') {
     if (PAINT[property]) return token(PAINT[property]!, { token: value })
     if (property === 'borderRadius') return token('radius', { token: value })
@@ -1130,18 +1280,26 @@ export function classify(
   }
 
   if (property === 'borderRadius') {
-    if (isFull(value)) return token('radius', { token: 'full' })
+    const exactLength = vocab.tolerance?.length === 0
+    const percent = (raw: string): Hit | undefined =>
+      isPercent(raw) && vocab.radii[`r${raw.trim()}`]
+        ? { token: `r${raw.trim()}`, distance: 0, unit: 'px' }
+        : undefined
+    if (isFull(value, exactLength)) return token('radius', { token: 'full' })
+    const whole = percent(value)
+    if (whole) return token('radius', whole)
     if (toPx(value) === 0) return token('radius', { token: 'none' })
     if (value.includes('/'))
       return { kind: 'raw', reason: 'an elliptical radius has no token' }
     if (words(value).length > 1) {
       const [a, b = a, c = a, d = b] = words(value) as [string, ...string[]]
       const corners = [a, b, c, d].map((corner) =>
-        isFull(corner)
+        isFull(corner, exactLength)
           ? { token: 'full', distance: 0, unit: 'px' as const }
-          : toPx(corner) === 0
-            ? { token: 'none', distance: 0, unit: 'px' as const }
-            : nearestOf(vocab.radii, toPx, corner),
+          : (percent(corner) ??
+            (toPx(corner) === 0
+              ? { token: 'none', distance: 0, unit: 'px' as const }
+              : nearestOf(vocab.radii, toPx, corner))),
       )
       if (corners.some((hit) => !hit))
         return { kind: 'raw', reason: `radius ${value} is not measurable` }

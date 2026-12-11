@@ -11,7 +11,12 @@
  * Colours and fonts are CSS custom properties the site sets itself
  * (`--color-<name>`, `--font-<name>`), declared as external variables.
  */
-import { defineSystem, defineToken, type TokenConfig } from '@toned/core'
+import {
+  DEFAULT_ALPHA_STEPS,
+  defineSystem,
+  defineToken,
+  type TokenConfig,
+} from '@toned/core'
 import type { ContextDeclaration } from '@toned/core/system'
 import type { CSSProperties } from 'react'
 
@@ -54,14 +59,50 @@ type ExtendedTokens<T, V extends Record<string, readonly string[]>> = {
  * stagger index, a bar height), a list takes exactly its values.
  */
 export type DeclaredParameters = {
-  readonly [name: `--${string}`]: 'number' | readonly string[]
+  readonly [name: `--${string}`]:
+    | 'number'
+    | readonly string[]
+    | RegisteredParameter
+}
+
+/**
+ * A parameter the browser knows the type of (`@property`), so a transition
+ * or an animation interpolates it instead of jumping. A `<number>` without
+ * values takes any number; any other syntax lists the values a part may set.
+ */
+export interface RegisteredParameter {
+  readonly syntax:
+    | '<color>'
+    | '<number>'
+    | '<length>'
+    | '<percentage>'
+    | '<length-percentage>'
+    | '<angle>'
+    | '<time>'
+  readonly initial: string
+  /** Whether descendants inherit it; `true` unless set. */
+  readonly inherits?: boolean
+  readonly values?: readonly string[]
 }
 
 /** A token per parameter, named as the custom property it sets. */
 type ParameterTokens<P extends DeclaredParameters> = {
   readonly [K in keyof P]: P[K] extends readonly string[]
     ? TokenConfig<P[K], CSSProperties>
-    : TokenConfig<readonly never[], CSSProperties> & { dynamic: 'number' }
+    : P[K] extends { readonly values: infer V extends readonly string[] }
+      ? TokenConfig<V, CSSProperties>
+      : TokenConfig<readonly never[], CSSProperties> & { dynamic: 'number' }
+}
+
+/** The `@property` rules for a brand's registered parameters. */
+function registeredParameters(parameters: DeclaredParameters = {}): string[] {
+  return Object.entries(parameters).flatMap(([name, type]) =>
+    typeof type === 'object' && 'syntax' in type
+      ? [
+          `@property ${name}{syntax:'${type.syntax}';inherits:${type.inherits ?? true};initial-value:${type.initial}}`,
+        ]
+      : [],
+  )
 }
 
 /** Viewport range, in rem, over which a fluid size goes from min to max. */
@@ -74,7 +115,11 @@ const round = (value: number) => Number(value.toFixed(4))
  * A size that grows linearly from `min` rem at a 360px viewport to `max` rem
  * at 1440px, and holds outside that range.
  */
-export { siteDocumentCss, type SiteDocument } from './document.ts'
+export {
+  siteDocumentCss,
+  type SiteDocument,
+  type SiteDocumentLayer,
+} from './document.ts'
 
 export function fluid(min: number, max: number): string {
   if (!(min <= max)) {
@@ -142,7 +187,6 @@ export const SITE_MEDIA = {
   'can-hover': '(hover: hover)',
 } as const
 
-/** The states every site has, by alias. */
 /** The vendor pseudo-elements a site part styles, each through `$bridge`. */
 export const SITE_BRIDGES = {
   placeholder: { selector: '::placeholder', properties: ['color'] },
@@ -153,6 +197,7 @@ export const SITE_BRIDGES = {
   },
 } as const
 
+/** The states every site has, by alias. */
 export const SITE_STATES = {
   disabled: ':disabled',
   'enabled-hover': ':enabled:hover',
@@ -257,6 +302,12 @@ export type SiteBrand<
    * size and margin token, so a page's exact lengths stay exact.
    */
   steps?: Steps
+  /**
+   * Alpha percentages the shared scale (every 5%) lacks: `[12, 84]` lets
+   * `bgColor: 'ink/12'` compile to a class like `'ink/10'` does, instead of
+   * an inline parameter, so a page's exact washes stay exact.
+   */
+  alphas?: readonly number[]
   /**
    * Exact lengths the steps cannot say, written as CSS writes them
    * (`'100svh'`, `'72%'`, `'calc(100svh - var(--nav))'`). They join every
@@ -456,6 +507,9 @@ export function defineSiteSystem<
       },
     })
 
+  const alphaSteps = [
+    ...new Set([...DEFAULT_ALPHA_STEPS, ...(brand.alphas ?? [])]),
+  ]
   const paint = <const K extends readonly string[]>(
     field: keyof CSSProperties,
     keywords: K,
@@ -466,6 +520,7 @@ export function defineSiteSystem<
         [field]: keywords.includes(value) ? value : `var(--color-${value})`,
       }),
       alphaChannel: [field],
+      alphaSteps,
     })
 
   const record = <R extends Record<string, unknown>>(
@@ -764,15 +819,22 @@ export function defineSiteSystem<
       throw new Error(
         `${brand.id}: parameter ${name} is not a custom property; name it --${name}`,
       )
+    const registered =
+      typeof type === 'object' && 'syntax' in type ? type : undefined
+    if (registered && registered.syntax !== '<number>' && !registered.values)
+      throw new Error(
+        `${brand.id}: ${name} is a ${registered.syntax}; list the values a part may set`,
+      )
+    const values = registered ? registered.values : type
     declared[name] =
-      type === 'number'
+      values === undefined || values === 'number'
         ? defineToken({
             values: [],
             dynamic: 'number',
             resolve: (value) => ({ [name]: String(value) }) as CSSProperties,
           })
         : defineToken({
-            values: type as readonly string[],
+            values: values as readonly string[],
             resolve: (value) => ({ [name]: value }) as CSSProperties,
           })
   }
@@ -780,6 +842,8 @@ export function defineSiteSystem<
   const system = defineSystem({
     id: brand.id,
     targets: ['web'],
+    // A site's carousels style their own buttons and markers, script-free.
+    pseudoElements: ['scroll-button', 'scroll-marker', 'scroll-marker-group'],
     tokens: { ...tokens, ...declared } as unknown as ExtendedTokens<
       typeof tokens,
       Values
@@ -808,6 +872,11 @@ export function defineSiteSystem<
   })
   return Object.assign(system, {
     /** The document layer, for the page's global sheet. */
-    documentCss: siteDocumentCss(brand.document),
+    documentCss: [
+      ...registeredParameters(brand.parameters),
+      siteDocumentCss(brand.document),
+    ]
+      .filter(Boolean)
+      .join('\n'),
   })
 }

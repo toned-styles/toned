@@ -4,6 +4,9 @@
  *
  * @module import/emit
  */
+import { DEFAULT_ALPHA_STEPS } from '@toned/core'
+import { transformsApart } from '@toned/core/utils'
+
 import type { SourceDeclaration, SourceRule } from './css.ts'
 import {
   attr,
@@ -13,7 +16,11 @@ import {
   type Page,
 } from './html.ts'
 import { parseSelectorList, stateName, type Dynamic } from './selector.ts'
-import { structuralSelector, type SketchSection } from './structure.ts'
+import {
+  structuralSelector,
+  type Rules,
+  type SketchSection,
+} from './structure.ts'
 import type { TokenRules } from './tokens.ts'
 import type { Vocabulary } from './vocabulary.ts'
 
@@ -130,6 +137,36 @@ const VOID = new Set([
   'wbr',
 ])
 
+/** Phrasing elements whose edges sit inside a line, where a space renders. */
+const INLINE = new Set([
+  'a',
+  'abbr',
+  'b',
+  'bdi',
+  'bdo',
+  'cite',
+  'code',
+  'data',
+  'del',
+  'dfn',
+  'em',
+  'i',
+  'ins',
+  'kbd',
+  'mark',
+  'q',
+  's',
+  'samp',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'time',
+  'u',
+  'var',
+])
+
 /** Containers where whitespace between children never renders. */
 const BLOCKS = new Set([
   'section',
@@ -178,6 +215,14 @@ export interface MarkupOptions {
   /** A kept class's name in the port: the import's class prefix applied. */
   className?: (name: string) => string
   stateClasses: ReadonlySet<string>
+  /** Class names only a script selects: the element carries them as `data-hook`. */
+  hookClasses?: ReadonlySet<string>
+  /**
+   * The element family a component renders parts with (`<S.Title as="h1">`),
+   * which composes a kept class into the part's own. Unset, parts spread the
+   * sketch's `s` bag.
+   */
+  family?: string
   /** Collects what the markup drops: inline handlers, external scripts. */
   dropped: { line: number; reason: string }[]
 }
@@ -191,9 +236,24 @@ export function sectionJsx(
   /** Elements rendered by their own component: the name to render instead. */
   extracted: ReadonlyMap<HtmlElement, string> = new Map(),
 ): string {
-  const element = (node: HtmlElement, indent: string): string => {
+  const element = (
+    node: HtmlElement,
+    indent: string,
+    /** Inside the provider that passes its variant values. */
+    provided = false,
+  ): string => {
     const component = node === root ? undefined : extracted.get(node)
     if (component) return `${indent}<${component} />`
+    // An element that takes its parameters from a variant has a provider of
+    // its own, passing its values.
+    const values = section.variantOf.get(node)
+    if (values && options.family && !provided) {
+      const axes = Object.entries(values)
+        .map(([axis, value]) => `${axis}=${attributeValue(value)}`)
+        .join(' ')
+      const inner = element(node, `${indent}  `, true)
+      return `${indent}<${options.family} ${axes}>\n${inner}\n${indent}</${options.family}>`
+    }
     if (node.tag === 'script') {
       if (attr(node, 'src'))
         options.dropped.push({
@@ -204,21 +264,45 @@ export function sectionJsx(
     }
     if (node.tag === 'style' || node.tag === 'link') return ''
     const part = section.partOf.get(node)
+    // The document's <html> and <body> preview as divs: a sketch renders
+    // inside the studio's page, and the site spreads the parts onto its own.
+    const tag = section.only ? 'div' : node.tag
+    const family = part ? options.family : undefined
     const props: string[] = []
-    if (part) props.push(`{...s.${part}}`)
     const kept = classes(node)
       .filter((name) => options.keptClasses.has(name))
       .map((name) => options.className?.(name) ?? name)
-    if (kept.length)
+      .join(' ')
+    // toned composes a caller's class into the part's own: an element takes
+    // it as a prop, a bag through `with`.
+    if (family) {
+      if (tag !== 'div') props.push(`as="${tag}"`)
+      if (kept) props.push(`className="${kept}"`)
+    } else if (part)
       props.push(
-        part
-          ? `className={\`\${s.${part}.className} ${kept.join(' ')}\`}`
-          : `className="${kept.join(' ')}"`,
+        kept
+          ? `{...s.${part}.with({ className: ${quote(kept)} })}`
+          : `{...s.${part}}`,
       )
+    else if (kept) props.push(`className="${kept}"`)
     for (const name of classes(node))
       if (options.stateClasses.has(name))
         props.push(`data-${stateName(name)}=""`)
+    const hooks = classes(node).filter((name) => options.hookClasses?.has(name))
+    if (hooks.length) props.push(`data-hook="${hooks.join(' ')}"`)
     if (node === section.root) props.push('data-toned-import=""')
+    // A sketch has no variants: the element sets its parameters as the page did.
+    if (values && !options.family)
+      props.push(
+        `style={${JSON.stringify(
+          Object.fromEntries(
+            Object.entries(values).map(([axis, value]) => [
+              section.variants[axis]!.property,
+              value,
+            ]),
+          ),
+        )}}`,
+      )
     for (const [name, value] of node.attrs) {
       if (name === 'class' || name === 'style') continue
       if (/^on/i.test(name)) {
@@ -235,27 +319,25 @@ export function sectionJsx(
           : `${prop}=${attributeValue(value)}`,
       )
     }
-    // The document's <html> and <body> preview as divs: a sketch renders
-    // inside the studio's page, and the site spreads the parts onto its own.
-    const tag = section.only ? 'div' : node.tag
-    const open = `<${tag}${props.length ? ` ${props.join(' ')}` : ''}`
+    const name = family ? `${family}.${part}` : tag
+    const open = `<${name}${props.length ? ` ${props.join(' ')}` : ''}`
     if (VOID.has(node.tag)) return `${indent}${open} />`
     const generated = section.generated.get(node)
     const inner = `${indent}  `
     const children: string[] = []
+    const generatedSpan = (generatedPart: string, content: string) =>
+      options.family
+        ? `${inner}<${options.family}.${generatedPart} as="span" aria-hidden="true">${text(content)}</${options.family}.${generatedPart}>`
+        : `${inner}<span {...s.${generatedPart}} aria-hidden="true">${text(content)}</span>`
     if (generated?.before)
-      children.push(
-        `${inner}<span {...s.${generated.before.part}} aria-hidden="true">${text(generated.before.text)}</span>`,
-      )
+      children.push(generatedSpan(generated.before.part, generated.before.text))
     children.push(...childLines(node, inner))
     if (generated?.after)
-      children.push(
-        `${inner}<span {...s.${generated.after.part}} aria-hidden="true">${text(generated.after.text)}</span>`,
-      )
+      children.push(generatedSpan(generated.after.part, generated.after.text))
     if (!children.length) return `${indent}${open} />`
     if (children.length === 1 && !children[0]!.trimStart().startsWith('<'))
-      return `${indent}${open}>${children[0]!.trim()}</${tag}>`
-    return `${indent}${open}>\n${children.join('\n')}\n${indent}</${tag}>`
+      return `${indent}${open}>${children[0]!.trim()}</${name}>`
+    return `${indent}${open}>\n${children.join('\n')}\n${indent}</${name}>`
   }
 
   const childLines = (node: HtmlElement, indent: string): string[] => {
@@ -273,10 +355,11 @@ export function sectionJsx(
         return
       }
       let value = child.value.replace(/\s+/g, ' ')
-      const first = index === 0
-      const last = index === nodes.length - 1
-      if (first) value = value.trimStart()
-      if (last) value = value.trimEnd()
+      // Edge whitespace inside a block never renders; inside an inline
+      // element it can (`$11.99<small> a month</small>`), so it stays.
+      const edges = !INLINE.has(node.tag)
+      if (edges && index === 0) value = value.trimStart()
+      if (edges && index === nodes.length - 1) value = value.trimEnd()
       if (!value) return
       if (value === ' ') {
         if (!BLOCKS.has(node.tag)) lines.push(`${indent}{' '}`)
@@ -287,7 +370,7 @@ export function sectionJsx(
     return lines
   }
 
-  return element(root, '    ')
+  return element(root, options.family ? '      ' : '    ')
 }
 
 /** Text as a JSX child: plain when it can be, a string expression otherwise. */
@@ -333,7 +416,7 @@ export function sketchSource(
     ...(['states', 'media', 'contexts'] as const)
       .filter((key) => Object.keys(section[key]).length)
       .map((key) => `  ${key},`),
-    `  styles: ${literal(section.styles, '  ')},`,
+    `  styles: ${literal(contextLists(section.styles), '  ')},`,
     '  Page: ({ s }) => (',
     sectionJsx(section, options),
     '  ),',
@@ -357,41 +440,117 @@ export const stylesName = (section: string) => {
   return `${name[0]!.toLowerCase()}${name.slice(1)}Styles`
 }
 
+/** A rules tree with each part's provided contexts as the list `$context`
+ * takes: the tree keeps several space-separated. */
+function contextLists(rules: Rules): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(rules).map(([key, value]) => [
+      key,
+      typeof value === 'object'
+        ? contextLists(value)
+        : key === '$context' && value.includes(' ')
+          ? value.split(' ')
+          : value,
+    ]),
+  )
+}
+
 /** One section's `*.styles.ts`: its parts as a brand stylesheet of tokens. */
 export function stylesSource(
   section: SketchSection,
   tokens: TokenRules | Record<string, TokenRules>,
   brandModule = './brand.ts',
+  /** Each variant axis's part and the token rules of each of its values. */
+  variants: Record<
+    string,
+    { part: string; values: Record<string, TokenRules> }
+  > = {},
 ): string {
+  const axes = Object.entries(variants)
+  const sheet = `brand.stylesheet(${literal(tokens)})`
+  if (!axes.length)
+    return [
+      `import { brand } from ${quote(brandModule)}`,
+      '',
+      `export const ${stylesName(section.name)} = ${sheet}`,
+      '',
+    ].join('\n')
+  const schema = axes
+    .map(
+      ([axis, { values }]) =>
+        `${axis}: ${Object.keys(values).map(quote).join(' | ')}`,
+    )
+    .join('; ')
+  const rules = axes.flatMap(([axis, { part, values }]) =>
+    Object.entries(values).map(
+      ([value, rules]) =>
+        `    [$.${axis}(${quote(value)})]: ${literal({ [part]: rules }, '    ')},`,
+    ),
+  )
+  const defaults = axes
+    .map(([axis, { values }]) => `${axis}: ${quote(Object.keys(values)[0]!)}`)
+    .join(', ')
   return [
+    "import type { Variants } from '@toned/core'",
+    '',
     `import { brand } from ${quote(brandModule)}`,
     '',
-    `export const ${stylesName(section.name)} = brand.stylesheet(${literal(tokens)})`,
+    `export const ${stylesName(section.name)} = ${sheet}.variants(`,
+    `  ($: Variants<{ ${schema} }>) => ({`,
+    ...rules,
+    '  }),',
+    `  { defaults: { ${defaults} } },`,
+    ')',
     '',
   ].join('\n')
 }
 
-/** One section's component: the sketch's markup, spreading its stylesheet. */
+/**
+ * The page's `sheets.ts`: every section stylesheet, so a build can write
+ * only the atoms, pseudo-element fields and animations the page uses.
+ */
+export function sheetsSource(sections: readonly string[]): string {
+  const names = sections.map((section) => stylesName(section))
+  return [
+    ...sections.map(
+      (section, i) =>
+        `import { ${names[i]} } from ${quote(`./${section}.styles.ts`)}`,
+    ),
+    '',
+    "/** The page's stylesheets: `buildStyles(brand, { subset: { sheets } })` writes only what they use. */",
+    `export const sheets = [${names.join(', ')}]`,
+    '',
+  ].join('\n')
+}
+
+/** The element family each section component renders its parts with. */
+const FAMILY = 'S'
+
+/** One section's component: the sketch's markup as its stylesheet's elements. */
 export function componentSource(
   section: SketchSection,
-  options: MarkupOptions,
+  given: MarkupOptions,
 ): string {
+  const options = { ...given, family: FAMILY }
   const styles = stylesName(section.name)
   const main = componentName(section.name)
   const extracted = componentsOf(section, options, main)
   const roots = [section.root, ...extracted.keys()]
   const component = (root: HtmlElement) => [
     `${root === section.root ? 'export ' : ''}function ${extracted.get(root) ?? main}() {`,
-    `  const s = useStyles(${styles})`,
     '  return (',
+    `    <${FAMILY}>`,
     sectionJsx(section, options, root, extracted),
+    `    </${FAMILY}>`,
     '  )',
     '}',
   ]
   return [
-    "import { useStyles } from '@toned/react'",
+    "import { createElements } from '@toned/react'",
     '',
     `import { ${styles} } from ${quote(`./${section.name}.styles.ts`)}`,
+    '',
+    `const ${FAMILY} = createElements(${styles})`,
     '',
     roots.map((root) => component(root).join('\n')).join('\n\n'),
     '',
@@ -573,8 +732,11 @@ export function pageSource(
  * The page's head as data, in the shape a router's head takes: the title,
  * meta and links in document order, and the scripts. An inline head script
  * runs before first paint, so it stays a head script, rewritten like the
- * effects; an external script keeps its place in the list. A stylesheet the
- * import read is left out: its rules are the brand and the structural CSS.
+ * effects, and so does an external one that blocks parsing in the head. Any
+ * other external script ran once the markup was parsed and may change it, so
+ * the effects load it after the inline scripts and the head only preloads it. A
+ * stylesheet the import read is left out: its rules are the brand and the
+ * structural CSS.
  */
 export function headSource(
   pageName: string,
@@ -602,11 +764,20 @@ export function headSource(
     }
   }
   for (const script of page.scripts) {
-    if (script.src)
+    if (script.src && script.head && !script.deferred)
       head.scripts.push({
         ...(script.type ? { type: script.type } : {}),
         src: script.src,
       })
+    // A browser finds a script the page writes in its body only once the
+    // bytes reach it; preloaded in the head it would take bandwidth from the
+    // first paint. The effects load it once the document is parsed.
+    else if (script.src && script.head)
+      head.links.push(
+        script.type === 'module'
+          ? { rel: 'modulepreload', href: script.src }
+          : { rel: 'preload', as: 'script', href: script.src },
+      )
     else if (inlineHead.has(script.line))
       head.scripts.push({ children: inlineHead.get(script.line)! })
   }
@@ -618,55 +789,98 @@ export function headSource(
 }
 
 /**
- * The structural stylesheet: each structural declaration under its rule,
- * selectors anchored to the import and reading state attributes.
+ * The structural stylesheet. Rules for elements a script builds sit in one
+ * cascade layer, below every unlayered part: an element the markup holds keeps
+ * its part, and a built element, which carries none, gets the page's own
+ * cascade among those rules. Values read the page's substituted root
+ * variables.
  */
 export function structuralCss(
   rules: SourceRule[],
   reasons: ReadonlyMap<number, string>,
   dynamic: Dynamic,
   className: (name: string) => string = (name) => name,
+  options: {
+    /** A declaration's value as the page reads it. */
+    value?: (declaration: SourceDeclaration) => string
+    /** By rule id: the declarations the built elements' layer writes, with why. */
+    layered?: ReadonlyMap<number, ReadonlyMap<number, string>>
+  } = {},
 ): string {
-  const lines: string[] = []
-  const open: string[] = []
-  const pad = (depth: number) => '  '.repeat(depth)
-  for (const rule of rules) {
-    const declarations = rule.declarations.filter((d) => reasons.has(d.id))
-    if (!declarations.length) continue
-    const selector =
-      rule.kind === 'style'
-        ? parseSelectorList(rule.selector)
-            .map((complex) => structuralSelector(complex, dynamic, className))
-            .join(', ')
-        : rule.selector
-    const why = [...new Set(declarations.map((d) => reasons.get(d.id)!))]
-    // Consecutive rules share their at-rule blocks: keyframes stay whole.
-    let common = 0
-    while (common < open.length && open[common] === rule.atRules[common])
-      common++
-    while (open.length > common) {
+  const value = options.value ?? ((declaration) => declaration.value)
+  const layered = options.layered ?? new Map()
+  const write = (
+    pick: (rule: SourceRule) => ReadonlyMap<number, string> | undefined,
+  ): string[] => {
+    const lines: string[] = []
+    const open: string[] = []
+    const pad = (depth: number) => '  '.repeat(depth)
+    for (const rule of rules) {
+      const why = pick(rule)
+      const declarations = rule.declarations.filter((d) => why?.has(d.id))
+      if (!why || !declarations.length) continue
+      const list =
+        rule.kind === 'style'
+          ? parseSelectorList(rule.selector).map((complex) =>
+              structuralSelector(complex, dynamic, className),
+            )
+          : [rule.selector]
+      // A list that reads :has() is written one rule per selector: for
+      // browsers without :has() the minifier wraps such a list in :is(),
+      // which Chrome cannot file by class and tries against every element.
+      const selectors = list.some((item) => item.includes(':has('))
+        ? list
+        : [list.join(', ')]
+      // Consecutive rules share their at-rule blocks: keyframes stay whole.
+      let common = 0
+      while (common < open.length && open[common] === rule.atRules[common])
+        common++
+      while (open.length > common) {
+        open.pop()
+        lines.push(`${pad(open.length)}}`)
+      }
+      if (lines.length) lines.push('')
+      for (const at of rule.atRules.slice(common)) {
+        lines.push(`${pad(open.length)}${at} {`)
+        open.push(at)
+      }
+      const indent = pad(open.length)
+      const apart = transformsApart(declarations.map((d) => d.property))
+      lines.push(
+        `${indent}/* ${[...new Set(declarations.map((d) => why.get(d.id)!))].join('; ')} (line ${rule.line}) */`,
+        ...selectors.flatMap((selector) => [
+          `${indent}${selector} {`,
+          ...declarations.map(
+            (d: SourceDeclaration) =>
+              `${indent}  ${d.property}: ${apart(d.property, value(d))}${d.important ? ' !important' : ''};`,
+          ),
+          `${indent}}`,
+        ]),
+      )
+    }
+    while (open.length) {
       open.pop()
       lines.push(`${pad(open.length)}}`)
     }
-    if (lines.length) lines.push('')
-    for (const at of rule.atRules.slice(common)) {
-      lines.push(`${pad(open.length)}${at} {`)
-      open.push(at)
-    }
-    const indent = pad(open.length)
-    lines.push(
-      `${indent}/* ${why.join('; ')} (line ${rule.line}) */`,
-      `${indent}${selector} {`,
-      ...declarations.map(
-        (d: SourceDeclaration) =>
-          `${indent}  ${d.property}: ${d.value}${d.important ? ' !important' : ''};`,
-      ),
-      `${indent}}`,
-    )
+    return lines
   }
-  while (open.length) {
-    open.pop()
-    lines.push(`${pad(open.length)}}`)
+  const rest = write((rule) => {
+    const inLayer = layered.get(rule.id)
+    if (!inLayer) return reasons
+    const own = rule.declarations.filter(
+      (d) => reasons.has(d.id) && !inLayer.has(d.id),
+    )
+    return new Map(own.map((d) => [d.id, reasons.get(d.id)!]))
+  })
+  const built = write((rule) => layered.get(rule.id))
+  const lines = [...rest]
+  if (built.length) {
+    if (lines.length) lines.push('')
+    lines.push(
+      '@layer toned-built {',
+      ...built.map((line) => (line ? `  ${line}` : line)),
+      '}',
+    )
   }
   return `${lines.join('\n')}\n`
 }
@@ -678,8 +892,57 @@ export type EffectScript = {
   skipped?: string
 }
 
-/** The inline scripts as one effect, state class toggles rewritten. */
-export function effectsSource(page: string, scripts: EffectScript[]): string {
+/** An external script the effects load, by its address as the page wrote it. */
+export type ExternalScript = { src: string; module: boolean }
+
+/** The external scripts the effects load: all but those that block parsing in the head. */
+export const externalScripts = (page: Page): ExternalScript[] =>
+  page.scripts
+    .filter((script) => script.src && !(script.head && !script.deferred))
+    .map((script) => ({
+      src: script.src!,
+      module: script.type === 'module',
+    }))
+
+/**
+ * Loads the external scripts in document order, a module by `import()` and a
+ * classic script by a script element, and reports one that fails as the
+ * browser reports an uncaught error, going on to the next.
+ */
+const loadSource = (external: ExternalScript[]): string[] =>
+  external.length
+    ? [
+        '  // The external scripts, in document order, after the inline ones. Each',
+        '  // ran once the markup was parsed and may change it; before hydration a',
+        '  // change makes React render the page again without it. The head',
+        '  // preloads each one.',
+        '  void (async () => {',
+        '    for (const [src, module] of [',
+        ...external.map(
+          (script) => `      [${literal(script.src)}, ${script.module}],`,
+        ),
+        '    ])',
+        '      await (',
+        '        module',
+        '          ? import(/* @vite-ignore */ src)',
+        '          : new Promise((resolve, reject) => {',
+        "              const script = document.createElement('script')",
+        '              script.src = src',
+        '              script.onload = resolve',
+        '              script.onerror = reject',
+        '              document.body.append(script)',
+        '            })',
+        '      ).catch(reportError)',
+        '  })()',
+      ]
+    : []
+
+/** The inline scripts as one effect, state class toggles rewritten, then the external scripts. */
+export function effectsSource(
+  page: string,
+  scripts: EffectScript[],
+  external: ExternalScript[] = [],
+): string {
   const body = scripts
     .filter((script) => !script.skipped && script.code.trim())
     .map(
@@ -691,7 +954,10 @@ export function effectsSource(page: string, scripts: EffectScript[]): string {
   return [
     '/**',
     ` * The inline scripts of ${page}, in document order. Class toggles on`,
-    ' * states are rewritten as data attributes. Run once after the page mounts.',
+    ' * states are rewritten as data attributes. Run them once the markup is in',
+    ' * the document: in a static page, as the page ran them, this text and',
+    ' * `runEffects()` in an inline module script at the end of the body; in a',
+    ' * page that hydrates, after it mounts.',
     " * The page's own JavaScript, as it ran there; a head script is in head.ts.",
     ' */',
     'const ran = new WeakSet()',
@@ -705,6 +971,7 @@ export function effectsSource(page: string, scripts: EffectScript[]): string {
     '    ran.add(page)',
     '  }',
     ...body,
+    ...loadSource(external),
     '}',
     '',
   ].join('\n')
@@ -749,6 +1016,9 @@ export function brandSource(
       },
     ]),
   )
+  const offScale = vocab.alphas.filter(
+    (alpha) => !DEFAULT_ALPHA_STEPS.includes(alpha),
+  )
   const brand = {
     id,
     colors: Object.keys(vocab.colors),
@@ -766,6 +1036,7 @@ export function brandSource(
       ? { properties: vocab.properties }
       : {}),
     ...(vocab.steps?.length ? { steps: vocab.steps } : {}),
+    ...(offScale.length ? { alphas: offScale } : {}),
     ...(vocab.backgrounds ? { backgrounds: vocab.backgrounds } : {}),
     ...(vocab.transitions ? { transitions: vocab.transitions } : {}),
     ...(vocab.rules ? { rules: vocab.rules } : {}),

@@ -196,6 +196,13 @@ rewrites it to `$bridge` otherwise. A token can still resolve to a bridge
 parameter (`resolve: (v) => ({ [bridgeVarName('placeholder', 'color')]: … })`)
 to give it a semantic scale.
 
+A pseudo-element bridge styles only the elements that set it: the part carries
+the marker class `toned-b-<bridge>-<property>`, which is all its rule selects,
+and a token value draws the pseudo element on its own class. No rule matches
+every toned element, because matching some pseudo elements changes them: a
+matched `::-webkit-scrollbar` turns an overlay scrollbar into a custom track,
+which would put a blank 16px strip beside every page.
+
 New descriptor systems use fixed logical pixels for both viewport and container
 thresholds. Numeric logical lengths are accepted; font-relative, theme-relative,
 negative and nonfinite thresholds are rejected. Legacy `defineSystem(tokens,
@@ -595,6 +602,23 @@ types cannot see the width; both name where to declare it. The `sheets` and
 lists must be declared, or the build throws). `sheets` is read only for the
 deprecated `$webRules` extension; without one it changes nothing and warns in
 development.
+
+A system with a wide vocabulary (an imported site's brand gives every spacing
+token the page's whole length scale) writes a class for every token value,
+most of which no sheet uses. `subset` writes only what the listed sheets use:
+
+```ts
+const { css, manifest } = buildStyles(brand, {
+  subset: { sheets: [home, order] },
+})
+```
+
+Each token value a sheet sets (`gap_4`) and each pseudo element field its
+blocks set (`after:content`) is written; nothing else is. The manifest records
+the subset, and a renderer bound to it refuses a sheet or inline token object
+that needs a value the build left out, naming it, so a sheet missing from the
+list fails when it renders instead of drawing unstyled. Conditions, states,
+animations and the document layer are written in full, as without `subset`.
 
 Deliver the asset before first paint. Namespaced systems prefix generated classes,
 condition variables and keyframes with their ID. Bridge parameters
@@ -1021,9 +1045,47 @@ what it says:
 | A `$webRules` block for                                   | Write instead                                                                                                                  |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | a DOM or ARIA fact (`&[aria-disabled=true]`, `&:checked`) | a declared state: `conditions.states: { disabled: '[aria-disabled=true]' }`, then `':disabled': { … }`                         |
+| a generated box (`&::after`, `&::scroll-button(*)`)       | the part's own pseudo element block, `'::after': { … }` ([Pseudo elements](#pseudo-elements))                                  |
 | a pseudo-element (`&::placeholder`)                       | a declared bridge (`conditions.bridges`) and a token whose resolver writes `bridgeVarName(…)`; `$bridge` where it is available |
 | a part in relation to another (`& > input:checked`)       | a registered-part relation: `[q.part('Root').has('Input', 'checked')]: { … }`                                                  |
 | a browser media feature (`(prefers-reduced-motion)`)      | for a system animation, its `reducedMotion` ([System animations](#system-animations)); otherwise a named media condition       |
+
+### Pseudo elements
+
+A part's `'::before'` and `'::after'` blocks take token fields under the part's
+own conditions, and read every state on the part: `':hover': { '::after': … }`
+and `'::after': { ':hover': … }` both mean the part's hover. The build writes one
+rule per pseudo element and field that reads a parameter the part sets.
+
+A CSS carousel's scroll buttons and markers are opt-in families, so a system
+that does not draw one generates none of their rules:
+
+```ts
+defineSystem({
+  id: 'site',
+  tokens,
+  pseudoElements: ['scroll-button', 'scroll-marker', 'scroll-marker-group'],
+})
+
+stylesheet({
+  Track: {
+    '::scroll-button(*)': { opacity: 0, ':disabled': { opacity: 0.35 } },
+    '::scroll-button(left)': { content: '"" / "Previous"' },
+    ':hover': { '::scroll-button(*)': { opacity: 1 } },
+  },
+  Slide: {
+    '::scroll-marker': { opacity: 0.7, ':target-current': { opacity: 1 } },
+  },
+})
+```
+
+Inside a scroll button or scroll marker block, its own states (`:hover`,
+`:focus`, `:focus-visible`, `:active`, `:disabled` on a button; `:hover`,
+`:focus-visible`, `:target-current` on a marker) are the pseudo element's; the
+part's states are written outside the block. The rules keep the selectors' own
+specificity, so `(*):disabled` beats `(left)` as in plain CSS. A state value
+under a condition falls back to the `(*)` value; one a direction also sets is
+refused, since CSS would fall back to the direction's value.
 
 Until migrated, use `$webRules: webRules({ '&::before': { content: '"*"' } })` inside an explicit
 `'@platform web'` block for CSS selectors or pseudo-elements. Styles use checked

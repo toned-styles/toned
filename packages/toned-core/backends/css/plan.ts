@@ -10,9 +10,13 @@ import { evaluatePredicate, FALSE } from '../../core/predicates.ts'
 import {
   hostPart,
   type PseudoElement,
+  PSEUDO_ELEMENTS,
   pseudoElementFields,
+  pseudoElementSpec,
+  pseudoKeywordMarker,
   pseudoMarker,
   pseudoParameter,
+  pseudoPart,
   splitPseudoPart,
 } from '../../core/pseudo-elements.ts'
 import { resolveAlphaChannels } from '../../core/resolve.ts'
@@ -34,6 +38,7 @@ import {
 } from '../../utils/alpha.ts'
 import { atomSlug, lengthToPx } from '../../utils/conditions.ts'
 import { isCssWideKeyword, serializeCssValue } from '../../utils/css-value.ts'
+import { bridgeMarker, bridgeVarName, isPseudoBridge } from '../../utils/css.ts'
 import { PSEUDO_CASCADE_ORDER } from '../../utils/pseudo.ts'
 import { valueClassName } from '../../utils/value-class.ts'
 import { warnOnce } from '../../utils/warn.ts'
@@ -469,6 +474,10 @@ function lowerCssOperations(
       }
     }
   }
+  // Both paint in the form the class paints, so they serialize alike. The
+  // resting value reads the wash parameter its class sets; a condition's
+  // colour carries its own alpha (an alpha value resolves to its own scaled
+  // form, an opaque one to 1), so a washed rest never dims it.
   const chainValue = (operation: ResolvedOperation): unknown => {
     const tokenConfig = config[operation.origin.token]
     return tokenConfig?.alphaChannel &&
@@ -480,7 +489,9 @@ function lowerCssOperations(
       !String(operation.value).startsWith('rgb(from ')
       ? withAlphaExpr(
           String(operation.value),
-          `var(${alphaVarName(operation.field)}, 1)`,
+          unconditional(operation.predicate)
+            ? `var(${alphaVarName(operation.field)}, 1)`
+            : '1',
         )
       : operation.value
   }
@@ -636,7 +647,7 @@ export function resolveCssPlan(
       predicate: selectPredicate,
     })
   // One part's resolution includes its pseudo elements, which fold into it.
-  const selected =
+  const selected: Readonly<Record<string, readonly ResolvedOperation[]>> =
     options.part === undefined
       ? resolve(undefined)
       : Object.assign(
@@ -654,7 +665,13 @@ export function resolveCssPlan(
       pseudoElements.push([
         pseudo.host,
         pseudo.pseudo,
-        lowerPseudoElement(operations, system, pseudo.host, pseudo.pseudo),
+        lowerPseudoElement(
+          operations,
+          system,
+          pseudo.host,
+          pseudo.pseudo,
+          baseOperations(selected, pseudo.host, pseudo.pseudo),
+        ),
       ])
     else
       output[part] = lowerCssOperations(
@@ -790,7 +807,67 @@ export function resolveCssPlan(
       style: { ...part.style, ...style },
     }
   }
+  // A part that writes a pseudo-element bridge's parameter carries the
+  // bridge's marker, the only class its reader selects (dom/generate.ts).
+  const bridges = (
+    system.system as {
+      bridges?: Readonly<
+        Record<string, { selector: string; properties: readonly string[] }>
+      >
+    }
+  ).bridges
+  if (bridges)
+    for (const [name, part] of Object.entries(output)) {
+      if (!part.style) continue
+      const markers: string[] = []
+      for (const [bridge, config] of Object.entries(bridges)) {
+        if (!isPseudoBridge(config)) continue
+        for (const prop of config.properties)
+          if (bridgeVarName(bridge, prop) in part.style)
+            markers.push(`${namespace}${bridgeMarker(bridge, prop)}`)
+      }
+      if (markers.length)
+        output[name] = {
+          ...part,
+          className: [
+            ...new Set([...(part.className ?? '').split(' '), ...markers]),
+          ]
+            .filter(Boolean)
+            .join(' '),
+        }
+    }
   return output
+}
+
+/**
+ * The operations a pseudo element's value falls back to: its base's
+ * (core/pseudo-elements.ts). A conditional own state value a direction also
+ * sets is refused: CSS falls back to the direction's value, and the
+ * parameter chain can only fall back to the base's.
+ */
+function baseOperations(
+  selected: Readonly<Record<string, readonly ResolvedOperation[]>>,
+  host: string,
+  pseudo: PseudoElement,
+): readonly ResolvedOperation[] {
+  const spec = pseudoElementSpec(pseudo)
+  if (!spec?.base) return []
+  if (spec.state)
+    for (const operation of selected[pseudoPart(host, pseudo)] ?? []) {
+      if (unconditional(operation.predicate)) continue
+      for (const other of PSEUDO_ELEMENTS) {
+        if (other.base !== spec.base || other.state) continue
+        if (
+          selected[pseudoPart(host, other.name)]?.some(
+            (direction) => direction.field === operation.field,
+          )
+        )
+          throw new Error(
+            `Toned CSS: '${spec.selector}' of ${host} sets ${operation.field} under a condition, and '${other.selector}' sets it too; when the condition is unmet CSS shows the direction's value, which a state cannot fall back to. Set it on the direction's own block, or set the state's value unconditionally`,
+          )
+      }
+    }
+  return selected[pseudoPart(host, spec.base)] ?? []
 }
 
 /**
@@ -806,8 +883,37 @@ function lowerPseudoElement(
   system: TokenSystem<AnyDeclaration>,
   host: string,
   pseudo: PseudoElement,
+  base: readonly ResolvedOperation[] = [],
 ): ResolvedProps {
-  const lowered = lowerCssOperations(operations, system, host, false, false)
+  // An own state or a direction sets only its fields; lowered after its
+  // base's operations, a conditional value falls back to the base's value.
+  const own = base.length
+    ? new Set(
+        Object.keys(
+          lowerCssOperations(operations, system, host, false, false).style,
+        ),
+      )
+    : undefined
+  const all = lowerCssOperations(
+    [...base, ...operations],
+    system,
+    host,
+    false,
+    false,
+  )
+  const lowered = own
+    ? {
+        ...all,
+        style: Object.fromEntries(
+          Object.entries(all.style).filter(
+            ([field]) =>
+              own.has(field) ||
+              field.startsWith('--toned-rule-') ||
+              field.startsWith('--toned-predicate-'),
+          ),
+        ),
+      }
+    : all
   const generated = pseudoElementFields(system.system, !!system.id)
   const classes = new Set<string>(['_'])
   const style: Record<string, unknown> = {}
@@ -823,9 +929,21 @@ function lowerPseudoElement(
       throw new Error(
         `Toned CSS: '::${pseudo}' of ${host} sets ${field}, which no token value generates; a pseudo element draws only the fields generate() writes a rule for`,
       )
+    // A keyword in a custom property is that property's own keyword, so it
+    // takes a marker whose rule writes it whole (dom/generate.ts).
+    if (isCssWideKeyword(value)) {
+      classes.add(pseudoKeywordMarker(pseudo, field, String(value)))
+      continue
+    }
     classes.add(pseudoMarker(pseudo, field))
+    // A chain with no value falls back to `revert-layer`: on the host's
+    // custom property, with no layer under it, that inherits the parent's
+    // value for the same pseudo element. The guaranteed-invalid value
+    // leaves the pseudo element's own rule to step aside instead.
     style[pseudoParameter(pseudo, field)] =
-      typeof value === 'string' ? value : serializeCssValue(field, value)
+      typeof value === 'string'
+        ? value.replaceAll(', revert-layer)', ', initial)')
+        : serializeCssValue(field, value)
   }
   return { className: [...classes].join(' '), style }
 }

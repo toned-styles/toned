@@ -10,6 +10,7 @@ import type {
 } from '../types/index.ts'
 import type { ResolveContext } from '../types/tokens.ts'
 import { alphaWrappable, applyAlpha, splitAlphaValue } from '../utils/alpha.ts'
+import { warnOnce } from '../utils/warnOnce.ts'
 import {
   type LayoutContext,
   logicalFields,
@@ -115,6 +116,26 @@ export function resolveAlphaChannels(
   ]
 }
 
+const NUMERAL = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/
+
+/** A closed token takes only the values it lists. A `dynamic` token, one that
+ * lists none, or one listing a boxed sentinel (`new String()` takes any string,
+ * `new Number()` any number, written or as a numeral) takes any input. */
+function acceptsValue(
+  config: { values?: readonly unknown[]; dynamic?: 'number' | 'string' },
+  value: unknown,
+): boolean {
+  if (config.dynamic || !config.values?.length) return true
+  if (config.values.includes(value)) return true
+  return config.values.some(
+    (entry) =>
+      (entry instanceof String && typeof value === 'string') ||
+      (entry instanceof Number &&
+        (typeof value === 'number' ||
+          (typeof value === 'string' && NUMERAL.test(value)))),
+  )
+}
+
 export function resolveConfiguredToken(
   config:
     | {
@@ -125,6 +146,7 @@ export function resolveConfiguredToken(
           context: { platform: 'web' | 'native' },
         ) => object
         values?: readonly unknown[]
+        dynamic?: 'number' | 'string'
         alphaChannel?: readonly string[]
       }
     | undefined,
@@ -135,6 +157,13 @@ export function resolveConfiguredToken(
   if (!config?.resolve || value == null) return {}
   const alpha = config.alphaChannel && splitAlphaValue(value)
   const useAlpha = alpha && config.values?.includes(alpha.base)
+  // A value the token does not list is the author's mistake, for development to show. A
+  // render goes on with what the resolver makes of it: a page must not fail over a style.
+  if (!useAlpha && !acceptsValue(config, value))
+    warnOnce(
+      () =>
+        `${JSON.stringify(value)} is not a value of this token, which lists ${config.values!.map((v) => JSON.stringify(v)).join(', ')} and takes nothing else.${typeof value === 'string' && config.values!.includes(Number(value)) ? ` Write the number ${Number(value)}, not the string.` : ''}`,
+    )
   const fields = resolvePortableFields(
     (config.resolve(useAlpha ? alpha.base : value, tokens, context) ??
       {}) as Record<string, unknown>,

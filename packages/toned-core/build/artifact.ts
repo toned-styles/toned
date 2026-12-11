@@ -5,6 +5,7 @@ import { assertDeclaredWidths, declaredWidthAtoms } from '../system/widths.ts'
 import type { TokenStyleDeclaration } from '../types/index.ts'
 import type { BuildArtifact } from './manifest.ts'
 import { fingerprint, systemDefinition } from './manifest.ts'
+import { type BuildSubset, subsetSets } from './subset.ts'
 
 export function generateArtifact(
   system: TokenStyleDeclaration,
@@ -13,6 +14,8 @@ export function generateArtifact(
     conditions?: readonly string[]
     scope?: string
     layer?: string
+    /** Write only what these uses draw (build/subset.ts). */
+    subset?: BuildSubset
   },
 ): BuildArtifact {
   const systemId = options.systemId ?? 'legacy'
@@ -35,6 +38,7 @@ export function generateArtifact(
   const output = generate(system, {
     scope: options.scope,
     ...(options.systemId === undefined ? {} : { id: options.systemId }),
+    ...(options.subset ? { subset: subsetSets(options.subset) } : {}),
   })
   const css = options.layer
     ? `@layer ${options.layer} {\n${output}\n}\n`
@@ -48,6 +52,7 @@ export function generateArtifact(
       definition: systemDefinition(system),
       conditions,
       fingerprint: fingerprint(css),
+      ...(options.subset ? { subset: options.subset } : {}),
     }),
   })
 }

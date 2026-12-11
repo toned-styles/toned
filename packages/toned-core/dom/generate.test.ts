@@ -411,18 +411,23 @@ describe('generate', () => {
       expect(result).toContain('--toned_active: initial;')
     })
 
-    test('generates pseudo-state cascade rules', () => {
+    test('a pseudo-state toggle is self-scoped by registration, as a declared state is', () => {
       const result = generate({
         breakpoints: {
           __breakpoints: { sm: 480 },
         },
       })
 
-      for (const pseudo of ['hover', 'focus', 'active']) {
+      // No reset on the subtree (`._:focus ._`): its last compound is every
+      // styled element, so each one would check its ancestors for the state
+      // on every style recalculation.
+      for (const pseudo of ['hover', 'focus', 'focus-visible', 'active']) {
         const name = `--toned_${pseudo}`
+        expect(result).toContain(
+          `@property ${name} {syntax:'*';inherits:false;}`,
+        )
         expect(result).toContain(`._:${pseudo} {${name}: ;}`)
-        expect(result).toContain(`._:${pseudo} ._ {${name}: initial;}`)
-        expect(result).toContain(`._:${pseudo} ._:${pseudo} {${name}: ;}`)
+        expect(result).not.toContain(`._:${pseudo} ._`)
       }
     })
 

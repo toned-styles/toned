@@ -1,15 +1,21 @@
 import {
-  PSEUDO_ELEMENTS,
   pseudoElementFields,
+  pseudoKeywordMarker,
   pseudoMarker,
+  systemPseudoElements,
 } from '../core/pseudo-elements.ts'
 import {
   resolveAlphaChannels,
   resolveConfiguredToken,
 } from '../core/resolve.ts'
 import { SHORTHANDS } from '../core/shorthands.ts'
-import { animationCss, animationTokens } from '../system/animations.ts'
+import {
+  animationCss,
+  animationTokens,
+  playedAnimations,
+} from '../system/animations.ts'
 import { type Contexts, contextCss } from '../system/contexts.ts'
+import { assertBuiltCssVariables } from '../system/css-variables.ts'
 import { namespaceCss } from '../system/namespace.ts'
 import { responsivePairs } from '../system/responsive.ts'
 import {
@@ -17,6 +23,7 @@ import {
   needsHover,
   type StateDeclaration,
   stateRelations,
+  stateBranches,
   stateSelector,
   validateStates,
 } from '../system/states.ts'
@@ -33,8 +40,15 @@ import {
   atomSlug,
   parseConditionKey,
 } from '../utils/conditions.ts'
-import { serializeCssValue } from '../utils/css-value.ts'
-import { bridgeVarName, camelToKebab } from '../utils/css.ts'
+import { CSS_WIDE_KEYWORDS, serializeCssValue } from '../utils/css-value.ts'
+import {
+  bridgeMarker,
+  bridgeVarName,
+  isPseudoBridge,
+  camelToKebab,
+  prefixedFirst,
+  transformsApart,
+} from '../utils/css.ts'
 /**
  * CSS generation utilities.
  *
@@ -101,18 +115,22 @@ const PSEUDO_STATES = [
   'active',
 ] as const
 
-const tokens = new Proxy(Object.create(null), {
-  get(_target, prop: string) {
-    return `var(--${prop})`
-  },
-  // Build symbols deliberately represent every theme key; runtime themes
-  // still require a real own property before a themeRef can resolve.
-  getOwnPropertyDescriptor(_target, prop) {
-    return typeof prop === 'string'
-      ? { configurable: true, enumerable: true, value: `var(--${prop})` }
-      : undefined
-  },
-})
+/** The theme a resolver reads at build time: every field is the variable a
+ * theme (or the application) delivers. `reads` records the fields read. */
+const themeVariables = (reads: Set<string>) =>
+  new Proxy(Object.create(null), {
+    get(_target, prop: string) {
+      if (typeof prop === 'string') reads.add(`--${prop}`)
+      return `var(--${prop})`
+    },
+    // Build symbols deliberately represent every theme key; runtime themes
+    // still require a real own property before a themeRef can resolve.
+    getOwnPropertyDescriptor(_target, prop) {
+      if (typeof prop !== 'string') return undefined
+      reads.add(`--${prop}`)
+      return { configurable: true, enumerable: true, value: `var(--${prop})` }
+    },
+  })
 
 /**
  * Generate CSS from a token style declaration.
@@ -139,6 +157,25 @@ export function generate<const S extends TokenStyleDeclaration>(
      * declared widths only.
      */
     conditions?: readonly string[]
+    /**
+     * Write only these token values (`gap_4`), pseudo element fields
+     * (`after:content`), state toggles (`hover`, `src-open`) and alpha
+     * washes (`bgColor`: any other colour token is written plain) and
+     * named media toggles (`wide`);
+     * `buildStyles({ subset })` collects them from sheets.
+     */
+    subset?: {
+      readonly atoms: ReadonlySet<string>
+      readonly pseudoElements: ReadonlySet<string>
+      readonly states: ReadonlySet<string>
+      readonly alphas: ReadonlySet<string>
+      readonly media: ReadonlySet<string>
+      /** Atoms only compiled parts write: no rule of their own, but an
+       *  animation one plays keeps its keyframes. */
+      readonly carried?: ReadonlySet<string>
+      /** Animations a pseudo element plays: their keyframes stay. */
+      readonly pseudoAnimations?: ReadonlySet<string>
+    }
   },
 ) {
   const {
@@ -153,8 +190,11 @@ export function generate<const S extends TokenStyleDeclaration>(
     layoutContext: layout,
     externalCssVariables,
     widths,
+    pseudoElements: _pseudoElements,
     ...system
   } = declaration
+  const themeReads = new Set<string>()
+  const tokens = themeVariables(themeReads)
   const responsive = responsivePairs(declaration)
   const conditions = [
     ...new Set([...declaredWidthAtoms(widths), ...(opts?.conditions ?? [])]),
@@ -181,14 +221,21 @@ export function generate<const S extends TokenStyleDeclaration>(
   const declaredStates = (states ?? {}) as Record<string, StateDeclaration>
   validateStates(declaredStates)
   const stateInits: string[] = []
+  // A subset build writes only the toggles its sheets' chains read: each
+  // unread one is an `@property`, an html init and selectors every styled
+  // element is matched against.
+  const keep = (name: string) => !opts?.subset || opts.subset.states.has(name)
+  const pseudoStates = PSEUDO_STATES.filter(keep)
   // Complement channels make q.not(state) equivalent on CSS and native: every
   // bound element rests at "not in the state" (valid-empty `-not`), so a
   // parent's state never answers for a child. ONE resting rule carries every
   // complement, and it precedes every toggle, so a toggle whose selector adds
   // no specificity (`:where(…)`) still wins on order.
-  styles += `${scope}._ {${[...PSEUDO_STATES, ...Object.keys(declaredStates)]
-    .map((name) => `--toned_${name}-not: ;`)
-    .join('')}}`
+  const resting = [...pseudoStates, ...Object.keys(declaredStates).filter(keep)]
+  if (resting.length)
+    styles += `${scope}._ {${resting
+      .map((name) => `--toned_${name}-not: ;`)
+      .join('')}}`
   {
     let stateToggles = ''
     for (const [alias, declaration] of Object.entries(declaredStates)) {
@@ -199,21 +246,31 @@ export function generate<const S extends TokenStyleDeclaration>(
         : (rules: string) => rules
       const name = `--toned_${alias}`
       const element = isElementSelector(selector)
-      const sel = element ? `._${selector}` : `._ ${selector}`
-      let rules = `@property ${name} {syntax:'*';inherits:false;}`
-      rules += element
-        ? `${scope}${sel} {${name}: ;${name}-not: initial;}`
-        : `${scope}${sel} {${name}: ;} ${scope}._${selector} {${name}-not: initial;}`
+      // Each branch of a selector list, attached on its own.
+      const branches = stateBranches(selector)
+      const each = (rule: (branch: string) => string) =>
+        branches.map(rule).join(',')
+      const self = each((branch) => `${scope}._${branch}`)
+      let rules = ''
+      if (keep(alias)) {
+        rules += `@property ${name} {syntax:'*';inherits:false;}`
+        rules += element
+          ? `${self} {${name}: ;${name}-not: initial;}`
+          : `${each((branch) => `${scope}._ ${branch}`)} {${name}: ;} ${self} {${name}-not: initial;}`
+      }
 
       // Cross-element source channel: a `_s` source IN this state sets
       // `--toned_src-<alias>` for its DOM descendants, so a target styled via a
       // base-level `'Source:<alias>'` key answers its NEAREST such source (a
       // nested `_s` resets it). The state analogue of the `._s:hover` channel.
-      if (relations.includes('ancestor')) {
+      if (relations.includes('ancestor') && keep(`src-${alias}`)) {
         const srcName = `--toned_src-${alias}`
-        const ssel = `._s${selector}`
+        const source = each((branch) => `${scope}._s${branch}`)
+        const nested = each((outer) =>
+          branches.map((inner) => `${scope}._s${outer} ._s${inner}`).join(','),
+        )
         stateInits.push(`${srcName}: initial;`)
-        rules += `${scope}${ssel} {${srcName}: ;} ${scope}${ssel} ._s {${srcName}: initial;} ${scope}${ssel} ${ssel} {${srcName}: ;}`
+        rules += `${source} {${srcName}: ;} ${each((branch) => `${scope}._s${branch} ._s`)} {${srcName}: initial;} ${nested} {${srcName}: ;}`
       }
 
       // SIBLING source channel: the same state on a `_s` source toggles
@@ -221,12 +278,12 @@ export function generate<const S extends TokenStyleDeclaration>(
       // of peer-recolor css), self-scoped by registration. Each element
       // checks every earlier sibling for it, so a long flat list pays for it
       // quadratically: only states that declare it get it.
-      if (relations.includes('sibling')) {
+      if (relations.includes('sibling') && keep(`sib-${alias}`)) {
         const sibName = `--toned_sib-${alias}`
         rules += `@property ${sibName} {syntax:'*';inherits:false;}`
-        rules += `${scope}._s${selector} ~ ._ {${sibName}: ;}`
+        rules += `${each((branch) => `${scope}._s${branch} ~ ._`)} {${sibName}: ;}`
       }
-      stateToggles += gate(rules)
+      if (rules) stateToggles += gate(rules)
     }
     styles += stateToggles
   }
@@ -236,7 +293,7 @@ export function generate<const S extends TokenStyleDeclaration>(
   // subtree. Generated from the declaration alone, like the state toggles.
   styles += contextCss(contexts as Contexts | undefined, declaredStates, scope)
 
-  // Bridges: one static parameter-reading rule per target, plus the `._`
+  // Bridges: a parameter-reading rule per target, plus the `._`
   // boundary reset so a parameter never inherits across component boundaries.
   // The reset carries no specificity (`:where(._)`): a parameter's name is
   // shared by every system on the page, so another system's reset can come
@@ -253,17 +310,27 @@ export function generate<const S extends TokenStyleDeclaration>(
   // cascade-WINS over component css even when its parameter is unset — an
   // unset var's fallback still participates in the cascade, which would blow every
   // un-tokened icon up to its intrinsic size. Their token values are closed
-  // sets, so the class path is total. Pseudo-element bridges keep the
-  // parameter mechanism (they attach to the element itself, tie with
-  // component css at equal specificity, and lose to it on import order).
+  // sets, so the class path is total. Pseudo-element bridges also read a
+  // parameter, on a marker class only the setter carries (below); their rules
+  // tie with component css at equal specificity and lose to it on import order.
   const descendantBridgeVars = new Map<
+    string,
+    { selector: string; cssProp: string }
+  >()
+  // Pseudo-element bridges read on their setters only: a token value's own
+  // class draws the pseudo element with the value inlined, and a part that
+  // writes the parameter itself carries the bridge's marker class. A reader
+  // on every `._` element would match pseudo elements that change by being
+  // matched: a matched `::-webkit-scrollbar` turns the root's overlay
+  // scrollbar into a blank custom track.
+  const pseudoBridgeVars = new Map<
     string,
     { selector: string; cssProp: string }
   >()
   if (bridges) {
     let resets = ''
     for (const [name, bridge] of Object.entries(bridges)) {
-      if (!bridge.selector.startsWith(':')) {
+      if (!isPseudoBridge(bridge)) {
         for (const prop of bridge.properties) {
           descendantBridgeVars.set(bridgeVarName(name, prop), {
             selector: bridge.selector,
@@ -272,16 +339,16 @@ export function generate<const S extends TokenStyleDeclaration>(
         }
         continue
       }
-      let rule = ''
       for (const prop of bridge.properties) {
         const varName = bridgeVarName(name, prop)
+        const cssProp = camelToKebab(prop)
+        pseudoBridgeVars.set(varName, { selector: bridge.selector, cssProp })
         resets += `${varName}: initial;`
-        // Unset, the declaration steps aside (`revert-layer`): the element
-        // keeps what lower layers and the browser give its pseudo-element
-        // (an app reset's placeholder colour), as if no bridge existed.
-        rule += `${camelToKebab(prop)}: var(${varName}, revert-layer);`
+        // Unset (a condition's chain that falls through), the declaration
+        // steps aside (`revert-layer`): the element keeps what lower layers
+        // and the browser give its pseudo-element.
+        styles += `${scope}.${bridgeMarker(name, prop)}${bridge.selector} {${cssProp}: var(${varName}, revert-layer);}`
       }
-      styles += `${scope}._${bridge.selector} {${rule}}`
     }
     if (resets) styles += `${scope}:where(._) {${resets}}`
   }
@@ -293,7 +360,22 @@ export function generate<const S extends TokenStyleDeclaration>(
   // `reducedMotion` token; without it the variants (and the animation
   // token's `name~mode` values below) are never used, so none is emitted.
   const overrides = !!animationTokens(system, animations)
-  if (animations) styles += animationCss(animations, overrides)
+  if (animations)
+    styles += animationCss(
+      animations,
+      opts?.subset
+        ? playedAnimations(
+            animations,
+            system,
+            new Set([
+              ...opts.subset.atoms,
+              ...(opts.subset.carried ?? []),
+              ...(opts.subset.pseudoAnimations ?? []),
+            ]),
+          )
+        : animations,
+      overrides,
+    )
 
   {
     // Interaction state toggles exist independently of viewport breakpoints.
@@ -302,12 +384,16 @@ export function generate<const S extends TokenStyleDeclaration>(
     let rootRule = ''
     let rules = ''
 
-    PSEUDO_STATES.forEach((pseudo) => {
+    pseudoStates.forEach((pseudo) => {
       const name = `--toned_${pseudo}`
       rootRule += `${name}: initial;`
-      // Reset under a pseudo-active element so its nested elements do not
-      // inherit the toggle; a nested element in the same pseudo re-enables it.
-      const toggles = `${scope}._:${pseudo} {${name}: ;} ${scope}._:${pseudo} ._ {${name}: initial;} ${scope}._:${pseudo} ._:${pseudo} {${name}: ;}`
+      // Self-scoped by registration, as a declared state is: a nested element
+      // reads only its own pseudo-class. A reset on the subtree
+      // (`._:focus ._`) ends in every styled element, so each one would check
+      // its ancestors for the state on every style recalculation. A pseudo
+      // element reads the toggle on its host (core/pseudo-elements.ts).
+      rules += `@property ${name} {syntax:'*';inherits:false;}`
+      const toggles = `${scope}._:${pseudo} {${name}: ;}`
       // Hover only exists where the primary input can hover — the same gate
       // every hover utility framework applies. Without it, a touch tap leaves
       // an element stuck in its hover style until the next tap elsewhere.
@@ -318,31 +404,38 @@ export function generate<const S extends TokenStyleDeclaration>(
     // The cross-element hover channel: a source element (marker class `_s`)
     // toggles `--toned_src-hover` for its DOM descendants; a nested source
     // resets it, so a target answers its NEAREST cross-element source.
-    rootRule += '--toned_src-hover: initial;'
-    rules +=
-      `@media (hover: hover) {${scope}._s:hover {--toned_src-hover: ;} ` +
-      `${scope}._s:hover ._s {--toned_src-hover: initial;} ` +
-      `${scope}._s:hover ._s:hover {--toned_src-hover: ;}}`
+    if (keep('src-hover')) {
+      rootRule += '--toned_src-hover: initial;'
+      rules +=
+        `@media (hover: hover) {${scope}._s:hover {--toned_src-hover: ;} ` +
+        `${scope}._s:hover ._s {--toned_src-hover: initial;} ` +
+        `${scope}._s:hover ._s:hover {--toned_src-hover: ;}}`
+    }
 
     // Its focus-within twin (a container's focus revealing a descendant —
     // e.g. a list row's actions): pure css, no JS event, never hover-gated.
-    rootRule += '--toned_src-focus-within: initial;'
-    rules +=
-      `${scope}._s:focus-within {--toned_src-focus-within: ;} ` +
-      `${scope}._s:focus-within ._s {--toned_src-focus-within: initial;} ` +
-      `${scope}._s:focus-within ._s:focus-within {--toned_src-focus-within: ;}`
+    if (keep('src-focus-within')) {
+      rootRule += '--toned_src-focus-within: initial;'
+      rules +=
+        `${scope}._s:focus-within {--toned_src-focus-within: ;} ` +
+        `${scope}._s:focus-within ._s {--toned_src-focus-within: initial;} ` +
+        `${scope}._s:focus-within ._s:focus-within {--toned_src-focus-within: ;}`
+    }
 
     // The SIBLING hover channel: a hovered source toggles
     // `--toned_sib-hover` on its FOLLOWING SIBLINGS (`~`), self-scoped to the
     // sibling element itself — the peer-recolor shape (`.button:hover ~
     // .action`) the descendant channel cannot say. Registered non-inheriting
     // rather than reset on the subtree, as the sibling state toggles above.
-    rootRule += '--toned_sib-hover: initial;'
-    rules +=
-      `@property --toned_sib-hover {syntax:'*';inherits:false;}` +
-      `@media (hover: hover) {${scope}._s:hover ~ ._ {--toned_sib-hover: ;}}`
+    if (keep('sib-hover')) {
+      rootRule += '--toned_sib-hover: initial;'
+      rules +=
+        `@property --toned_sib-hover {syntax:'*';inherits:false;}` +
+        `@media (hover: hover) {${scope}._s:hover ~ ._ {--toned_sib-hover: ;}}`
+    }
 
     for (const [key, value] of Object.entries(bpValues)) {
+      if (opts?.subset && !opts.subset.media.has(key)) continue
       const varName = `--media-${camelToKebab(key).replace('@', '')}`
 
       // Each condition carries a COMPLEMENT toggle beside the positive one:
@@ -367,13 +460,13 @@ export function generate<const S extends TokenStyleDeclaration>(
       rules += `@media (min-width: ${atom.min}) { html { ${variable}: ; ${variable}-not: initial; } }`
     }
     rootRule += stateInits.join('')
-    styles += `html {${rootRule}}`
+    if (rootRule) styles += `html {${rootRule}}`
     styles += rules
   }
 
   // The pseudo-state complements' `initial` (their resting value is set with
   // the declared states' above; a declared state's rides its toggle).
-  for (const name of PSEUDO_STATES) {
+  for (const name of pseudoStates) {
     const rule = `${scope}._:${name} {--toned_${name}-not: initial;}`
     styles += name === 'hover' ? `@media (hover: hover) {${rule}}` : rule
   }
@@ -450,12 +543,20 @@ export function generate<const S extends TokenStyleDeclaration>(
 
     const authoredAlphaChannel = (token as { alphaChannel?: readonly string[] })
       .alphaChannel
+    // A subset writes a colour plain unless its sheets wash that value: no
+    // parameter can reach it. `washes` holds the token's washed value classes.
+    const washes = opts?.subset
+      ? new Set(
+          [...opts.subset.alphas].filter((wash) => wash.startsWith(`${key}_`)),
+        )
+      : undefined
     const alphaChannel =
-      authoredAlphaChannel &&
-      resolveAlphaChannels(authoredAlphaChannel, {
-        ...layout,
-        canonicalFields: !!opts?.id,
-      })
+      authoredAlphaChannel && (!washes || washes.size)
+        ? resolveAlphaChannels(authoredAlphaChannel, {
+            ...layout,
+            canonicalFields: !!opts?.id,
+          })
+        : undefined
     if (alphaChannel) {
       const steps =
         (token as { alphaSteps?: readonly number[] }).alphaSteps ??
@@ -465,6 +566,7 @@ export function generate<const S extends TokenStyleDeclaration>(
           .map((prop) => `${alphaVarName(prop)}:${step / 100}`)
           .join(';')
         const stepKey = `${key}$${step}`
+        if (opts?.subset && !opts.subset.atoms.has(stepKey)) continue
         const stepSelector = stepKey.replace(/[^a-zA-Z0-9_-]/g, (c) => `\\${c}`)
         alphaClasses += `${scope}.${stepSelector}{${decl}}`
       }
@@ -482,6 +584,11 @@ export function generate<const S extends TokenStyleDeclaration>(
         // that cannot be statically generated into CSS
         return
       }
+      if (
+        opts?.subset &&
+        !opts.subset.atoms.has(`${key}_${valueClassName(value)}`)
+      )
+        return
 
       // Static CSS generation is the web target, so a per-platform token
       // resolves its web branch here (its native branch resolves inline under
@@ -496,8 +603,10 @@ export function generate<const S extends TokenStyleDeclaration>(
 
       let cssRule = ''
       const descendantRules = new Map<string, string>()
+      const bridgedPseudoRules = new Map<string, string>()
 
-      for (const cssProp in result) {
+      const apart = transformsApart(Object.keys(result))
+      for (const cssProp in prefixedFirst(result)) {
         let cssValue = result[cssProp]
         // Descendant-bridge parameters compile into a class-scoped descendant
         // rule with the value inlined — see the bridge block above.
@@ -509,10 +618,22 @@ export function generate<const S extends TokenStyleDeclaration>(
           )
           continue
         }
+        // A pseudo-element bridge's value draws on this class alone; the
+        // parameter stays for a condition's chain that reads it.
+        const pseudoBridge = pseudoBridgeVars.get(cssProp)
+        if (pseudoBridge)
+          bridgedPseudoRules.set(
+            pseudoBridge.selector,
+            `${bridgedPseudoRules.get(pseudoBridge.selector) ?? ''}${pseudoBridge.cssProp}:${serializeCssValue(pseudoBridge.cssProp, cssValue)};`,
+          )
         // An alpha-capable colour routes through relative colour syntax with
         // its non-inheriting parameter, so `.bgColor$50` (or an inline
         // parameter) can wash it without a token x alpha rule explosion.
-        if (alphaChannel?.includes(cssProp) && alphaWrappable(cssValue)) {
+        if (
+          alphaChannel?.includes(cssProp) &&
+          (!washes || washes.has(`${key}_${valueClassName(value)}`)) &&
+          alphaWrappable(cssValue)
+        ) {
           alphaProps.add(cssProp)
           // Keep an ordinary color when the browser cannot parse relative
           // colors. color-mix preserves source alpha and the modifier on
@@ -523,7 +644,7 @@ export function generate<const S extends TokenStyleDeclaration>(
           cssRule += `${property}:color-mix(in oklab, ${plain} calc(var(${alphaVarName(cssProp)}, 1) * 100%), transparent);`
           cssValue = withAlphaExpr(cssValue, `var(${alphaVarName(cssProp)}, 1)`)
         }
-        cssRule += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, cssValue)};`
+        cssRule += `${camelToKebab(cssProp)}:${apart(cssProp, serializeCssValue(cssProp, cssValue))};`
       }
 
       const ruleKey = `${key}_${valueClassName(value)}`
@@ -537,6 +658,9 @@ export function generate<const S extends TokenStyleDeclaration>(
       if (cssRule) styles += `${scope}.${selector}{${cssRule}}`
       for (const [descSelector, body] of descendantRules) {
         styles += `${scope}.${selector} ${descSelector} {${body}}`
+      }
+      for (const [pseudo, body] of bridgedPseudoRules) {
+        styles += `${scope}.${selector}${pseudo} {${body}}`
       }
 
       // PSEUDO-ELEMENT rules attached to this value's atomic class — the one
@@ -558,8 +682,9 @@ export function generate<const S extends TokenStyleDeclaration>(
           for (const pseudoSel in perPseudo) {
             let body = ''
             const props = perPseudo[pseudoSel]!
-            for (const cssProp in props) {
-              body += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, props[cssProp])};`
+            const apart = transformsApart(Object.keys(props))
+            for (const cssProp in prefixedFirst(props)) {
+              body += `${camelToKebab(cssProp)}:${apart(cssProp, serializeCssValue(cssProp, props[cssProp]))};`
             }
             if (body) styles += `${scope}.${selector}${pseudoSel}{${body}}`
           }
@@ -600,6 +725,11 @@ export function generate<const S extends TokenStyleDeclaration>(
         // oxlint-disable-next-line typescript/no-explicit-any -- token values are dynamically typed
         token.values.forEach((value: any) => {
           if (value instanceof Number || value instanceof String) return
+          if (
+            opts?.subset &&
+            !opts.subset.atoms.has(`${key}_${valueClassName(value)}`)
+          )
+            return
           const result = resolveConfiguredToken(token, value, tokens, {
             ...layout,
             platform: 'web',
@@ -608,8 +738,9 @@ export function generate<const S extends TokenStyleDeclaration>(
           if (!result) return
           const fields = collapseSides(result)
           let cssRule = ''
-          for (const cssProp in fields) {
-            cssRule += `${camelToKebab(cssProp)}:${serializeCssValue(cssProp, fields[cssProp])};`
+          const apart = transformsApart(Object.keys(fields))
+          for (const cssProp in prefixedFirst(fields)) {
+            cssRule += `${camelToKebab(cssProp)}:${apart(cssProp, serializeCssValue(cssProp, fields[cssProp]))};`
           }
           if (!cssRule) return
           const ruleKey = `@${bpKey}:${key}_${valueClassName(value)}`
@@ -623,10 +754,23 @@ export function generate<const S extends TokenStyleDeclaration>(
 
   // Pseudo element fields (core/pseudo-elements.ts): the host carries
   // `--toned-<pseudo>-<field>` and the marker class; this rule draws it.
-  for (const { name, selector } of PSEUDO_ELEMENTS)
+  for (const { name, selector } of systemPseudoElements(declaration))
     for (const field of pseudoElementFields(declaration, !!opts?.id)) {
-      const marker = pseudoMarker(name, field)
-      styles += `${scope}.${marker}${selector}{${camelToKebab(field)}:var(--${marker})}`
+      const property = camelToKebab(field)
+      if (!opts?.subset || opts.subset.pseudoElements.has(`${name}:${field}`)) {
+        const marker = pseudoMarker(name, field)
+        styles += `${scope}.${marker}${selector}{${property}:var(--${marker})}`
+      }
+      // A CSS-wide keyword is written whole (backends/css/plan.ts).
+      for (const keyword of CSS_WIDE_KEYWORDS) {
+        if (
+          opts?.subset &&
+          !opts.subset.pseudoElements.has(`${name}:${field}:${keyword}`)
+        )
+          continue
+        const marker = pseudoKeywordMarker(name, field, keyword)
+        styles += `${scope}.${marker}${selector}{${property}:${keyword}}`
+      }
     }
 
   // `inherits: false` is load-bearing: an unregistered custom property
@@ -636,7 +780,14 @@ export function generate<const S extends TokenStyleDeclaration>(
   }
   styles += alphaClasses
 
-  return opts?.id
-    ? namespaceCss(styles, opts.id, { scope: opts.scope, externalCssVariables })
-    : styles
+  if (!opts?.id) return styles
+  assertBuiltCssVariables(styles, opts.id, [
+    ...themeReads,
+    ...(externalCssVariables ?? []),
+    ...Object.keys(system).filter((key) => key.startsWith('--')),
+  ])
+  return namespaceCss(styles, opts.id, {
+    scope: opts.scope,
+    externalCssVariables,
+  })
 }

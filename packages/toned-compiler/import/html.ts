@@ -28,6 +28,8 @@ export type ScriptBlock = {
   type?: string
   /** In `<head>`: it runs before the body is parsed, so before first paint. */
   head: boolean
+  /** A module, `defer` or `async`: it runs once the markup is parsed, or whenever it loads, not where it stands. */
+  deferred: boolean
 }
 export type Section = {
   name: string
@@ -72,7 +74,12 @@ const kebab = (text: string) =>
     .toLowerCase()
 
 export const readPage = (html: string): Page => {
-  const document = parse(html, { sourceCodeLocationInfo: true })
+  // Parsed as a browser without scripts parses it, so <noscript> content is
+  // markup the importer can style and write as elements.
+  const document = parse(html, {
+    sourceCodeLocationInfo: true,
+    scriptingEnabled: false,
+  })
   let next = 0
   const page: Page = {
     root: undefined as unknown as HtmlElement,
@@ -90,6 +97,8 @@ export const readPage = (html: string): Page => {
 
   const inHead = (element?: HtmlElement): boolean =>
     !!element && (element.tag === 'head' || inHead(element.parent))
+  const inNoscript = (element?: HtmlElement): boolean =>
+    !!element && (element.tag === 'noscript' || inNoscript(element.parent))
 
   const convert = (node: T.Element, parent?: HtmlElement): HtmlElement => {
     const location = node.sourceCodeLocation
@@ -107,6 +116,10 @@ export const readPage = (html: string): Page => {
     }
     const contentLine = location?.startTag?.endLine ?? element.line
     if (node.tagName === 'style') {
+      if (inNoscript(parent))
+        throw new Error(
+          `<style> inside <noscript> (line ${element.line}) applies only without scripts; the importer has no form for a stylesheet that only no-JS pages load`,
+        )
       page.styles.push({
         text: textOf(node),
         line: contentLine,
@@ -121,10 +134,18 @@ export const readPage = (html: string): Page => {
         src,
         type: attr(element, 'type'),
         head: inHead(parent),
+        deferred:
+          attr(element, 'type') === 'module' ||
+          attr(element, 'defer') !== undefined ||
+          attr(element, 'async') !== undefined,
       })
     } else if (node.tagName === 'link') {
       const rel = (attr(element, 'rel') ?? '').split(/\s+/)
       const href = attr(element, 'href')
+      if (rel.includes('stylesheet') && href && inNoscript(parent))
+        throw new Error(
+          `<link rel="stylesheet"> inside <noscript> (line ${element.line}) applies only without scripts; the importer has no form for a stylesheet that only no-JS pages load`,
+        )
       if (rel.includes('stylesheet') && href)
         page.links.push({ href, line: element.line })
     }

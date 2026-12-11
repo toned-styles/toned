@@ -67,8 +67,13 @@ export function PartHost(input: PartHostProps) {
       : NO_MARKERS
   const markerKey = markers.join('\0')
   const provided = useMemo(
-    () => (markerKey ? provideWithin(within, markerKey.split('\0')) : within),
-    [within, markerKey],
+    () =>
+      markerKey
+        ? provideWithin(within, markerKey.split('\0'), (name) =>
+            input.instance.contextAnswersAny(name),
+          )
+        : within,
+    [within, markerKey, input.instance],
   )
   const hostInput =
     provided === within

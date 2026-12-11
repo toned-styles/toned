@@ -324,8 +324,10 @@ export type NativeAnimations<A> = {
  * mapping (placeholderTextColor et al).
  */
 export type BridgeConfig = {
-  /** Starts with ':' → attaches to the element (`._::placeholder`);
-   * otherwise a descendant selector suffix (`._ <selector>`). */
+  /** Starts with ':' → a pseudo element of the setting element only (a
+   * token value's class, or the `toned-b-<bridge>-<prop>` marker a part
+   * writing `$bridge` carries: `.toned-b-placeholder-color::placeholder`);
+   * otherwise a descendant selector suffix on the setter's class. */
   selector: string
   /** The CSS properties the bridge rule reads, camelCase. */
   properties: readonly string[]

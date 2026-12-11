@@ -1,4 +1,11 @@
-import { pseudoElementKey } from '../core/pseudo-elements.ts'
+import {
+  PSEUDO_ELEMENT_STATES,
+  type PseudoElementSpec,
+  pseudoElementByKey,
+  pseudoElementHasStates,
+  pseudoElementSpec,
+  pseudoElementState,
+} from '../core/pseudo-elements.ts'
 import type { BridgeConfig } from '../types/tokens.ts'
 import { fixedQueryWidth } from '../utils/conditions.ts'
 import { bridgeVarName } from '../utils/css.ts'
@@ -193,6 +200,7 @@ export function validateDeclarations(
     containers?: Record<string, Record<string, unknown>>
     states?: Record<string, StateDeclaration>
     contexts?: Contexts
+    pseudoElements?: readonly string[]
   },
 ): void {
   const builtInStates = [
@@ -210,9 +218,9 @@ export function validateDeclarations(
     new Error(
       `Toned: undeclared state ':${state}' in '${key}'; declared states: ${quoted(declaredStates, ':')}; built-in: ${quoted(builtInStates, ':')}`,
     )
-  const walk = (node: unknown): void => {
+  const walk = (node: unknown, pseudo?: PseudoElementSpec): void => {
     if (Array.isArray(node)) {
-      node.forEach(walk)
+      for (const item of node) walk(item, pseudo)
       return
     }
     if (!isRecord(node)) return
@@ -263,9 +271,21 @@ export function validateDeclarations(
             )
           }
         }
-      } else if (pseudoElementKey(key)) {
+      } else if (pseudoElementByKey(key)) {
         // A part's own pseudo element (core/pseudo-elements.ts); its block
         // is validated below like the part's.
+        const spec = pseudoElementByKey(key)!
+        if (spec.family && !system.pseudoElements?.includes(spec.family))
+          throw new Error(
+            `Toned: '${key}' is a pseudo element this system does not draw; declare it with pseudoElements: ['${spec.family}']`,
+          )
+        walk(value, spec)
+        continue
+      } else if (pseudo && key.startsWith(':') && ownStateError(pseudo, key)) {
+        throw new Error(ownStateError(pseudo, key))
+      } else if (pseudo && pseudoElementState(pseudo.name, key)) {
+        walk(value, pseudoElementState(pseudo.name, key))
+        continue
       } else if (key.includes(':') && !key.startsWith('[')) {
         for (const state of key.slice(key.indexOf(':') + 1).split(':')) {
           if (!knownStates.has(state.replace(/^(src|sib)-/, '')))
@@ -279,10 +299,10 @@ export function validateDeclarations(
         key !== '$webRules' &&
         key !== '$$context'
       )
-        walk(value)
+        walk(value, pseudo)
     }
     for (const symbol of Object.getOwnPropertySymbols(node))
-      walk((node as Record<symbol, unknown>)[symbol])
+      walk((node as Record<symbol, unknown>)[symbol], pseudo)
   }
   const validateQuery = (query: QueryPredicate): void => {
     if (query.op === 'atom') walk({ [query.key]: {} })
@@ -296,4 +316,37 @@ export function validateDeclarations(
     else for (const operand of query.operands) validateQuery(operand)
   }
   walk(input)
+}
+
+/**
+ * Why `key` cannot be written inside `pseudo`'s block, or undefined. A
+ * stateful pseudo element's own state names mean its own state there, so a
+ * name another family owns, a state on a direction or a state inside a state
+ * would read as the host's and is refused.
+ */
+function ownStateError(
+  pseudo: PseudoElementSpec,
+  key: string,
+): string | undefined {
+  const states = key.slice(1).split(':')
+  const owned = new Set<string>(
+    Object.values(PSEUDO_ELEMENT_STATES).flat() as string[],
+  )
+  if (!states.some((state) => owned.has(state))) return undefined
+  if (pseudo.state)
+    return `Toned: '${key}' inside '${pseudo.key}'; a pseudo element takes one of its own states at a time`
+  if (pseudoElementHasStates(pseudo.name)) {
+    if (states.length === 1 && pseudoElementState(pseudo.name, key))
+      return undefined
+    const own = PSEUDO_ELEMENT_STATES[
+      pseudo.family as keyof typeof PSEUDO_ELEMENT_STATES
+    ].map((state) => `':${state}'`)
+    return `Toned: '${key}' inside '${pseudo.key}'; its own states are ${own.join(', ')}, one at a time`
+  }
+  const base = pseudo.base ? pseudoElementSpec(pseudo.base) : undefined
+  if (base && pseudoElementHasStates(base.name))
+    return `Toned: '${key}' inside '${pseudo.key}'; a direction has no states of its own, write it inside '${base.key}'`
+  // ::before / ::after read the host's states; a name only a scroll pseudo
+  // element owns falls through to the undeclared state check.
+  return undefined
 }

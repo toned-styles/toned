@@ -28,6 +28,9 @@ export interface SourceDeclaration {
   property: string
   value: string
   important: boolean
+  /** The shorthand this longhand was split from, and the id of the group's
+   * first longhand: the group together sets all of the shorthand. */
+  splitFrom?: { property: string; group: number }
 }
 
 export interface SourceRule {
@@ -38,6 +41,8 @@ export interface SourceRule {
   atRules: string[]
   kind: RuleKind
   declarations: SourceDeclaration[]
+  /** The selector list the page wrote, when this rule is one selector of it. */
+  list?: string
 }
 
 export interface ParseOptions {
@@ -53,6 +58,9 @@ export interface ParseOptions {
 /** Grouping at-rules whose blocks hold rules. */
 const GROUPS =
   /^@(media|supports|container|layer|document|scope|starting-style)\b/i
+
+/** A block that sets an `animation` property. */
+const ANIMATES = /(?:^|[;{\s])animation(?:-[a-z-]+)?\s*:/i
 
 export function parseStylesheet(text: string, options: ParseOptions) {
   const source = stripComments(text)
@@ -70,6 +78,7 @@ export function parseStylesheet(text: string, options: ParseOptions) {
     body: string,
     bodyStart: number,
     parent?: string,
+    list?: string,
   ) => {
     const rule: SourceRule = {
       id: nextRule++,
@@ -79,6 +88,7 @@ export function parseStylesheet(text: string, options: ParseOptions) {
       atRules,
       kind,
       declarations: [],
+      ...(list !== undefined && { list }),
     }
     rules.push(rule)
     for (const item of splitBlock(body, bodyStart)) {
@@ -108,20 +118,27 @@ export function parseStylesheet(text: string, options: ParseOptions) {
       let value = item.text.slice(colon + 1).trim()
       const important = /!\s*important\s*$/i.test(value)
       if (important) value = value.replace(/!\s*important\s*$/i, '').trim()
-      const declaration: SourceDeclaration = {
-        id: nextId++,
-        ruleId: rule.id,
-        origin: options.origin,
-        line: lineAt(item.start),
-        selector,
-        atRules,
-        kind,
-        property: name.startsWith('--') ? name : name.toLowerCase(),
-        value,
-        important,
+      const property = name.startsWith('--') ? name : name.toLowerCase()
+      const split = property === 'font' ? fontLonghands(value) : undefined
+      const longhands = split ?? [[property, value] as const]
+      const group = nextId
+      for (const [longhand, part] of longhands) {
+        const declaration: SourceDeclaration = {
+          id: nextId++,
+          ruleId: rule.id,
+          origin: options.origin,
+          line: lineAt(item.start),
+          selector,
+          atRules,
+          kind,
+          property: longhand,
+          value: part,
+          important,
+          ...(split ? { splitFrom: { property, group } } : {}),
+        }
+        rule.declarations.push(declaration)
+        declarations.push(declaration)
       }
-      rule.declarations.push(declaration)
-      declarations.push(declaration)
     }
   }
 
@@ -166,14 +183,23 @@ export function parseStylesheet(text: string, options: ParseOptions) {
           item.bodyStart,
         )
       } else {
-        addRule(
-          prelude,
-          atRules,
-          'style',
-          item.start,
-          item.body,
-          item.bodyStart,
-        )
+        // An animation property means what the animation its element plays
+        // makes of it, so each selector of a list gets a declaration of its
+        // own: the same CSS, written as a rule per selector.
+        const selectors = ANIMATES.test(item.body)
+          ? splitList(prelude)
+          : [prelude]
+        for (const selector of selectors)
+          addRule(
+            selector.trim(),
+            atRules,
+            'style',
+            item.start,
+            item.body,
+            item.bodyStart,
+            undefined,
+            selectors.length > 1 ? prelude.trim() : undefined,
+          )
       }
     }
   }
@@ -302,4 +328,70 @@ export function splitList(text: string, separator = ','): string[] {
   }
   out.push(text.slice(start).trim())
   return out.filter(Boolean)
+}
+
+const FONT_SIZES =
+  /^(xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|smaller|larger)$/i
+const isFontSize = (word: string) =>
+  /^[\d.]+[a-z%]/i.test(word) ||
+  /^(clamp|min|max|calc)\(/i.test(word) ||
+  FONT_SIZES.test(word)
+
+/** Top-level words of a value, with their offsets: brackets and quotes kept whole. */
+function topWords(value: string): { word: string; start: number }[] {
+  const out: { word: string; start: number }[] = []
+  let depth = 0
+  let quote = ''
+  let start = -1
+  for (let i = 0; i <= value.length; i++) {
+    const char = value[i]
+    if (quote) {
+      if (char === quote) quote = ''
+      continue
+    }
+    if (char === undefined || (depth === 0 && /\s/.test(char))) {
+      if (start >= 0) out.push({ word: value.slice(start, i), start })
+      start = -1
+      continue
+    }
+    if (start < 0) start = i
+    if (char === '"' || char === "'") quote = char
+    else if (char === '(') depth++
+    else if (char === ')') depth--
+  }
+  return out
+}
+
+/**
+ * The longhands a `font` shorthand sets, or undefined for one it cannot split
+ * (a keyword or a variable standing for all of it). The shorthand resets the
+ * style, weight and line height it leaves out, so each is written.
+ */
+export function fontLonghands(
+  value: string,
+): (readonly [string, string])[] | undefined {
+  const parts = topWords(value)
+  const at = parts.findIndex(({ word }) => isFontSize(word.split('/')[0]!))
+  if (at < 0 || at === parts.length - 1) return undefined
+  let style = 'normal'
+  let weight = 'normal'
+  for (const { word } of parts.slice(0, at)) {
+    if (/^(italic|oblique)/i.test(word)) style = word
+    else if (/^([1-9]00|bold|bolder|lighter)$/i.test(word)) weight = word
+    else if (
+      !/^(normal|small-caps|(semi-|extra-|ultra-)?(condensed|expanded))$/i.test(
+        word,
+      )
+    )
+      return undefined
+  }
+  const [size, lineHeight = 'normal'] = parts[at]!.word.split('/')
+  const family = value.slice(parts[at + 1]!.start).trim()
+  return [
+    ['font-style', style],
+    ['font-weight', weight],
+    ['font-size', size!],
+    ['line-height', lineHeight],
+    ['font-family', family],
+  ]
 }

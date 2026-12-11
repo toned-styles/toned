@@ -198,6 +198,7 @@ export function TonedProvider({
               useStyleOverrideScope,
               matchStyleOverrideScope,
               getTokens: () => current.tokens,
+              compilePart: current.compilePart,
               backend: current.backend,
               useClassName: current.backend.id === 'css-vars',
               useMedia: !current.backend.browserConditions,

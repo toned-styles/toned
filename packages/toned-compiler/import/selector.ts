@@ -1,3 +1,5 @@
+import { pseudoElementByKey, pseudoElementState } from '@toned/core/core'
+
 /**
  * Selectors, read for their toned form.
  *
@@ -302,6 +304,19 @@ const add = (a: Specificity, b: Specificity) => {
 export const compare = (a: Specificity, b: Specificity) =>
   a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
 
+/**
+ * Markup a script builds and where it puts it: into the elements `into`
+ * selects, or beside them. Without `into` the script hands it to code the
+ * import does not follow, and it may go anywhere.
+ */
+export type Placed = { html: string; into?: string; beside?: boolean }
+
+export type BuiltPlaces = {
+  fragments: Placed[]
+  /** Classes a script writes on elements it does not build here: any built element may carry them. */
+  anyClasses: Set<string>
+}
+
 /** What the page's scripts change at runtime, read from the scripts. */
 export interface Dynamic {
   /** Classes a script adds, removes or toggles. */
@@ -312,6 +327,8 @@ export interface Dynamic {
   dynamicAttributes: ReadonlySet<string>
   /** What a script may build: `.class` names and tag names. */
   built?: ReadonlySet<string>
+  /** The markup a script builds, and where it puts it. */
+  placed?: BuiltPlaces
   /**
    * State classes some element already carries in the markup. Such an element
    * starts in that state, and a rule naming only the class matches it.
@@ -327,6 +344,25 @@ export interface ContextPlan {
    * class names them; only those that hold a reader take part.
    */
   match?: string
+  /**
+   * The static selector of the children whose parent provides the context: a
+   * sibling's state, read on the parent that holds both.
+   */
+  parentOf?: string
+  /**
+   * `'any'` when a descendant selector reads the context: every enclosing
+   * provider answers, as the source CSS does, not only the nearest. A
+   * sibling's state keeps the nearest: the parent holding both is the one.
+   */
+  providers?: 'any'
+}
+
+/** A sibling state the markup must confirm: each `child`'s parent holds one
+ * `sibling`, before it (directly before when `adjacent`). */
+export interface SiblingCheck {
+  child: string
+  sibling: string
+  adjacent: boolean
 }
 
 export interface SelectorPlan {
@@ -340,6 +376,8 @@ export interface SelectorPlan {
   /** Subject condition keys, in order (`:hover`, `:on`, `:nth-child(2)`). */
   conditions: string[]
   pseudoElement?: string
+  /** The pseudo-element's own state (`:disabled` on `::scroll-button(*)`). */
+  pseudoState?: string
   /** Local states the conditions need, by alias. */
   states: Record<string, string>
   contexts: Record<string, ContextPlan>
@@ -348,6 +386,8 @@ export interface SelectorPlan {
    * an animation reads: it applies to the matched elements that animate.
    */
   animatedOnly?: boolean
+  /** Sibling states read on their parent, for the markup to confirm. */
+  siblings?: SiblingCheck[]
 }
 
 /** The site system's built-in attribute states, by their one selector. */
@@ -375,6 +415,10 @@ const ALWAYS_DYNAMIC_ATTRIBUTE =
 export const stateName = (text: string) =>
   text
     .toLowerCase()
+    // Combinators are part of what a state means: `:has(> a)` is not `:has(a)`.
+    .replace(/>/g, ' child ')
+    .replace(/\+/g, ' next ')
+    .replace(/~(?!=)/g, ' later ')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .replace(/^(\d)/, 's-$1')
@@ -457,6 +501,12 @@ export function planSelector(
     return fail('unresolved & selector')
 
   const matchParts: { combinator: Compound['combinator']; text: string }[] = []
+  const pendingSiblings: {
+    name: string
+    part: number
+    sibling: string
+    adjacent: boolean
+  }[] = []
   const last = compounds.length - 1
   for (let index = 0; index < compounds.length; index++) {
     const compound = compounds[index]!
@@ -469,6 +519,19 @@ export function planSelector(
           return fail(`pseudo-element ${simple.text} before the subject`)
         if (plan.pseudoElement) return fail('two pseudo-elements')
         plan.pseudoElement = simple.text
+      } else if (plan.pseudoElement) {
+        // After a pseudo-element, a pseudo-class is that element's own state.
+        const owner = pseudoElementByKey(plan.pseudoElement)
+        if (
+          simple.kind !== 'pseudo-class' ||
+          plan.pseudoState ||
+          !owner ||
+          !pseudoElementState(owner.name, simple.text)
+        )
+          return fail(
+            `${plan.pseudoElement} has no state ${simple.text} of its own`,
+          )
+        plan.pseudoState = simple.text
       } else if (
         simple.kind === 'class' &&
         dynamic.stateClasses.has(simple.name)
@@ -485,12 +548,32 @@ export function planSelector(
       } else statics.push(simple)
     }
     const staticText = statics.map((s) => s.text).join('') || '*'
-    // A sibling the subject or an ancestor follows is the markup's to decide
-    // only while no state of its own is read.
-    if (isSibling(compounds[index + 1]) && dynamicSimples.length)
-      return fail(
-        `sibling ${compound.simples.map((s) => s.text).join('')} is read in a state; a sibling state needs a relation`,
+    // A sibling in a state: the parent holding both reads it with
+    // `:has(> sibling:state)`, which the markup confirms is the same sibling.
+    if (isSibling(compounds[index + 1]) && dynamicSimples.length) {
+      const held = `> ${staticText}${dynamicSimples.map((s) => s.text).join('')}`
+      const condition = subjectCondition(
+        { kind: 'pseudo-class', name: 'has', arg: held, text: `:has(${held})` },
+        dynamic,
+        plan,
       )
+      if (typeof condition === 'object') return fail(condition.reason)
+      const alias = condition.slice(1)
+      const name = stateName(
+        `holds-${statics.length ? primaryName(statics) : 'item'}`,
+      )
+      const declared = (plan.contexts[name] ??= {})
+      declared.states = [...new Set([...(declared.states ?? []), alias])]
+      plan.within.push(`@within ${name}:${alias}`)
+      pendingSiblings.push({
+        name,
+        part: matchParts.length,
+        sibling: staticText,
+        adjacent: compounds[index + 1]!.combinator === '+',
+      })
+      matchParts.push({ combinator: compound.combinator, text: staticText })
+      continue
+    }
     const ownElement = statics.some(
       (s) => s.kind !== 'universal' && s.kind !== 'pseudo-class',
     )
@@ -576,6 +659,30 @@ export function planSelector(
     }
 
     // An ancestor.
+    if (dynamicSimples.length > 1 && documentLevel && statics.length) {
+      // The root holding several states provides them as one context.
+      const parts: string[] = []
+      for (const simple of dynamicSimples) {
+        const part =
+          simple.kind === 'class'
+            ? attributeSelector(stateName(simple.name))
+            : simple.kind === 'attribute'
+              ? simple.text
+              : stateSelector(simple, dynamic)
+        if (typeof part === 'object') return fail(part.reason)
+        parts.push(part)
+      }
+      const root = parts.join('')
+      const name = stateName(root)
+      plan.contexts[name] = { root }
+      plan.within.push(`@within ${name}`)
+      if (
+        compound.combinator === '>' ||
+        compounds[index + 1]?.combinator === '>'
+      )
+        return fail('child combinator next to a document context')
+      continue
+    }
     if (dynamicSimples.length > 1)
       return fail(
         `ancestor ${compound.simples.map((s) => s.text).join('')} holds more than one state; @within reads one state`,
@@ -606,6 +713,7 @@ export function planSelector(
       plan.contexts[context] = {
         match: joinMatch(matchParts),
         states: [alias],
+        providers: 'any',
       }
       plan.within.push(`@within ${context}:${alias}`)
       continue
@@ -655,11 +763,28 @@ export function planSelector(
       if (typeof alias === 'object') return fail(alias.reason)
       const declared = (plan.contexts[context] ??= {})
       declared.states = [...new Set([...(declared.states ?? []), alias])]
+      declared.providers = 'any'
+      // No class names the provider (`.list button[aria-pressed] i`): the
+      // elements at its position that hold a reader provide it.
+      if (!statics.some((s) => s.kind === 'class'))
+        declared.match = joinMatch([
+          ...matchParts,
+          { combinator: compound.combinator, text: staticText },
+        ])
       plan.within.push(`@within ${context}:${alias}`)
     }
     matchParts.push({ combinator: compound.combinator, text: staticText })
   }
   plan.match = joinMatch(matchParts)
+  for (const pending of pendingSiblings) {
+    const child = joinMatch(matchParts.slice(0, pending.part + 2))
+    plan.contexts[pending.name]!.parentOf = child
+    ;(plan.siblings ??= []).push({
+      child,
+      sibling: pending.sibling,
+      adjacent: pending.adjacent,
+    })
+  }
   return plan
 }
 
@@ -745,12 +870,14 @@ function stateSelector(
       .replace(/([.#])(-?[_a-zA-Z][-\w]*)/g, (text, sigil: string, name) => {
         if (sigil === '.' && dynamic.stateClasses.has(name))
           return attributeSelector(stateName(name))
+        // The port keeps ids: labels and fragments name them.
+        if (sigil === '#') return text
         kept ??= text
         return text
       })
     if (kept)
       return {
-        reason: `${simple.text} names ${kept}, which the port does not keep; :has() reads tags, attributes and states`,
+        reason: `${simple.text} names ${kept}, which the port does not keep; :has() reads tags, ids, attributes and states`,
       }
     return `:has(${held})`
   }

@@ -102,3 +102,37 @@ export function assertDeclaredCssVariables(
     `Toned: '${bad.value}'${where} names '${bad.name}', which system '${id}' neither sets nor lists, so it would be renamed to '--${id}-${bad.name.slice(2)}' and resolve to nothing. Add '${bad.name}' to defineSystem({ externalCssVariables }), or set it in this sheet. External: ${names}`,
   )
 }
+
+/**
+ * Throws for a `var()` without a fallback, in a namespaced system's generated
+ * CSS (before the namespace is applied), that names a variable the CSS never
+ * declares (a `--x:` declaration or an `@property`) and that is not `known`:
+ * a token of the system that sets it, a theme field a resolver read, or an
+ * external variable. The namespace renames it from what the author wrote, so
+ * it resolves to nothing: the property falls back to its initial value with
+ * no error anywhere. A `var()` with a fallback reads that instead, and is
+ * left alone.
+ */
+export function assertBuiltCssVariables(
+  css: string,
+  id: string,
+  known: Iterable<string>,
+): void {
+  const declared = new Set<string>(known)
+  const read: string[] = []
+  outsideStrings(css, (text) => {
+    for (const [, name] of text.matchAll(/(--[a-zA-Z_][\w-]*)\s*:/g))
+      declared.add(name!)
+    for (const [, name] of text.matchAll(/@property\s+(--[a-zA-Z_][\w-]*)/g))
+      declared.add(name!)
+    for (const [, name] of text.matchAll(/var\(\s*(--[a-zA-Z_][\w-]*)\s*\)/g))
+      read.push(name!)
+    return text
+  })
+  const bad = read.find((name) => !declared.has(name) && !CORE.test(name))
+  if (!bad) return
+  const renamed = `--${id}-${bad.slice(2)}`
+  throw new Error(
+    `Toned: the build reads '${bad}' with no fallback, which system '${id}' neither declares nor lists, so it is renamed to '${renamed}' and resolves to nothing. Declare it as a token of the system, give the var() a fallback, or add '${bad}' to defineSystem({ externalCssVariables }).`,
+  )
+}

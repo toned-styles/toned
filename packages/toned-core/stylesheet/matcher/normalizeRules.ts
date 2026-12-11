@@ -1,6 +1,9 @@
 import {
   hostPart,
+  pseudoElementHasStates,
   pseudoElementKey,
+  pseudoElementSpec,
+  pseudoElementState,
   pseudoPart,
   splitPseudoPart,
 } from '../../core/pseudo-elements.ts'
@@ -337,6 +340,26 @@ export function normalizeRules(
     else visit()
   }
 
+  const ownState = (element: string, key: string): string | undefined => {
+    if (key[0] !== ':') return undefined
+    const outer = splitPseudoPart(element)
+    if (!outer) return undefined
+    const state = pseudoElementState(outer.pseudo, key)
+    if (state) return pseudoPart(outer.host, state.name)
+    const spec = pseudoElementSpec(outer.pseudo)
+    const base = spec?.base ? pseudoElementSpec(spec.base) : undefined
+    if (
+      base &&
+      pseudoElementHasStates(base.name) &&
+      pseudoElementState(base.name, key)
+    )
+      throw new Error(
+        spec!.state
+          ? `Toned: '${key}' inside '${spec!.key}' of ${outer.host}; a pseudo element takes one of its own states at a time`
+          : `Toned: '${key}' inside '${spec!.key}' of ${outer.host}; a direction has no states of its own, write it inside '${base.key}'`,
+      )
+    return undefined
+  }
   const walkElement = (
     conditions: Conditions,
     element: string,
@@ -394,6 +417,10 @@ export function normalizeRules(
             `Toned: '${key}' inside '::${outer.pseudo}' of ${outer.host}; a pseudo element has no pseudo elements of its own`,
           )
         walkElement(conditions, pseudoPart(element, pseudo), node[key], prefix)
+      } else if (ownState(element, key)) {
+        // A stateful pseudo element's own state is a pseudo element of its
+        // own (core/pseudo-elements.ts), whose conditions read the host.
+        walkElement(conditions, ownState(element, key)!, node[key], prefix)
       } else if (isQueryKey(key)) {
         withQuery(key, host, () =>
           walk(conditions, localMap(element, node[key]), prefix),

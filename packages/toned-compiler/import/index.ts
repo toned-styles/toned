@@ -19,6 +19,7 @@ import { documentLayer, focusRingRewrites } from './document.ts'
 import {
   brandSource,
   effectsSource,
+  externalScripts,
   headSource,
   pageSource,
   sketchSource,
@@ -26,6 +27,7 @@ import {
   vocabularySource,
   type EffectScript,
   componentSource,
+  sheetsSource,
   stylesSource,
 } from './emit.ts'
 import { classes, readPage, walk, type HtmlElement } from './html.ts'
@@ -45,17 +47,24 @@ import {
   relativeImports,
   servedImports,
   servedImportsAtRuntime,
+  hookScriptClasses,
   renameScriptClasses,
   rewriteScript,
   scriptClassReferences,
+  scriptSelectorClasses,
   unplacedClassMentions,
 } from './scripts.ts'
 import { expandIs, parseSelectorList } from './selector.ts'
 import {
   buildSections,
   planRules,
+  SCRIPT_BUILT,
+  UNUSED,
+  builtCanMatch,
   structuralReason,
   type PlannedRule,
+  type Rules,
+  type StructureResult,
 } from './structure.ts'
 import { tokenRules } from './tokens.ts'
 import {
@@ -70,12 +79,26 @@ import {
 import {
   buildVocabulary,
   classify,
+  composedRuleName,
+  composedRules,
+  composedType,
   declaredProperties,
+  roleOf,
   rolesByRule,
   type Outcome,
+  type TypeRole,
   type Use,
   type Vocabulary,
 } from './vocabulary.ts'
+
+const targetIds = new WeakMap<HtmlElement, number>()
+let nextTarget = 0
+/** A stable number for an element, to key it beside its pseudo-elements. */
+const targetId = (element: HtmlElement) => {
+  let id = targetIds.get(element)
+  if (id === undefined) targetIds.set(element, (id = nextTarget++))
+  return id
+}
 
 export type { Outcome, Report, Vocabulary }
 
@@ -119,7 +142,90 @@ const SCRIPT_TYPES = /^(|text\/javascript|application\/javascript|module)$/i
 const EXACT = { color: 0, length: 0, duration: 0 }
 const ROOT_SELECTOR = /^\s*(:root|html)\s*$/
 
+/** Where a page's declaration and rule ids start: after the pages before it. */
+export interface FirstIds {
+  firstId: number
+  firstRuleId: number
+}
+
+/** A page read and planned: everything its vocabulary is built from. */
+export type PageAnalysis = ReturnType<typeof analysePage>
+
+/** A page's part of the brand, against a vocabulary. */
+export type PageBrand = ReturnType<typeof planBrand>
+
 export function importPage(input: ImportOptions): ImportResult {
+  const analysis = analysePage(input)
+  const vocab = pageVocabulary([analysis], analysis.rootVars, input)
+  const brand = planBrand(analysis, vocab)
+  return emitPage(analysis, brand, vocab)
+}
+
+/** The vocabulary of one or more analysed pages: the system's, or their own. */
+export function pageVocabulary(
+  pages: readonly PageAnalysis[],
+  rootVars: ReadonlyMap<string, string>,
+  options: Pick<ImportOptions, 'system' | 'exact'>,
+): Vocabulary {
+  const uses = pages.flatMap((page) =>
+    page.uses.filter((use) => !page.rootDeclaration.has(use.id)),
+  )
+  const vocab =
+    options.system?.vocabulary ??
+    buildVocabulary(uses, rootVars, options.exact ? EXACT : undefined, {
+      types: pages.flatMap((page) =>
+        [...composedOn(page).values()].flatMap((own) =>
+          own.type ? [own.type] : [],
+        ),
+      ),
+      rules: pages.flatMap((page) =>
+        [...composedOn(page).values()].flatMap((own) =>
+          Object.values(own.rules ?? {}),
+        ),
+      ),
+    })
+  const roles = rolesByRule(
+    pages.flatMap((page) => page.uses),
+    vocab,
+  )
+  if (!options.system) vocab.properties = declaredProperties(uses, vocab, roles)
+  return vocab
+}
+
+/** The type each styled block composes from two or more rules, by block. */
+interface Composed {
+  type?: Partial<TypeRole>
+  rules?: Record<string, string>
+}
+
+/** What several rules compose on each element: its type and border rules. */
+function composedOn(
+  analysis: Pick<PageAnalysis, 'structure' | 'uses'>,
+): Map<Rules, Composed> {
+  const { structure, uses } = analysis
+  const useById = new Map(uses.map((use) => [use.id, use]))
+  const out = new Map<Rules, Composed>()
+  const visit = (block: Rules) => {
+    const ids = structure.sources.get(block)
+    const own = Object.entries(block).flatMap(([key, value]) => {
+      if (typeof value === 'object') {
+        visit(value)
+        return []
+      }
+      const use = useById.get(ids?.get(key) ?? -1)
+      return use ? [use] : []
+    })
+    const type = composedType(own)
+    const rules = composedRules(own)
+    if (type || rules) out.set(block, { type, rules })
+  }
+  for (const section of structure.sections)
+    for (const block of Object.values(section.styles)) visit(block)
+  return out
+}
+
+/** Read a page: its rules, scripts, markup plan and every declaration's use. */
+export function analysePage(input: ImportOptions, ids?: FirstIds) {
   const routes = input.routes ?? {}
   const options: ImportOptions = {
     ...input,
@@ -138,8 +244,8 @@ export function importPage(input: ImportOptions): ImportResult {
   // 1. Stylesheets in document order, then style attributes.
   const rules: SourceRule[] = []
   const declarations: SourceDeclaration[] = []
-  let firstId = 0
-  let firstRuleId = 0
+  let firstId = ids?.firstId ?? 0
+  let firstRuleId = ids?.firstRuleId ?? 0
   const sources = [
     ...page.styles.map((style, index) => ({
       line: style.line,
@@ -223,6 +329,8 @@ export function importPage(input: ImportOptions): ImportResult {
   const rootVars = new Map<string, string>()
   const runtimeVars = new Set<string>()
   const rootDeclaration = new Set<number>()
+  /** The root declarations' ids, by the variable each sets. */
+  const rootIds = new Map<string, number[]>()
   /** Every value each variable is assigned, anywhere on the page. */
   const assigned = new Map<string, string[]>()
   const assign = (name: string, value: string) =>
@@ -238,6 +346,10 @@ export function importPage(input: ImportOptions): ImportResult {
       if (isRoot) {
         rootVars.set(declaration.property, declaration.value)
         rootDeclaration.add(declaration.id)
+        rootIds.set(declaration.property, [
+          ...(rootIds.get(declaration.property) ?? []),
+          declaration.id,
+        ])
       } else runtimeVars.add(declaration.property)
     }
   }
@@ -252,13 +364,28 @@ export function importPage(input: ImportOptions): ImportResult {
     ...external.map((script) => script.text ?? ''),
   ].join('\n')
   const scriptVars = new Set<string>()
-  for (const match of scriptText.matchAll(
-    /setProperty\(\s*(['"`])(--[\w-]+)\1/g,
-  )) {
-    runtimeVars.add(match[2]!)
-    scriptVars.add(match[2]!)
+  // A script assigns a variable through setProperty, or declares it in a
+  // style attribute of the markup it builds.
+  const written = [
+    ...[...scriptText.matchAll(/setProperty\(\s*(['"`])(--[\w-]+)\1/g)].map(
+      (match) => match[2]!,
+    ),
+    ...[...scriptText.matchAll(/style=(['"])([^'"]*)\1/g)].flatMap((match) =>
+      [...match[2]!.matchAll(/(?:^|;)\s*(--[\w-]+)\s*:/g)].map(
+        (declaration) => declaration[1]!,
+      ),
+    ),
+  ]
+  for (const name of written) {
+    runtimeVars.add(name)
+    scriptVars.add(name)
   }
-  for (const name of runtimeVars) rootVars.delete(name)
+  // A variable the page reassigns is read through var(), so its root value
+  // stays a declaration on Html: the base the reassignments override.
+  for (const name of runtimeVars) {
+    rootVars.delete(name)
+    for (const id of rootIds.get(name) ?? []) rootDeclaration.delete(id)
+  }
   // A variable the page only assigns colours (a script may write anything).
   const colorVars = colorVariables(
     new Map(
@@ -321,44 +448,131 @@ export function importPage(input: ImportOptions): ImportResult {
       ...(value.runtime.length ? { runtime: value.runtime } : {}),
     })
   }
-  const vocab =
-    options.system?.vocabulary ??
-    buildVocabulary(
-      uses.filter((use) => !rootDeclaration.has(use.id)),
-      rootVars,
-      options.exact ? EXACT : undefined,
-    )
+  const structure: StructureResult = buildSections(
+    page,
+    planned,
+    inline,
+    valueOf,
+    rootDeclaration,
+  )
+  return {
+    structure,
+    options,
+    page,
+    notes,
+    unreadStylesheets,
+    rules,
+    declarations,
+    next: { firstId, firstRuleId } as FirstIds,
+    inline,
+    inlineScripts,
+    external,
+    dynamic,
+    rootVars,
+    rootDeclaration,
+    scriptText,
+    scriptVars,
+    scope,
+    planned,
+    plannedOf,
+    valueOf,
+    structural,
+    uses,
+  }
+}
+
+/** A page's sections, motion, parameters, document layer and plans. */
+export function planBrand(analysis: PageAnalysis, vocab: Vocabulary) {
+  const { plannedOf, valueOf, rootDeclaration, rules, uses } = analysis
   const roles = rolesByRule(uses, vocab)
-  if (!options.system)
-    vocab.properties = declaredProperties(
-      uses.filter((use) => !rootDeclaration.has(use.id)),
-      vocab,
-      roles,
-    )
   const {
     sections,
     overrides,
     sources: valueSources,
     notes: foldNotes,
-  } = buildSections(page, planned, inline, valueOf, rootDeclaration)
-  notes.push(...foldNotes)
+  } = analysis.structure
 
   const motion = brandAnimations({
     rules,
     uses: uses.filter((use) => !rootDeclaration.has(use.id)),
     valueOf,
-    elementsOf: (ruleId) =>
-      new Set(
-        plannedOf
-          .get(ruleId)
-          ?.applied.flatMap((applied) => [...applied.elements]),
-      ),
+    // An element and its pseudo-elements are separate targets, each playing
+    // an animation of its own, under the conditions the selector sets.
+    elementsOf: (ruleId) => {
+      const targets = new Map<string, string[][]>()
+      for (const applied of plannedOf.get(ruleId)?.applied ?? []) {
+        const conditions = [...applied.plan.within, ...applied.plan.conditions]
+        for (const element of applied.elements) {
+          const target = `${targetId(element)}${applied.plan.pseudoElement ?? ''}`
+          targets.set(target, [...(targets.get(target) ?? []), conditions])
+        }
+      }
+      return targets
+    },
   })
   const parameters = brandParameters(
     uses.filter((use) => !rootDeclaration.has(use.id)),
-    scriptVars,
+    rules.filter(
+      (rule) => rule.kind === 'at-block' && /^@property\s/i.test(rule.selector),
+    ),
   )
   const document = documentLayer(rules, valueOf)
+  return {
+    roles,
+    sections,
+    overrides,
+    valueSources,
+    foldNotes,
+    motion,
+    parameters,
+    document,
+    plans: mergeSectionPlans(sections),
+    /** The variables the page's values read at runtime, sorted. */
+    runtime: [...new Set(uses.flatMap((use) => use.runtime ?? []))].sort(),
+  }
+}
+
+export interface EmitOptions {
+  /** Where styles import the brand from; the brand is written beside the page without it. */
+  brandModule?: string
+}
+
+/** A page's files and report, against a vocabulary and its brand plan. */
+export function emitPage(
+  analysis: PageAnalysis,
+  brand: PageBrand,
+  vocab: Vocabulary,
+  emit: EmitOptions = {},
+): ImportResult {
+  const {
+    options,
+    page,
+    notes,
+    unreadStylesheets,
+    rules,
+    declarations,
+    inlineScripts,
+    external,
+    dynamic,
+    rootDeclaration,
+    scriptText,
+    scope,
+    structural,
+    uses,
+    plannedOf,
+    valueOf,
+  } = analysis
+  const {
+    roles,
+    sections,
+    overrides,
+    valueSources,
+    foldNotes,
+    motion,
+    parameters,
+    document,
+  } = brand
+  notes.push(...foldNotes)
   // A reduced-motion stop is carried when every animation it can reach
   // already stops under reduced motion.
   const allStop = Object.values(motion.animations).every(
@@ -385,7 +599,10 @@ export function importPage(input: ImportOptions): ImportResult {
   const outcomes = new Map<number, Outcome>()
   for (const [id, reason] of structural) {
     const carried =
-      motion.outcomes.get(id) ?? document.outcomes.get(id) ?? motionStop(id)
+      motion.outcomes.get(id) ??
+      document.outcomes.get(id) ??
+      parameters.outcomes.get(id) ??
+      motionStop(id)
     // Keyframes the brand declares leave the structural sheet.
     if (carried) structural.delete(id)
     outcomes.set(id, carried ?? { kind: 'structural', reason })
@@ -424,6 +641,63 @@ export function importPage(input: ImportOptions): ImportResult {
     throw new Error(
       `guarantee 4 broken: ${declarations.length} declarations in, ${outcomes.size} outcomes out`,
     )
+
+  // An element a script builds carries no part, so the rules its subject can
+  // match sit in the built elements' layer: those that match only built
+  // elements, and a copy of each that matched the markup too (a tag reset,
+  // `.stage img`). Below the parts, the markup's elements keep their own.
+  const layered = new Map<number, Map<number, string>>()
+  for (const rule of rules) {
+    if (rule.kind !== 'style') continue
+    const reason = plannedOf.get(rule.id)?.reason
+    const written =
+      reason === SCRIPT_BUILT
+        ? rule.declarations
+            .filter((d) => structural.has(d.id))
+            .map((d) => [d.id, structural.get(d.id)!] as const)
+        : reason === undefined &&
+            builtCanMatch(rule.selector, dynamic, page.root)
+          ? rule.declarations
+              .filter(
+                (d) => !structural.has(d.id) && !rootDeclaration.has(d.id),
+              )
+              .map(
+                (d) =>
+                  [
+                    d.id,
+                    'a script builds its subject too; the markup carries this in its parts',
+                  ] as const,
+              )
+          : []
+    if (written.length) layered.set(rule.id, new Map(written))
+  }
+  // The brand names the keyframes it carries; a layered rule plays them as
+  // the page wrote them, so their frames are written beside it.
+  const played = new Set<string>()
+  for (const rule of rules)
+    for (const declaration of rule.declarations)
+      if (
+        layered.get(rule.id)?.has(declaration.id) &&
+        /^animation(-name)?$/.test(declaration.property)
+      )
+        for (const word of valueOf(declaration).split(/[\s,]+/))
+          played.add(word)
+  for (const rule of rules) {
+    const name = rule.atRules
+      .map((at) => /^@(?:-webkit-)?keyframes\s+([\w-]+)/.exec(at)?.[1])
+      .find(Boolean)
+    if (!name || !played.has(name) || layered.has(rule.id)) continue
+    if (rule.declarations.some((d) => structural.has(d.id))) continue
+    layered.set(
+      rule.id,
+      new Map(
+        rule.declarations.map((d) => [
+          d.id,
+          'keyframes an element a script builds plays, as the page wrote them',
+        ]),
+      ),
+    )
+  }
 
   // 6. Scripts: rewritten into one effect, the rest listed.
   const unrewritten: Report['scripts']['unrewritten'] = []
@@ -470,11 +744,15 @@ export function importPage(input: ImportOptions): ImportResult {
 
   // 7. Markup: classes that structural CSS or scripts still read stay.
   const files: Record<string, string> = {}
+  // The sheet's declarations: a rule nothing can match stays in the report only.
+  const written = new Map(
+    [...structural].filter(([, reason]) => reason !== UNUSED),
+  )
   const keptClasses = new Set<string>()
   for (const rule of rules)
     if (
       rule.kind === 'style' &&
-      rule.declarations.some((d) => structural.has(d.id))
+      (layered.has(rule.id) || rule.declarations.some((d) => written.has(d.id)))
     )
       for (const complex of parseSelectorList(rule.selector).flatMap(expandIs))
         for (const compound of complex.compounds)
@@ -482,9 +760,40 @@ export function importPage(input: ImportOptions): ImportResult {
             if (simple.kind === 'class') keptClasses.add(simple.name)
   const references = scriptClassReferences(scriptText)
   const markupClasses = new Set(scope.flatMap((element) => classes(element)))
+  // A class no kept rule reads and a script only selects is a hook: the
+  // element carries it as `data-hook`, which no stylesheet can reach.
+  const selected = scriptSelectorClasses(scriptText)
+  const hookClasses = new Set(
+    [...markupClasses].filter(
+      (name) =>
+        selected.has(name) &&
+        !keptClasses.has(name) &&
+        !dynamic.stateClasses.has(name),
+    ),
+  )
   for (const name of markupClasses)
-    if (references.has(name)) keptClasses.add(name)
+    if (references.has(name) && !hookClasses.has(name)) keptClasses.add(name)
   for (const name of dynamic.stateClasses) keptClasses.delete(name)
+  if (hookClasses.size) {
+    for (const effect of effects)
+      if (effect.code) effect.code = hookScriptClasses(effect.code, hookClasses)
+    for (const [line, code] of inlineHead)
+      inlineHead.set(line, hookScriptClasses(code, hookClasses))
+    for (const [src, code] of externalCode)
+      externalCode.set(src, hookScriptClasses(code, hookClasses))
+    const unplaced = (origin: string, code: string, firstLine: number) => {
+      for (const { line, name } of unplacedClassMentions(code, hookClasses))
+        unrewritten.push({
+          origin,
+          line: firstLine + line,
+          reason: `.${name} is named in text the import cannot read as a selector; the element carries it only as data-hook`,
+        })
+    }
+    for (const script of inlineScripts)
+      unplaced(options.page, script.text, script.line)
+    for (const script of external)
+      if (script.text) unplaced(script.src, script.text, 1)
+  }
   // A state is a data attribute; every other class a script or the CSS reads
   // carries the prefix wherever it is named.
   const prefix = options.classPrefix ?? ''
@@ -534,6 +843,7 @@ export function importPage(input: ImportOptions): ImportResult {
       keptClasses,
       className,
       stateClasses: dynamic.stateClasses,
+      hookClasses,
       dropped,
     })
   }
@@ -541,9 +851,31 @@ export function importPage(input: ImportOptions): ImportResult {
   if (!options.system) {
     const numeric = new Set(
       Object.entries(parameters.parameters)
-        .filter(([, type]) => type === 'number')
+        .filter(
+          ([, type]) =>
+            type === 'number' ||
+            (!Array.isArray(type) &&
+              type.syntax === '<number>' &&
+              !type.values),
+        )
         .map(([name]) => name),
     )
+    const composed = composedOn(analysis)
+    const composedOf = (block: Rules, prop: string) => {
+      const own = composed.get(block)
+      if (prop !== 'typeRole') {
+        const value = own?.rules?.[prop]
+        return value === undefined ? undefined : composedRuleName(value)
+      }
+      const tuple = own?.type
+      if (!tuple) return undefined
+      const role = roleOf(vocab, tuple)
+      if (!role)
+        throw new Error(
+          `the type ${JSON.stringify(tuple)} that rules compose on one element has no type role`,
+        )
+      return role
+    }
     for (const section of sections) {
       if (section.only && !Object.keys(section.styles).length) continue
       const tokens = Object.fromEntries(
@@ -555,24 +887,69 @@ export function importPage(input: ImportOptions): ImportResult {
             (id) => outcomes.get(id),
             numeric,
             `${section.name} ${part} `,
+            composedOf,
           ),
         ]),
       )
-      files[`${section.name}.styles.ts`] = stylesSource(section, tokens)
+      const tokensOf = (part: string, rules: Rules) =>
+        tokenRules(
+          rules,
+          valueSources,
+          (id) => outcomes.get(id),
+          numeric,
+          `${section.name} ${part} `,
+          composedOf,
+        )
+      const variants = Object.fromEntries(
+        Object.entries(section.variants).map(([axis, { part, values }]) => [
+          axis,
+          {
+            part,
+            values: Object.fromEntries(
+              Object.entries(values).map(([value, rules]) => [
+                value,
+                tokensOf(part, rules),
+              ]),
+            ),
+          },
+        ]),
+      )
+      files[`${section.name}.styles.ts`] = stylesSource(
+        section,
+        tokens,
+        emit.brandModule,
+        variants,
+      )
       // The document's parts spread on the app's own <html> and <body>.
       if (!section.only)
         files[`${section.name}.tsx`] = componentSource(section, {
           keptClasses,
           className,
           stateClasses: dynamic.stateClasses,
+          hookClasses,
           dropped: [],
         })
     }
+    files['sheets.ts'] = sheetsSource(
+      sections
+        .filter(
+          (section) => !section.only || Object.keys(section.styles).length,
+        )
+        .map((section) => section.name)
+        .sort(),
+    )
   }
   for (const item of dropped)
     unrewritten.push({ origin: options.page, ...item })
-  files['structural.css'] = structuralCss(rules, structural, dynamic, className)
-  files['effects.js'] = effectsSource(options.page, effects)
+  files['structural.css'] = structuralCss(rules, written, dynamic, className, {
+    value: valueOf,
+    layered,
+  })
+  files['effects.js'] = effectsSource(
+    options.page,
+    effects,
+    externalScripts(page),
+  )
   files['head.ts'] = headSource(
     options.page,
     page,
@@ -583,8 +960,8 @@ export function importPage(input: ImportOptions): ImportResult {
     page.sections.filter((s) => !s.elements),
     page.body,
   )
-  const { states, contexts, media } = mergeSectionPlans(sections)
-  if (!options.system) {
+  const { states, contexts, media } = brand.plans
+  if (!options.system && !emit.brandModule) {
     files['vocabulary.ts'] = vocabularySource(vocab)
     files['brand.ts'] = brandSource(
       vocab,
@@ -592,9 +969,7 @@ export function importPage(input: ImportOptions): ImportResult {
       contexts,
       states,
       media,
-      [...new Set(uses.flatMap((use) => use.runtime ?? []))]
-        .filter((name) => !(name in parameters.parameters))
-        .sort(),
+      brand.runtime.filter((name) => !(name in parameters.parameters)),
       motion.animations,
       parameters.parameters,
       document.document,

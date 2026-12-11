@@ -49,7 +49,12 @@ function convert(value: string): Rgba | undefined {
   }
 }
 
-export const toPx = (raw: string) => parseLength(raw.trim())
+/** A length in px: px and rem, which the root sets. An `em` scales with the
+ * element's own font, which a page-wide reading cannot know, so it is none. */
+export const toPx = (raw: string) => {
+  const value = raw.trim()
+  return /^-?\d*\.?\d+em$/.test(value) ? undefined : parseLength(value)
+}
 export const toMs = (raw: string) => parseDuration(raw.trim())
 
 /** Words of a value at depth 0: `1px solid rgb(0 0 0 / .1)` is three. */
@@ -70,9 +75,10 @@ export function words(value: string): string[] {
   return out
 }
 
-export type Fluid = { min: number; max: number }
+/** A clamp's two ends in px, and the preferred value between them as written. */
+export type Fluid = { min: number; preferred: string; max: number }
 
-/** `clamp(1rem, …, 2rem)` as its two ends in px. */
+/** `clamp(1rem, …, 2rem)` as its two ends in px and its preferred value. */
 export function measureClamp(raw: string): Fluid | undefined {
   const match = /^clamp\((.*)\)$/s.exec(raw.trim())
   if (!match) return undefined
@@ -80,7 +86,30 @@ export function measureClamp(raw: string): Fluid | undefined {
   if (parts.length !== 3) return undefined
   const min = toPx(parts[0]!)
   const max = toPx(parts[2]!)
-  return min === undefined || max === undefined ? undefined : { min, max }
+  const preferred = parts[1]!.trim().replace(/\s+/g, ' ')
+  return min === undefined || max === undefined
+    ? undefined
+    : { min, preferred, max }
+}
+
+/** The units a clamp's preferred value scales with: `1rem + 2vw` is `rem vw`, `30%` is `%`. */
+const scaling = (preferred: string) =>
+  [...new Set(preferred.match(/%|[a-z]+(?=[^a-z(]|$)/gi) ?? [])]
+    .sort()
+    .join(' ')
+
+/**
+ * Whether two clamps can be one fluid token. Their ends may differ by the
+ * length tolerance, but they must scale with the same thing: `30%` follows
+ * the box and `30vw` the viewport, so the two never meet whatever their ends.
+ * An exact import also keeps their preferred values as written.
+ */
+export function sameFluid(a: Fluid, b: Fluid, length: number): boolean {
+  if (Math.abs(a.min - b.min) > length || Math.abs(a.max - b.max) > length)
+    return false
+  return length === 0
+    ? a.preferred === b.preferred
+    : scaling(a.preferred) === scaling(b.preferred)
 }
 
 export type ShadowLayer = { inset: boolean; lengths: number[]; color?: Rgba }
@@ -156,7 +185,40 @@ export function animationDurations(raw: string): number[] {
   })
 }
 
-const VAR = /var\(\s*(--[\w-]+)\s*(?:,([^()]*(?:\([^()]*\)[^()]*)*))?\)/g
+const VAR_HEAD = /var\(\s*(--[\w-]+)\s*/g
+
+/**
+ * Replace each outermost `var()` in a value, with its name and its fallback
+ * read to the matching parenthesis, however deeply the fallback nests.
+ */
+function replaceVars(
+  value: string,
+  replace: (whole: string, name: string, fallback?: string) => string,
+): string {
+  let out = ''
+  let from = 0
+  VAR_HEAD.lastIndex = 0
+  for (let head = VAR_HEAD.exec(value); head; head = VAR_HEAD.exec(value)) {
+    let depth = 1
+    let comma = -1
+    let at = head.index + head[0].length
+    for (; at < value.length && depth; at++) {
+      const char = value[at]
+      if (char === '(') depth++
+      else if (char === ')') depth--
+      else if (char === ',' && depth === 1 && comma < 0) comma = at
+    }
+    // An unclosed var() is left as written.
+    if (depth) break
+    const whole = value.slice(head.index, at)
+    const name = head[1]!
+    const fallback = comma < 0 ? undefined : value.slice(comma + 1, at - 1)
+    out += value.slice(from, head.index) + replace(whole, name, fallback)
+    from = at
+    VAR_HEAD.lastIndex = at
+  }
+  return out + value.slice(from)
+}
 
 /**
  * Substitute root variables. A variable the page changes elsewhere (or one it
@@ -171,10 +233,17 @@ export function resolveVars(
   let out = value
   for (let depth = 0; depth < 8 && out.includes('var('); depth++) {
     let changed = false
-    out = out.replace(VAR, (whole, name: string, fallback?: string) => {
+    out = replaceVars(out, (whole, name, fallback) => {
       if (runtime.has(name)) {
         kept.push(name)
-        return whole
+        if (fallback === undefined) return whole
+        // The fallback is read when the page leaves the variable unset, so
+        // a root variable in it is substituted as anywhere else.
+        const inner = resolveVars(fallback.trim(), root, runtime)
+        kept.push(...inner.runtime)
+        const next = `var(${name}, ${inner.value})`
+        if (next !== whole) changed = true
+        return next
       }
       const own = root.get(name)
       if (own !== undefined) {

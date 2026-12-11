@@ -5,7 +5,10 @@
  */
 import { createCssExecutor } from '../backends/css/execute.ts'
 import { createStylesheet } from '../stylesheet/StyleSheet.ts'
-import type { DefaultSystemKind } from '../types/stylesheet.ts'
+import type {
+  DefaultSystemKind,
+  DrawnPseudoElements,
+} from '../types/stylesheet.ts'
 import {
   type SystemTargets,
   type Target,
@@ -23,6 +26,10 @@ import {
 
 export type { SystemDefinition, SystemOptions } from './definition.ts'
 
+import {
+  PSEUDO_ELEMENT_FAMILIES,
+  type PseudoElementFamily,
+} from '../core/pseudo-elements.ts'
 import type {
   AnimationDefinition,
   AnimationKeyframeOffset,
@@ -41,6 +48,7 @@ import type { AnyTokenConfig } from '../types/tokens.ts'
 import {
   type AnimationRole,
   cssTime,
+  keyframesNames,
   modeSlug,
   overrideModes,
   overrideValue,
@@ -127,6 +135,24 @@ const EASING_KEYWORDS = [
   'ease-in-out',
 ] as const
 
+/**
+ * `animation: 'none'`: every longhand at its initial value, as CSS's
+ * `animation: none` writes them. Stopping only the name would keep a running
+ * animation's duration, count and play state.
+ */
+const STOPPED = {
+  animationName: 'none',
+  animationDuration: '0s',
+  animationTimingFunction: 'ease',
+  animationDelay: '0s',
+  animationIterationCount: '1',
+  animationDirection: 'normal',
+  animationFillMode: 'none',
+  animationPlayState: 'running',
+  animationTimeline: 'auto',
+  animationRange: 'normal',
+}
+
 /** Every offset any of the animations declares, for the override's type. */
 type AnyOffset<A> = {
   [N in keyof A]: A[N] extends { keyframes: infer K }
@@ -195,6 +221,7 @@ export function defineAnimations<
   const durations = (options.durations ?? {}) as Record<string, number>
   const easings = (options.easings ?? {}) as Record<string, string>
   const names = Object.keys(animations)
+  const keyframes = keyframesNames(definitions)
   // Runtime values also carry every override a part can fold in
   // (`pulse~keep`); the type admits only the names and 'none'.
   const folded = names.flatMap((name) =>
@@ -208,16 +235,17 @@ export function defineAnimations<
       | 'none'
     )[],
     resolve: (value) => {
-      if (value === 'none') return { animationName: 'none' }
+      if (value === 'none') return STOPPED
       const [name, slug] = (value as string).split('~') as [string, string?]
       const def = definitions[name]!
       const mode = slug
         ? overrideModes(def, name).find((m) => modeSlug(m) === slug)!
         : undefined
+      const played = keyframes.get(name) ?? name
       return {
         animationName: mode
-          ? `var(${overrideVariable(name, mode)}, toned_${name})`
-          : `toned_${name}`,
+          ? `var(${overrideVariable(played, mode)}, toned_${played})`
+          : `toned_${played}`,
         ...(def.duration !== undefined && {
           animationDuration: cssTime(def.duration),
         }),
@@ -396,10 +424,16 @@ export function defineSystem<
   const C extends SystemOptions = {},
   const T extends readonly Target[] = never,
   const E extends readonly string[] = readonly [],
+  const P extends readonly PseudoElementFamily[] = readonly [],
 >(
-  definition: SystemDefinition<S, C, T, E>,
+  definition: SystemDefinition<S, C, T, E, P>,
 ): TokenSystem<
-  S & C & DefaultSystemKind & SystemTargets<T> & NamespacedVariables<E[number]>,
+  S &
+    C &
+    DefaultSystemKind &
+    SystemTargets<T> &
+    NamespacedVariables<E[number]> &
+    DrawnPseudoElements<P[number]>,
   C
 >
 export function defineSystem<
@@ -417,6 +451,9 @@ export function defineSystem<
     ? (fixedConditions({
         ...descriptor.conditions,
         ...(descriptor.layout ? { layoutContext: descriptor.layout } : {}),
+        ...(descriptor.pseudoElements
+          ? { pseudoElements: pseudoElementFamilies(descriptor.pseudoElements) }
+          : {}),
         ...(descriptor.externalCssVariables
           ? {
               externalCssVariables: externalCssVariables(
@@ -453,6 +490,7 @@ export function defineSystem<
         'responsiveTokens',
         'widths',
         'externalCssVariables',
+        'pseudoElements',
       ].includes(key)
     )
       throw new Error(`Toned: reserved token name ${JSON.stringify(key)}`)
@@ -565,4 +603,16 @@ function validateTargets(targets: readonly string[]): readonly Target[] {
     seen.add(target)
   }
   return Object.freeze([...targets]) as readonly Target[]
+}
+
+/** A descriptor's `pseudoElements`, checked against the families core draws. */
+function pseudoElementFamilies(
+  families: readonly string[],
+): readonly PseudoElementFamily[] {
+  for (const family of families)
+    if (!(PSEUDO_ELEMENT_FAMILIES as readonly string[]).includes(family))
+      throw new Error(
+        `Toned: unknown pseudo element family '${family}'; core draws ${PSEUDO_ELEMENT_FAMILIES.map((f) => `'${f}'`).join(', ')}`,
+      )
+  return Object.freeze([...new Set(families)]) as readonly PseudoElementFamily[]
 }

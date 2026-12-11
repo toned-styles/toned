@@ -212,9 +212,13 @@ describe('bridges', async () => {
   )
   const css = generate(bridgeSystem.system)
 
-  test('pseudo-element bridges attach to the element', () => {
+  test('pseudo-element bridges attach to the setting element only', () => {
+    expect(css).not.toContain('._::placeholder')
     expect(css).toContain(
-      '._::placeholder {color: var(--toned-b-placeholder-color, revert-layer);}',
+      '.placeholderColor_muted::placeholder {color:var(--muted);}',
+    )
+    expect(css).toContain(
+      '.toned-b-placeholder-color::placeholder {color: var(--toned-b-placeholder-color, revert-layer);}',
     )
   })
 

@@ -51,6 +51,25 @@ describe('a shorthand beside a conditional longhand', () => {
     expect(style['overflowX']).toMatch(/, revert-layer\)$/)
   })
 
+  it('splits a CSS-wide keyword shorthand: every longhand takes the keyword', () => {
+    const style = root(
+      // @ts-expect-error — as above
+      ui.stylesheet((q) => ({
+        Root: {
+          '@platform web': { $style: { font: 'inherit' } },
+          [q.state('open')]: {
+            '@platform web': { $style: { fontStyle: 'italic' } },
+          },
+        },
+      })),
+    )
+    expect(style).not.toHaveProperty('font')
+    expect(style['fontFamily']).toBe('inherit')
+    expect(style['fontSize']).toBe('inherit')
+    expect(style['lineHeight']).toBe('inherit')
+    expect(style['fontStyle']).toMatch(/, inherit\)$/)
+  })
+
   it('rejects a shorthand it cannot split, naming both fields and the fix', () => {
     expect(() =>
       root(

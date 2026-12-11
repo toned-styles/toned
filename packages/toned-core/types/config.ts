@@ -3,7 +3,7 @@
  *
  * @module types/config
  */
-import type { OutputBackend } from '../backends/index.ts'
+import type { OutputBackend, ResolvedProps } from '../backends/index.ts'
 import type { NativeHostAdapter } from '../stylesheet/native-host.ts'
 import type { ElementType, Tokens } from './tokens.ts'
 
@@ -31,6 +31,13 @@ export type Config = Readonly<{
 
   /** Returns the token values for style resolution */
   getTokens: () => Tokens
+
+  /**
+   * A resolved web part as the renderer's build wrote it: a subset build
+   * compiles part styles to classes (build/parts.ts). Unset leaves the part
+   * unchanged.
+   */
+  compilePart?: (props: ResolvedProps) => ResolvedProps
 
   /**
    * Parameter custom property → element prop, for platforms that surface a

@@ -341,3 +341,86 @@ describe('pseudo-class context states', () => {
     )
   })
 })
+
+describe('a context any enclosing provider answers', () => {
+  const site = defineSystem({
+    id: 'any',
+    tokens: { gap, opacity },
+    conditions: {
+      contexts: {
+        feats: { states: ['focus'], values: ['wide'], providers: 'any' },
+      },
+    },
+  })
+
+  test('no provider resets a state or value an outer one set, as a descendant selector reads it', () => {
+    const css = generate(site.system, { id: 'any' })
+    expect(css).toContain(':where(.any--_cx_feats) {--any-toned_cx_feats: ;}')
+    expect(css).toContain(
+      ':where(.any--_cx_feats:focus) {--any-toned_cx_feats_focus: ;}',
+    )
+    expect(css).toContain(
+      ':where(.any--_cx_feats_wide) {--any-toned_cx_feats_wide: ;}',
+    )
+    expect(css).not.toContain('--any-toned_cx_feats_focus: initial')
+    expect(css).not.toContain('--any-toned_cx_feats_wide: initial')
+  })
+
+  test('providers is nearest or any, and a document context takes only root', () => {
+    expect(() =>
+      defineSystem({
+        id: 'bad',
+        tokens: { gap },
+        conditions: {
+          contexts: { card: { providers: 'outer' as 'any' } },
+        },
+      }),
+    ).toThrow(
+      "Toned: context 'card' providers must be 'nearest' or 'any'; got 'outer'",
+    )
+    expect(() =>
+      defineSystem({
+        id: 'bad',
+        tokens: { gap },
+        conditions: {
+          contexts: { js: { root: '[data-js]', providers: 'any' } },
+        },
+      }),
+    ).toThrow("Toned: document context 'js' takes only 'root'")
+  })
+})
+
+describe('a state declared as a selector list', () => {
+  // `open` is either attribute; each branch is the provider's (or the
+  // element's), never `[data-open]` on any element.
+  const listed = defineSystem({
+    id: 'lst',
+    tokens: { gap },
+    conditions: {
+      states: { open: '[open], [data-open]' },
+      contexts: {
+        table: { states: ['open'] },
+        menu: { states: ['open'], providers: 'any' },
+      },
+    },
+  })
+  const sheet = listed.stylesheet({
+    Root: { gap: 0, ':open': { gap: 1 }, '@within table:open': { gap: 2 } },
+    Item: { gap: 0, '@within menu:open': { gap: 1 } },
+  })
+  const rules = (css: string) => css.split(/[{}]/).map((part) => part.trim())
+
+  test('attaches the provider or the element to each branch', () => {
+    const css = generate(listed.system, { id: 'lst' })
+    expect(rules(css)).toContain(
+      ':where(.lst--_cx_table[open]),:where(.lst--_cx_table[data-open])',
+    )
+    expect(rules(css)).toContain('._[open],._[data-open]')
+    const built = buildStyles(listed, { subset: { sheets: [sheet] } }).css
+    expect(built).toContain(
+      ':where(.lst--_cx_menu[open]),:where(.lst--_cx_menu[open]) .lst--_p',
+    )
+    for (const out of [css, built])
+      expect(out).not.toMatch(/(^|[\s,(])\[data-open\]/m)
+  })
+})

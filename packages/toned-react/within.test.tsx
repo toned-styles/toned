@@ -114,3 +114,45 @@ test('a nested provider of the same context answers for its subtree', () => {
   expect(last(outer)).toEqual({ opacity: 0.5, width: 20 })
   expect(last(inner)).toEqual({ opacity: 1, width: 20 })
 })
+
+test('an outer provider still answers inside a nested one when any provider answers', () => {
+  const open = defineSystem({
+    id: 'within-any',
+    tokens: {},
+    conditions: {
+      contexts: { prose: { values: ['faq', 'callout'], providers: 'any' } },
+    },
+  })
+  const outerSheet = open
+    .stylesheet({ Root: { $context: 'prose', $style: { width: 10 } } })
+    .variants(($: Variants<{ kind: 'faq' | 'callout' }>) => ({
+      [$.kind('faq')]: { Root: { $context: 'prose=faq' } },
+      [$.kind('callout')]: { Root: { $context: 'prose=callout' } },
+    }))
+  const readerSheet = open.stylesheet({
+    Root: {
+      $style: { opacity: 1 },
+      '@within prose=faq': { $style: { opacity: 0.5 } },
+    },
+  })
+  const Outer = createElements(outerSheet)
+  const seen: object[] = []
+  function Reader() {
+    seen.push(useStyles(readerSheet).Root.style as object)
+    return null
+  }
+  render(
+    <ConfigProvider config={config}>
+      <Outer kind="faq">
+        <Outer.Root>
+          <Outer kind="callout">
+            <Outer.Root>
+              <Reader />
+            </Outer.Root>
+          </Outer>
+        </Outer.Root>
+      </Outer>
+    </ConfigProvider>,
+  )
+  expect(last(seen)).toEqual({ opacity: 0.5 })
+})

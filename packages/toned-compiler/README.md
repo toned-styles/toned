@@ -196,12 +196,29 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
 - `<section>.styles.ts` and `<section>.tsx` (only with `--system none`): the
   port. The styles file is the sketch's parts as `brand.stylesheet({...})`,
   each raw value replaced by the tokens its outcome names, with the same
-  nesting. The component renders the sketch's markup with `useStyles`. The
+  nesting. The component renders the sketch's markup as the stylesheet's elements
+  (`const S = createElements(heroStyles)`, then `<S.Title as="h1">`); a class
+  structural rule still reads, or a script lists or writes, is the element's
+  `className`, which toned composes into the part's own. A class a script only
+  selects is a hook, not a class: the element carries it as `data-hook` (`<S.Card
+data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
+  no stylesheet can reach it. A hook named in script text the import cannot
+  read as a selector is listed in the report. Elements that differ only by the custom
+  properties their style attributes set (`style="--k:3"` on each frame of a
+  sequence) share one part: each property is a variant axis of the sheet, and
+  each element has a provider of its own passing its value
+  (`<S k="3"><S.Img as="img" /></S>`). An element that reads a state its
+  section provides keeps a part per value, since a provider of its own would
+  not share that state. The
   document section writes only its styles; the app spreads its `Html` and
   `Body` parts on its own `<html>` and `<body>`. A value with no token outcome
   stops the import with its section, part and key.
 - `structural.css`: rules with no toned form, each with the reason and its
-  source line.
+  source line. A rule whose subject a script builds stays structural only when
+  a built element can match it where the script puts it: the import follows
+  each built fragment into the containers the script selects (through
+  variables, loops, iteration callbacks and mount functions), and a fragment
+  whose container is in no page goes nowhere.
 - `page.tsx`: the page's sections in body order, inside the page's own
   `<main>`.
 - `head.ts`: the head as data in a router's head shape: `<html>` and `<body>`
@@ -209,7 +226,11 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
   head script runs before first paint, so it stays a head script, rewritten
   like the effects. A stylesheet the import read is left out.
 - `effects.js`: the body's inline scripts, with `classList` toggles rewritten to
-  `data-*` attributes. It is the page's own JavaScript, so it is a `.js` file.
+  `data-*` attributes, then the external scripts the body loaded. It is the
+  page's own JavaScript, so it is a `.js` file exporting `runEffects`. A static
+  page, rendered on the server and not hydrated, runs it as the original did:
+  its text and `runEffects()` in an inline module script at the end of the
+  body. A page that hydrates calls `runEffects` after it mounts.
 - `vocabulary.ts` and `brand.ts` (only with `--system none`): colours, type
   roles, radii, shadows, materials, widths, fluid sizes, easings and durations,
   clustered from the page's values.
@@ -219,6 +240,32 @@ Every declaration gets exactly one outcome. It is a token, raw (with a reason)
 or structural (with a reason). If the number of outcomes differs from the
 number of declarations, the import throws. `--system <module>` matches values
 against that module's exported `vocabulary` instead of clustering a new one.
+
+### Several pages, one brand
+
+`toned import a.html b.html --out <dir>` imports the pages of one site. All
+flags, `--route` among them, apply to every page. Each page gets its own folder,
+named by its path under the pages' common folder. The common folder's
+`index.html` is `home`, and `order/index.html` is `order`. One `brand.ts` and
+one `vocabulary.ts` sit at `<dir>`. Each page's styles import `../brand.ts`, and
+a relative `--sketch-module` gains one `../`.
+
+The vocabulary is built over every page's values. A colour that two pages
+share is one token. The brand's parts merge across the pages. An entry that
+two pages declare alike becomes one entry. An entry they declare differently
+is a conflict:
+
+- The import made the name of a brand animation, and of a token named after a
+  root variable. When two pages differ on one of these, the later page uses the
+  name with its page as a suffix (`spin3d-order`).
+- The pages wrote the names of states, media queries, contexts, parameters,
+  the document layer and served `public/` files. A difference in any of these
+  stops the import, and the error lists every difference. A parameter that is
+  a list on both pages offers both lists' values.
+
+The top-level `report.json` and `report.md` list each page's counts and every
+rename. They also list the sections whose files are identical on several pages
+as candidates to share. The import does not merge these sections.
 
 The importer does not run the page. It approximates the cascade within each
 part. Where the nesting changes which rule wins, the report adds a note.

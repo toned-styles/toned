@@ -48,6 +48,29 @@ test('the reset, reduced-motion stop and focus ring become the brand document', 
   expect(outcome('margin')).toBeUndefined()
 })
 
+test('a stop on every element and its ::before and ::after reaches pseudo-elements', () => {
+  const { rules, declarations } = parse(`
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+`)
+  const { document, outcomes } = documentLayer(rules, (d) => d.value)
+  expect(document).toEqual({
+    reducedMotion: ['transitions', 'animations'],
+    reducedMotionPseudoElements: true,
+  })
+  for (const declaration of declarations)
+    expect(outcomes.get(declaration.id)?.kind).toBe('token')
+})
+
+test('a pseudo-element stop narrower than the element stop stays as written', () => {
+  const { rules, declarations } = parse(`
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; } }
+`)
+  const { document, outcomes } = documentLayer(rules, (d) => d.value)
+  expect(document).toEqual({ reducedMotion: ['transitions', 'animations'] })
+  expect(outcomes.get(declarations[2]!.id)).toBeUndefined()
+})
+
 test('a ring colour under an ancestor becomes that ancestor’s --focus-ring', () => {
   const { rules } = parse(`.dark :focus-visible { outline-color: #fff }
 .dark :focus-visible { outline-color: #fff; outline-width: 1px }

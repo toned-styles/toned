@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 
-import { camelToKebab, withCssUnit } from './css.ts'
+import { camelToKebab, transformsApart, withCssUnit } from './css.ts'
 
 describe('camelToKebab', () => {
   test('hyphenates at each capital', () => {
@@ -105,5 +105,38 @@ describe('withCssUnit', () => {
     expect(withCssUnit('--gap', 8)).toBe(8)
     expect(withCssUnit('--ratio', 0)).toBe(0)
     expect(withCssUnit('--media-md__padding', 16)).toBe(16)
+  })
+})
+
+describe('transformsApart', () => {
+  test('a rule that sets transform keeps its translate, rotate and scale in an env() fallback', () => {
+    const apart = transformsApart([
+      'opacity',
+      'transform',
+      'translate',
+      'scale',
+    ])
+    expect(apart('translate', 'none')).toBe('env(toned-apart, none)')
+    expect(apart('scale', '1.04')).toBe('env(toned-apart, 1.04)')
+    expect(apart('transform', 'none')).toBe('none')
+    expect(apart('opacity', '1')).toBe('1')
+  })
+
+  test('a prefixed transform counts, in either spelling', () => {
+    expect(
+      transformsApart(['WebkitTransform', 'rotate'])('rotate', '0deg'),
+    ).toBe('env(toned-apart, 0deg)')
+    expect(
+      transformsApart(['-webkit-transform', 'rotate'])('rotate', '0deg'),
+    ).toBe('env(toned-apart, 0deg)')
+  })
+
+  test('leaves a rule without transform, a keyword and a var() value alone', () => {
+    expect(transformsApart(['translate', 'scale'])('translate', '10px')).toBe(
+      '10px',
+    )
+    const apart = transformsApart(['transform', 'translate'])
+    expect(apart('translate', 'initial')).toBe('initial')
+    expect(apart('translate', 'var(--x, none)')).toBe('var(--x, none)')
   })
 })

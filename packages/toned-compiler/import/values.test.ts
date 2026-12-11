@@ -32,8 +32,9 @@ test('colours in any syntax measure as RGBA; non-colours do not', () => {
 })
 
 test('clamps, shadows and transitions', () => {
-  expect(measureClamp('clamp(1rem, 0.5rem + 2vw, 40px)')).toEqual({
+  expect(measureClamp('clamp(1rem, 0.5rem  +  2vw, 40px)')).toEqual({
     min: 16,
+    preferred: '0.5rem + 2vw',
     max: 40,
   })
   expect(measureClamp('min(1rem, 2vw)')).toBeUndefined()
@@ -70,6 +71,34 @@ test('root variables are substituted; runtime ones are kept', () => {
     runtime: ['--p'],
   })
   expect(resolveVars('var(--nope, 2px)', root, new Set()).value).toBe('2px')
+  // A runtime variable keeps its var(); a root one in its fallback is still substituted.
+  expect(
+    resolveVars('var(--deep, var(--ink))', root, new Set(['--deep'])),
+  ).toEqual({
+    value: 'var(--deep, #1e1b19)',
+    runtime: ['--deep'],
+  })
+})
+
+test('a runtime variable is kept however deeply its fallback nests', () => {
+  const root = new Map([['--nav', '72px']])
+  expect(
+    resolveVars(
+      'var(--side-top, calc(var(--nav) + clamp(18px, 3.4vh, 40px)))',
+      root,
+      new Set(['--side-top']),
+    ),
+  ).toEqual({
+    value: 'var(--side-top, calc(72px + clamp(18px, 3.4vh, 40px)))',
+    runtime: ['--side-top'],
+  })
+  expect(
+    resolveVars(
+      'var(--gone, min(calc(var(--nav) * 2), max(1px, 2px)))',
+      root,
+      new Set(),
+    ).value,
+  ).toBe('min(calc(72px * 2), max(1px, 2px))')
 })
 
 test('property names to camelCase', () => {

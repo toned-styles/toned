@@ -702,9 +702,10 @@ describe('exec() chain fidelity (css pseudo mode, className on)', () => {
 
   test('alpha-channel chain values carry the class-fidelity RCS wrapper', () => {
     // The atomic class paints rgb(from X r g b / calc(alpha * var(…, 1))).
-    // The chain must paint the SAME expression for both the override var and
-    // the resting fallback, or the browser serializes the two forms a hair
-    // apart (a 1/255 alpha shift on every hairline the drain touched).
+    // The chain paints the same form for both the override and the resting
+    // fallback, or the browser serializes the two a hair apart (a 1/255 alpha
+    // shift on every hairline the drain touched). The override's alpha is its
+    // own: an opaque colour is 1, whatever wash the rest sets.
     const { exec } = defineSystem({ borderColor })
     const style = exec(
       { tokens: {}, useClassName: true },
@@ -716,7 +717,20 @@ describe('exec() chain fidelity (css pseudo mode, className on)', () => {
       style,
       'borderColor',
       ['--toned_focus-visible'],
-      [wrapped, wrapped],
+      [wrapped, 'rgb(from var(--input) r g b / calc(alpha * 1))'],
+    )
+  })
+
+  test("a condition's opaque colour stays opaque under a washed resting colour", () => {
+    // The resting class sets the wash parameter; a condition that names a
+    // colour without one paints it at full strength, as CSS would.
+    const { exec } = defineSystem({ borderColor })
+    const style = exec(
+      { tokens: {}, useClassName: true },
+      { borderColor: 'input/50', ':focus-visible_borderColor': 'input' },
+    ).style as AnyStyle
+    expect(JSON.stringify(style)).toContain(
+      'rgb(from var(--input) r g b / calc(alpha * 1))',
     )
   })
 })

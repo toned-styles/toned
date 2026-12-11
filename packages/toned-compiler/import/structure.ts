@@ -15,9 +15,11 @@
  * @module import/structure
  */
 import { SHORTHANDS } from '@toned/core/core'
+import { parseFragment } from 'parse5'
+import type { DefaultTreeAdapterTypes as T } from 'parse5'
 
 import type { SourceDeclaration, SourceRule } from './css.ts'
-import { classes, walk, type HtmlElement, type Page } from './html.ts'
+import { attr, classes, walk, type HtmlElement, type Page } from './html.ts'
 import { compileMatcher } from './match.ts'
 import {
   compare,
@@ -26,10 +28,13 @@ import {
   planSelector,
   specificity,
   stateName,
+  type BuiltPlaces,
   type ComplexSelector,
+  type Compound,
   type ContextPlan,
   type Dynamic,
   type SelectorPlan,
+  type SiblingCheck,
   type Specificity,
 } from './selector.ts'
 import { camel } from './values.ts'
@@ -129,6 +134,14 @@ export interface PlannedRule {
   applied: Applied[]
 }
 
+/** Why a rule that matches no markup element is kept: a script builds its subject. */
+/** A rule nothing on the page can match: the report lists it, the sheet leaves it out. */
+export const UNUSED =
+  'matches no element in the markup, and no script builds it: unused'
+
+export const SCRIPT_BUILT =
+  'matches no element in the markup; a script builds it'
+
 const GLOBAL_REASON: Record<string, string> = {
   keyframes: '@keyframes that no imported animation runs',
   'font-face': '@font-face is global CSS; a brand declares fonts',
@@ -157,6 +170,208 @@ function builtByScript(
       classes.some((name) => built.has(name))
     )
   })
+}
+
+/**
+ * Whether an element a script builds can be the subject of a selector in a
+ * list: its tag, when it names one, and every class of the subject compound
+ * are ones a script writes. A subject with an id is markup's. A subject that
+ * names nothing counts when a combinator places it in a context.
+ */
+export function scriptBuildsSubject(
+  selectors: string,
+  built: ReadonlySet<string> | undefined,
+): boolean {
+  if (!built?.size) return false
+  return parseSelectorList(selectors)
+    .flatMap(expandIs)
+    .some((selector) => {
+      const subject = selector.compounds.at(-1)
+      if (!subject) return false
+      let named = false
+      for (const simple of subject.simples) {
+        if (simple.kind === 'id') return false
+        if (simple.kind === 'type' || simple.kind === 'class') {
+          if (
+            !built.has(
+              simple.kind === 'class'
+                ? `.${simple.name}`
+                : simple.name.toLowerCase(),
+            )
+          )
+            return false
+          named = true
+        }
+      }
+      return named || selector.compounds.length > 1
+    })
+}
+
+/** More containers than this and a fragment is checked as if it could go anywhere. */
+const PLACED_CONTAINERS = 64
+
+type Fragment = { elements: HtmlElement[]; anchored: boolean }
+
+/** Markup's elements, its top elements children of `parent`. */
+const fragmentElements = (html: string, parent?: HtmlElement) => {
+  const elements: HtmlElement[] = []
+  const convert = (node: T.ChildNode, up?: HtmlElement) => {
+    if (!('tagName' in node)) return
+    const element: HtmlElement = {
+      type: 'element',
+      id: -1,
+      tag: node.tagName,
+      attrs: node.attrs.map((a) => [a.name, a.value]),
+      children: [],
+      parent: up,
+      line: 0,
+    }
+    elements.push(element)
+    for (const child of node.childNodes) convert(child, element)
+  }
+  for (const node of parseFragment(html).childNodes) convert(node, parent)
+  return elements
+}
+
+/** Whether a selector names a class a script may add at runtime. */
+const namesAddedClass = (
+  selectors: string | undefined,
+  anyClasses: ReadonlySet<string>,
+) =>
+  !!selectors &&
+  parseSelectorList(selectors).some((selector) =>
+    selector.compounds.some((compound) =>
+      compound.simples.some(
+        (simple) => simple.kind === 'class' && anyClasses.has(simple.name),
+      ),
+    ),
+  )
+
+const fragmentsOf = new WeakMap<BuiltPlaces, Fragment[]>()
+
+/**
+ * Each built fragment's elements, in every place the script puts it. A
+ * container selector that matches nothing in the page, and names no class a
+ * script may add, places its fragment nowhere: there is no element to insert
+ * it into. A `<script>` or `<style>` a script builds carries nothing a style
+ * rule could match.
+ */
+function placedFragments(
+  places: BuiltPlaces,
+  root: HtmlElement,
+  anyClasses: ReadonlySet<string>,
+): Fragment[] {
+  const known = fragmentsOf.get(places)
+  if (known) return known
+  const page = [...walk(root)]
+  const styled = (element: HtmlElement) =>
+    element.tag !== 'script' && element.tag !== 'style'
+  const fragments = places.fragments.map((place): Fragment => {
+    const matches = place.into ? compileMatcher(place.into) : undefined
+    const containers = matches
+      ? page
+          .filter(matches)
+          .flatMap((element) =>
+            place.beside ? (element.parent ? [element.parent] : []) : [element],
+          )
+      : []
+    if (
+      matches &&
+      !containers.length &&
+      !namesAddedClass(place.into, anyClasses)
+    )
+      return { elements: [], anchored: true }
+    if (!containers.length || containers.length > PLACED_CONTAINERS)
+      return {
+        elements: fragmentElements(place.html).filter(styled),
+        anchored: false,
+      }
+    return {
+      elements: containers
+        .flatMap((container) => fragmentElements(place.html, container))
+        .filter(styled),
+      anchored: true,
+    }
+  })
+  fragmentsOf.set(places, fragments)
+  return fragments
+}
+
+/**
+ * Whether a compound can match an element whatever happens at runtime: only
+ * its tag, id and the classes no script writes decide.
+ */
+const mayMatch = (
+  element: HtmlElement,
+  compound: Compound,
+  anyClasses: ReadonlySet<string>,
+) =>
+  compound.simples.every((simple) =>
+    simple.kind === 'type'
+      ? element.tag === simple.name.toLowerCase()
+      : simple.kind === 'class'
+        ? anyClasses.has(simple.name) || classes(element).includes(simple.name)
+        : simple.kind === 'id'
+          ? attr(element, 'id') === simple.name
+          : true,
+  )
+
+const mayMatchFrom = (
+  element: HtmlElement,
+  compounds: Compound[],
+  index: number,
+  anyClasses: ReadonlySet<string>,
+): boolean => {
+  if (!mayMatch(element, compounds[index]!, anyClasses)) return false
+  if (index === 0) return true
+  if (compounds[index]!.combinator === '>')
+    return (
+      !!element.parent &&
+      mayMatchFrom(element.parent, compounds, index - 1, anyClasses)
+    )
+  for (let up = element.parent; up; up = up.parent)
+    if (mayMatchFrom(up, compounds, index - 1, anyClasses)) return true
+  return false
+}
+
+/**
+ * Whether an element a script builds can be the subject of a selector in a
+ * list, where the script puts it. Markup the import cannot place, and a
+ * selector with a sibling combinator, is checked by the subject alone, as
+ * {@link scriptBuildsSubject} does, but against each built element's own tag
+ * and classes.
+ */
+export function builtCanMatch(
+  selectors: string,
+  dynamic: Dynamic,
+  root: HtmlElement,
+): boolean {
+  const places = dynamic.placed
+  if (!places) return scriptBuildsSubject(selectors, dynamic.built)
+  const anyClasses = new Set([...places.anyClasses, ...dynamic.stateClasses])
+  const fragments = placedFragments(places, root, anyClasses)
+  return parseSelectorList(selectors)
+    .flatMap(expandIs)
+    .some((selector) => {
+      const compounds = selector.compounds
+      const subject = compounds.at(-1)
+      if (!subject) return false
+      const named = subject.simples.some(
+        (simple) => simple.kind === 'type' || simple.kind === 'class',
+      )
+      if (!named && compounds.length === 1) return false
+      const siblings = compounds.some(
+        (compound) =>
+          compound.combinator === '+' || compound.combinator === '~',
+      )
+      return fragments.some((fragment) =>
+        fragment.elements.some((element) =>
+          fragment.anchored && !siblings
+            ? mayMatchFrom(element, compounds, compounds.length - 1, anyClasses)
+            : mayMatch(element, subject, anyClasses),
+        ),
+      )
+    })
 }
 
 /** Plan every rule against the elements in the sections. */
@@ -197,6 +412,12 @@ export function planRules(
           planned.applied = []
           return planned
         }
+        const broken = plan.siblings && siblingBreak(plan.siblings, scope)
+        if (broken) {
+          planned.reason = broken
+          planned.applied = []
+          return planned
+        }
         const matches = compileMatcher(plan.match)
         const pseudo = plan.pseudoElement ?? ''
         planned.applied.push({
@@ -216,8 +437,8 @@ export function planRules(
       }
     if (planned.applied.every((applied) => !applied.elements.size))
       planned.reason = builtByScript(rule.selector, dynamic.built)
-        ? 'matches no element in the markup; a script builds it'
-        : 'matches no element in the markup, and no script builds it: unused'
+        ? SCRIPT_BUILT
+        : UNUSED
     return planned
   })
 }
@@ -292,6 +513,17 @@ export interface SketchSection {
   contexts: Record<string, ContextPlan>
   /** Media queries with no site key, by the brand key the sketch uses. */
   media: Record<string, string>
+  /**
+   * Variant axes, by name: elements that differ only by the custom properties
+   * their style attributes set share a part, and each property is an axis of
+   * the section's stylesheet whose values set it on that part.
+   */
+  variants: Record<
+    string,
+    { part: string; property: string; values: Record<string, Rules> }
+  >
+  /** The axis values each such element's own provider passes. */
+  variantOf: Map<HtmlElement, Record<string, string>>
 }
 
 /** The declaration behind each value of a folded rules tree. */
@@ -363,13 +595,18 @@ const beats = (a: Contribution, b: Contribution) =>
 
 /**
  * Whether `d` always beats `c`: it applies wherever `c` does (same element,
- * no condition `c` lacks), sets every field `c` sets, and weighs more.
+ * no condition `c` lacks), sets every field `c` sets, and weighs more. A
+ * longhand split from a shorthand stands for its group, which sets all of it
+ * (`font: 500 1rem/1 Inter` resets the variant too).
  */
 const covers = (d: Contribution, c: Contribution) => {
   if (d === c || pseudoOf(d) !== pseudoOf(c) || byWeight(d, c) <= 0)
     return false
   if (!d.path.every((key) => c.path.includes(key))) return false
-  const fields = new Set(fieldsOf(propertyKey(d.declaration.property)))
+  const split = d.declaration.splitFrom
+  if (split && split.group === c.declaration.splitFrom?.group) return false
+  const written = split?.property ?? d.declaration.property
+  const fields = new Set(fieldsOf(propertyKey(written)))
   return fieldsOf(propertyKey(c.declaration.property)).every((field) =>
     fields.has(field),
   )
@@ -497,6 +734,49 @@ export function cssString(value: string): string | undefined {
     .replace(/\\(.)/g, '$1')
 }
 
+/** A style attribute's declaration, as the heaviest normal write. */
+const fromAttribute = (declaration: SourceDeclaration): Contribution => ({
+  declaration,
+  path: [],
+  weight: [declaration.important ? 3 : 1, 0, 0, 0],
+  selector: 'style attribute',
+})
+
+/** The variant axis a custom property becomes: `--hue-a` is `hueA`. */
+export const axisName = (property: string) =>
+  property
+    .replace(/^--/, '')
+    .replace(/-+([a-z0-9])/gi, (_, c: string) => c.toUpperCase())
+
+/** Props React keeps for itself, never a provider's variant axis. */
+const RESERVED_AXES = new Set(['children', 'key', 'ref'])
+
+/**
+ * Whether a style attribute sets only parameters an element can take from a
+ * variant: custom properties, none important or also set by a rule (the
+ * attribute beats a rule; a variant's class may not), on an element that
+ * reads no state a section part provides (a provider of its own would not
+ * share it).
+ */
+function parameters(
+  own: readonly SourceDeclaration[],
+  contributions: readonly Contribution[],
+): boolean {
+  return (
+    own.every(
+      (d) =>
+        d.property.startsWith('--') &&
+        !d.important &&
+        /^[a-z_$][\w$]*$/i.test(axisName(d.property)) &&
+        !RESERVED_AXES.has(axisName(d.property)) &&
+        !contributions.some((c) => c.declaration.property === d.property),
+    ) &&
+    !contributions.some((c) =>
+      c.path.some((key) => /^@within [^ ]+:/.test(key)),
+    )
+  )
+}
+
 /** Fold the planned rules and inline styles into one sketch per section. */
 export function buildSections(
   page: Page,
@@ -522,14 +802,23 @@ export function buildSections(
       states: {},
       contexts: {},
       media: {},
+      variants: {},
+      variantOf: new Map(),
     }
     const elements = section.elements ?? [...walk(section.element)]
     const contributionsOf = new Map<HtmlElement, Contribution[]>()
+    /** Style attributes that set only parameters: variant values. */
+    const paramsOf = new Map<HtmlElement, SourceDeclaration[]>()
     const signatureOf = new Map<HtmlElement, string>()
     // Contexts found by position: their provider match and their readers.
     const placed = new Map<
       string,
-      { match: string; readers: Set<HtmlElement> }
+      {
+        /** Static selectors of the providers, or of their children. */
+        match: Set<string>
+        parentOf: Set<string>
+        readers: Set<HtmlElement>
+      }
     >()
 
     for (const element of elements) {
@@ -543,15 +832,19 @@ export function buildSections(
           Object.assign(sketch.states, plan.states)
           for (const [name, context] of Object.entries(plan.contexts)) {
             const known = (sketch.contexts[name] ??= {})
-            if (context.match) {
+            if (context.match || context.parentOf) {
               const entry = placed.get(name) ?? {
-                match: context.match,
+                match: new Set(),
+                parentOf: new Set(),
                 readers: new Set(),
               }
+              if (context.match) entry.match.add(context.match)
+              if (context.parentOf) entry.parentOf.add(context.parentOf)
               entry.readers.add(element)
               placed.set(name, entry)
             }
             if (context.root) known.root = context.root
+            if (context.providers) known.providers = context.providers
             if (context.states)
               known.states = [
                 ...new Set([...(known.states ?? []), ...context.states]),
@@ -566,6 +859,7 @@ export function buildSections(
             ...plan.within,
             ...plan.conditions,
             ...(pseudo ? [pseudo] : []),
+            ...(plan.pseudoState ? [plan.pseudoState] : []),
           ]
           for (const declaration of rule.rule.declarations) {
             if (rootDeclarations.has(declaration.id)) continue
@@ -580,14 +874,13 @@ export function buildSections(
       }
       const own = inline.get(element)
       if (own?.length) {
-        signature.push(`inline/${element.id}`)
-        for (const declaration of own)
-          contributions.push({
-            declaration,
-            path: [],
-            weight: [declaration.important ? 3 : 1, 0, 0, 0],
-            selector: 'style attribute',
-          })
+        if (parameters(own, contributions)) {
+          paramsOf.set(element, own)
+          signature.push(`params/${own.map((d) => d.property).join(',')}`)
+        } else {
+          signature.push(`inline/${element.id}`)
+          contributions.push(...own.map(fromAttribute))
+        }
       }
       contributionsOf.set(element, contributions)
       signatureOf.set(element, signature.join(' '))
@@ -598,7 +891,17 @@ export function buildSections(
     for (const [name, context] of Object.entries(sketch.contexts)) {
       if (context.root) continue
       const position = placed.get(name)
-      const atPosition = position && compileMatcher(position.match)
+      const byMatch = position && [...position.match].map(compileMatcher)
+      const byChild = position && [...position.parentOf].map(compileMatcher)
+      const atPosition =
+        position &&
+        ((element: HtmlElement) =>
+          byMatch!.some((matches) => matches(element)) ||
+          element.children.some(
+            (child) =>
+              child.type === 'element' &&
+              byChild!.some((matches) => matches(child)),
+          ))
       const readers = position ? [...position.readers] : []
       for (const element of elements) {
         if (atPosition) {
@@ -614,6 +917,38 @@ export function buildSections(
           element,
           `${signatureOf.get(element)} context/${name}`.trim(),
         )
+      }
+    }
+
+    // Elements that set parameters share a part only when two or more would,
+    // each axis belongs to one part, and the element provides no context: a
+    // provider of its own would hold the state apart from its readers.
+    const groups = new Map<string, HtmlElement[]>()
+    for (const element of paramsOf.keys()) {
+      const signature = signatureOf.get(element)!
+      groups.set(signature, [...(groups.get(signature) ?? []), element])
+    }
+    const claimed = new Set<string>()
+    for (const group of groups.values()) {
+      const axes = paramsOf.get(group[0]!)!.map((d) => axisName(d.property))
+      if (
+        group.length > 1 &&
+        group.every((element) => !providers.has(element)) &&
+        axes.every((axis) => !claimed.has(axis))
+      ) {
+        for (const axis of axes) claimed.add(axis)
+        continue
+      }
+      for (const element of group) {
+        const own = paramsOf.get(element)!
+        paramsOf.delete(element)
+        signatureOf.set(
+          element,
+          signatureOf
+            .get(element)!
+            .replace(/(^| )params\/\S+/, `$1inline/${element.id}`),
+        )
+        contributionsOf.get(element)!.push(...own.map(fromAttribute))
       }
     }
 
@@ -647,14 +982,37 @@ export function buildSections(
           name,
           contributionsOf.get(element)!,
         )
-        for (const context of providers.get(element) ?? []) {
+        // A part may provide several contexts (`.opt:hover` and a checked
+        // input it holds): the rules tree keeps them space-separated.
+        const provided = providers.get(element)
+        if (provided) {
           const own = sketch.styles[name]!
-          sketch.styles[name] = { $context: context, ...own }
+          sketch.styles[name] = { $context: provided.join(' '), ...own }
           const from = sources.get(own)
           if (from) sources.set(sketch.styles[name]!, from)
         }
       }
       sketch.partOf.set(element, name)
+      const params = paramsOf.get(element)
+      if (params) {
+        const values: Record<string, string> = {}
+        for (const declaration of params) {
+          const axis = axisName(declaration.property)
+          const value = valueOf(declaration).trim()
+          const variant = (sketch.variants[axis] ??= {
+            part: name,
+            property: declaration.property,
+            values: {},
+          })
+          variant.values[value] ??= fold(
+            [fromAttribute(declaration)],
+            valueOf,
+            sources,
+          )
+          values[axis] = value
+        }
+        sketch.variantOf.set(element, values)
+      }
     }
 
     function partStyles(
@@ -750,10 +1108,13 @@ export function structuralSelector(
   dynamic: Dynamic,
   className: (name: string) => string = (name) => name,
 ): string {
-  // A class inside :is(), :not(), :has() or :where() is renamed as written.
+  // A class inside :is(), :not(), :has() or :where(): a state reads its
+  // attribute as the top level does, and any other class is renamed.
   const nested = (text: string) =>
-    text.replace(/\.(-?[_a-zA-Z][\w-]*)/g, (whole, name: string) =>
-      dynamic.stateClasses.has(name) ? whole : `.${className(name)}`,
+    text.replace(/\.(-?[_a-zA-Z][\w-]*)/g, (_whole, name: string) =>
+      dynamic.stateClasses.has(name)
+        ? `[data-${stateName(name)}]`
+        : `.${className(name)}`,
     )
   const text = selector.compounds.map((compound, index) => {
     const simples = compound.simples.map((simple) =>
@@ -766,13 +1127,15 @@ export function structuralSelector(
           ? nested(simple.text)
           : simple.text,
     )
-    const documentLevel = compound.simples.every(
-      (simple) =>
-        (simple.kind === 'type' && ['html', 'body'].includes(simple.name)) ||
-        (simple.kind === 'pseudo-class' && simple.name === 'root') ||
-        (simple.kind === 'class' && dynamic.documentClasses.has(simple.name)) ||
-        simple.kind === 'universal',
-    )
+    // A compound that names the document matches only it, whatever else it
+    // reads (`:root:not(.js):has(…)`); the imported sections sit below it.
+    const documentLevel =
+      compound.simples.some(
+        (simple) =>
+          (simple.kind === 'type' && ['html', 'body'].includes(simple.name)) ||
+          (simple.kind === 'pseudo-class' && simple.name === 'root') ||
+          (simple.kind === 'class' && dynamic.documentClasses.has(simple.name)),
+      ) || compound.simples.every((simple) => simple.kind === 'universal')
     const anchor =
       index === 0 && !documentLevel
         ? ':where([data-toned-import], [data-toned-import] *)'
@@ -796,6 +1159,33 @@ export function structuralSelector(
 }
 
 /** Whether `ancestor` holds `element` below it. */
+/**
+ * Where the markup breaks a sibling state read on the parent: a parent must
+ * hold one such sibling, before the child (directly, for `+`).
+ */
+function siblingBreak(
+  checks: readonly SiblingCheck[],
+  scope: HtmlElement[],
+): string | undefined {
+  for (const check of checks) {
+    const isChild = compileMatcher(check.child)
+    const isSibling = compileMatcher(check.sibling)
+    for (const element of scope) {
+      if (!isChild(element)) continue
+      const kids = (element.parent?.children ?? []).filter(
+        (node): node is HtmlElement => node.type === 'element',
+      )
+      const held = kids.filter((kid) => isSibling(kid))
+      if (held.length !== 1)
+        return `${check.child}: its parent holds ${held.length} ${check.sibling}; :has(> ${check.sibling}) would read any of them`
+      const gap = kids.indexOf(element) - kids.indexOf(held[0]!)
+      if (gap < 1 || (check.adjacent && gap !== 1))
+        return `${check.child}: the ${check.sibling} its parent holds is not the sibling before it`
+    }
+  }
+  return undefined
+}
+
 function holds(ancestor: HtmlElement, element: HtmlElement): boolean {
   for (let node = element.parent; node; node = node.parent)
     if (node === ancestor) return true

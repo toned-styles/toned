@@ -88,3 +88,61 @@ test('inline style attributes parse as declarations', () => {
     ['<section#app>', 'color', 'var(--ink)'],
   ])
 })
+
+test('a selector list that sets animation properties is a rule per selector', () => {
+  const { rules, declarations } = parseStylesheet(
+    `.a, .b::before { animation-fill-mode: both; color: red }
+.c, .d { color: blue }`,
+    { origin: 'style:0', line: 1 },
+  )
+  expect(rules.map((rule) => rule.selector)).toEqual([
+    '.a',
+    '.b::before',
+    '.c, .d',
+  ])
+  expect(rules.map((rule) => rule.list)).toEqual([
+    '.a, .b::before',
+    '.a, .b::before',
+    undefined,
+  ])
+  expect(
+    declarations.map((d) => [d.selector, d.property, d.line, d.ruleId]),
+  ).toEqual([
+    ['.a', 'animation-fill-mode', 1, 0],
+    ['.a', 'color', 1, 0],
+    ['.b::before', 'animation-fill-mode', 1, 1],
+    ['.b::before', 'color', 1, 1],
+    ['.c, .d', 'color', 2, 2],
+  ])
+})
+
+test('a font shorthand reads as the longhands it sets, so its weight and style survive', () => {
+  const { declarations } = parseStylesheet(
+    `.btn { font: 500 16px/1 var(--sans) }
+.em { font: italic 600 clamp(1rem, 2vw, 2rem) "Inter Tight", sans-serif }
+.plain { font: 14px system-ui }
+.keep { font: inherit }`,
+    { origin: 'style:1', line: 1 },
+  )
+  const of = (selector: string) =>
+    declarations
+      .filter((d) => d.selector === selector)
+      .map((d) => `${d.property}: ${d.value}`)
+  expect(of('.btn')).toEqual([
+    'font-style: normal',
+    'font-weight: 500',
+    'font-size: 16px',
+    'line-height: 1',
+    'font-family: var(--sans)',
+  ])
+  expect(of('.em')).toEqual([
+    'font-style: italic',
+    'font-weight: 600',
+    'font-size: clamp(1rem, 2vw, 2rem)',
+    'line-height: normal',
+    'font-family: "Inter Tight", sans-serif',
+  ])
+  expect(of('.plain')).toContain('font-weight: normal')
+  expect(of('.keep')).toEqual(['font: inherit'])
+  expect(new Set(declarations.map((d) => d.id)).size).toBe(declarations.length)
+})

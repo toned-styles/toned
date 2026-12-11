@@ -54,7 +54,9 @@ const run = () =>
 test('guarantee 4: every declaration in has exactly one outcome out', () => {
   const { report } = run()
   const counted = (sheet.match(/:[^;{}]+(;|\s*})/g) ?? []).length
-  expect(report.counts.declarations).toBe(counted + 2 + 1)
+  // The font shorthand reads as its five longhands.
+  const fonts = (sheet.match(/\bfont:/g) ?? []).length
+  expect(report.counts.declarations).toBe(counted + 2 + 1 + 4 * fonts)
   expect(report.counts.outcomes).toBe(report.counts.declarations)
   expect(
     report.counts.token + report.counts.raw + report.counts.structural,
@@ -90,7 +92,7 @@ test('outcomes carry tokens, drift distances and reasons', () => {
   expect(outcome('.chip:has(.ghost)', 'color')).toEqual({
     kind: 'structural',
     reason:
-      ':has(.ghost) names .ghost, which the port does not keep; :has() reads tags, attributes and states',
+      ':has(.ghost) names .ghost, which the port does not keep; :has() reads tags, ids, attributes and states',
   })
   expect(outcome('.ghost', 'color')?.kind).toBe('structural')
   expect(outcome('from', 'opacity')).toMatchObject({
@@ -124,9 +126,19 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     'page.tsx',
     'report.json',
     'report.md',
+    'sheets.ts',
     'structural.css',
     'vocabulary.ts',
   ])
+  // Every stylesheet the page uses, for a build that writes only those atoms.
+  expect(files['sheets.ts'])
+    .toBe(`import { documentStyles } from './document.styles.ts'
+import { heroStyles } from './hero.styles.ts'
+import { menuStyles } from './menu.styles.ts'
+
+/** The page's stylesheets: \`buildStyles(brand, { subset: { sheets } })\` writes only what they use. */
+export const sheets = [documentStyles, heroStyles, menuStyles]
+`)
   const hero = files['hero.sketch.tsx']!
   expect(hero).toMatch(
     /defineSketch\(\{\n  name: 'hero',\n(  states,\n)?  media,\n  contexts,\n/,
@@ -200,6 +212,20 @@ test('exact: no token sits any distance from its value, and the brand carries th
     )?.outcome,
   ).toMatchObject({ kind: 'token', prop: 'textColor' })
   expect(files['brand.ts']).toMatch(/\n  steps: \[[^\]]+\],/)
+})
+
+test('exact: the brand declares the washes the shared alpha scale lacks', () => {
+  const { files } = importPage({
+    page: 'wash.html',
+    html: `<!doctype html><html><head><style>
+:root { --ink: #1e1b19 }
+.a { color: var(--ink); background-color: rgba(30, 27, 25, .12) }
+.b { border: 1px solid rgba(30, 27, 25, .5) }
+</style></head><body><p class="a">a</p><p class="b">b</p></body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['brand.ts']).toContain('\n  alphas: [12],')
 })
 
 test('a gradient becomes a named brand background the sketch names', () => {
@@ -323,7 +349,9 @@ if (document.querySelector('.phone').classList.contains('ios')) go()
   const sketch = files['feats.sketch.tsx']!
   expect(sketch).toMatch(/':run': \{\s+opacity: '0'/)
   expect(sketch).toContain('data-run=""')
-  expect(sketch).toContain('phone ios')
+  // The script only selects .phone: a hook. It reads .ios as a class.
+  expect(sketch).toContain("className: 'ios'")
+  expect(sketch).toContain('data-hook="phone"')
   expect(files['effects.js']).toContain("classList.contains('ios')")
 })
 
@@ -364,6 +392,21 @@ html.menu-open { overflow: hidden }
   // A root variable is substituted where the page reads it, not set on Html.
   expect(sketch).not.toContain('--ink')
   expect(files['hero.sketch.tsx']).not.toContain('s.Body')
+})
+
+test('a root variable a media query reassigns keeps its base value on Html', () => {
+  const { files } = importPage({
+    page: 'wrap.html',
+    html: `<!doctype html><html><head><style>
+:root { --wrap: 1280px }
+@media (min-width: 1800px) { :root { --wrap: 1480px } }
+.wrap { width: min(100% - 40px, var(--wrap)) }
+</style></head><body><section class="wrap"></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  const sketch = files['document.sketch.tsx']!
+  expect(sketch).toMatch(/Html: \{\s+'--wrap': '1280px'/)
+  expect(sketch).toContain("'--wrap': '1480px'")
 })
 
 test('the focus ring is the document layer; a ring colour under a part is its --focus-ring', () => {
@@ -411,13 +454,13 @@ test('toned: each section is a brand stylesheet of tokens and a component spread
 
 export const heroStyles = brand.stylesheet({
   Root: {
-    paddingY: '0',
-    paddingX: '7',
+    paddingY: 0,
+    paddingX: 7,
     bgColor: 'paper',
     '--d': 2,
     '@md': {
-      paddingY: '0',
-      paddingX: '16',
+      paddingY: 0,
+      paddingX: 16,
     },
   },
   Title: {
@@ -430,16 +473,19 @@ export const heroStyles = brand.stylesheet({
   },
 })
 `)
-  expect(files['hero.tsx']).toBe(`import { useStyles } from '@toned/react'
+  expect(files['hero.tsx']).toBe(`import { createElements } from '@toned/react'
 
 import { heroStyles } from './hero.styles.ts'
 
+const S = createElements(heroStyles)
+
 export function Hero() {
-  const s = useStyles(heroStyles)
   return (
-    <section {...s.Root} data-toned-import="">
-      <h1 {...s.Title}>{"Fish & chips"}</h1>
-    </section>
+    <S>
+      <S.Root as="section" data-toned-import="">
+        <S.Title as="h1">{"Fish & chips"}</S.Title>
+      </S.Root>
+    </S>
   )
 }
 `)
@@ -522,24 +568,25 @@ export const head = {
       imageSizes: '100vw',
       media: '(min-width: 641px)',
     },
+    {
+      rel: 'modulepreload',
+      href: '/orb.js',
+    },
   ],
   scripts: [
     {
       children: 'document.documentElement.toggleAttribute(\\'data-js\\', true)',
     },
-    {
-      type: 'module',
-      src: '/orb.js',
-    },
-    {
-      type: 'module',
-      src: '/grain.js',
-    },
   ],
 }
 `)
+  // A module script runs once the markup is parsed and may change it, so it
+  // runs after hydration, in document order, after the inline scripts.
   expect(files['effects.js']).toContain(
-    "document.querySelector('.nav').toggleAttribute('data-open')",
+    "    ['/orb.js', true],\n      ['/grain.js', true],\n",
+  )
+  expect(files['effects.js']).toContain(
+    "document.querySelector('[data-hook~=nav]').toggleAttribute('data-open')",
   )
 })
 
@@ -551,6 +598,7 @@ test('a class prefix: kept classes carry it in markup, structural CSS, effects a
 .nav { padding: 8px }
 .nav > .dot { padding: 2px }
 .nav .dot:nth-child(2n + 1) { padding: 4px }
+.nav .made { padding: 3px }
 .orb { padding: 1px }
 </style>
 <script type="module" src="/orb.js"></script>
@@ -558,7 +606,7 @@ test('a class prefix: kept classes carry it in markup, structural CSS, effects a
 <nav class="nav"><i class="dot"></i><b class="hint">by and now</b></nav>
 <script>
 // a hint, by default
-document.querySelector('.nav').hidden = false
+document.querySelector('.nav').insertAdjacentHTML('beforeend', '<i class="made"></i>')
 </script>
 </body></html>`,
     readAsset: (href) =>
@@ -567,25 +615,61 @@ document.querySelector('.nav').hidden = false
         : undefined,
     classPrefix: 'hq-',
   })
-  expect(files['nav.tsx']).toContain('hq-nav')
-  expect(files['nav.tsx']).toContain('hq-dot')
+  // The rule for what the script builds keeps .nav a class: it takes the prefix.
+  expect(files['nav.tsx']).toContain('className="hq-nav"')
+  expect(files['structural.css']).toMatch(/\.hq-nav\b[^{]*\.made\b/)
+  expect(files['effects.js']).toContain("querySelector('.hq-nav')")
+  // A script only selects .dot: a hook, which takes no prefix.
+  expect(files['nav.tsx']).toContain('data-hook="dot"')
   // Prose in a script is not a reference: the hint is styled by tokens alone.
   expect(files['nav.tsx']).not.toMatch(/\bhint\b/)
-  expect(files['effects.js']).toContain("querySelector('.hq-nav')")
   expect(files['effects.js']).toContain('// a hint, by default')
   // The orb is the script's own class, styled by the script and the page's CSS
-  // alike: it keeps its name everywhere. A class in the markup takes the prefix.
+  // alike: it keeps its name everywhere.
   expect(files['public/orb.js']).toBe(
-    "el.className = 'orb'\ndocument.querySelector('.hq-dot')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n",
+    "el.className = 'orb'\ndocument.querySelector('[data-hook~=dot]')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n",
   )
-  // A kept class in text the import cannot read as a selector is listed.
+  // A hook in text the import cannot read as a selector is listed.
   expect(report.scripts.unrewritten).toContainEqual({
     origin: '/orb.js',
     line: 5,
     reason:
-      '.dot is named in text the import cannot read as a selector; it keeps its old name there',
+      '.dot is named in text the import cannot read as a selector; the element carries it only as data-hook',
   })
-  expect(files['structural.css'] ?? '').not.toMatch(/\.(nav|dot)\b/)
+  expect(files['structural.css']).not.toMatch(/\.(hq-)?dot\b/)
+})
+
+test('a class only a script selects is a hook, not a class: the element carries data-hook and the script selects that', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head>
+<style>
+.card { padding: 8px }
+.card .go { padding: 2px }
+</style>
+</head><body>
+<div class="card wrap"><button class="go">Go</button></div>
+<script>
+document.querySelector(".wrap").hidden = false
+for (const go of document.querySelectorAll('.card .go:not(.wrap)')) go.focus()
+</script>
+</body></html>`,
+    classPrefix: 'hq-',
+  })
+  const markup = Object.entries(files)
+    .filter(([name]) => name.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(markup).toContain('data-hook="card wrap"')
+  expect(markup).toContain('data-hook="go"')
+  expect(markup).not.toMatch(/className="[^"]*hq-/)
+  expect(files['effects.js']).toContain(
+    'document.querySelector("[data-hook~=wrap]").hidden = false',
+  )
+  expect(files['effects.js']).toContain(
+    "document.querySelectorAll('[data-hook~=card] [data-hook~=go]:not([data-hook~=wrap])')",
+  )
+  expect(files['structural.css'] ?? '').not.toMatch(/\.(card|go|wrap)\b/)
 })
 
 test('a long section is a component of components, each within the line budget', () => {
@@ -608,7 +692,7 @@ test('a long section is a component of components, each within the line budget',
     const name = /^function (\w+)\(\)/.exec(body)![1]!
     expect(source).toContain(`<${name} />`)
   }
-  expect(source.match(/<p /g)!.length).toBe(180)
+  expect(source.match(/<S\.Row as="p"/g)!.length).toBe(180)
 })
 
 test("an inline script's dynamic import of a served file stays a runtime load; the file is read and rewritten", () => {
@@ -625,7 +709,7 @@ test("an inline script's dynamic import of a served file stays a runtime load; t
     "import(/* @vite-ignore */ new URL('/viewer.js', location.href).href).then((v) => v.mount())",
   )
   expect(files['public/viewer.js']).toBe(
-    "document.querySelector('.tab').toggleAttribute('data-on', true)\n",
+    "document.querySelector('[data-hook~=tab]').toggleAttribute('data-on', true)\n",
   )
 })
 
@@ -686,7 +770,7 @@ test('the line budget counts tags as the formatter prints them, one attribute pe
   expect(functions.length).toBeGreaterThan(1)
   for (const body of functions)
     expect(body.trimEnd().split('\n').length).toBeLessThanOrEqual(150)
-  expect(printed.match(/<img/g)!.length).toBe(60)
+  expect(printed.match(/as="img"/g)!.length).toBe(60)
 })
 
 test('a read external script is rewritten like an inline one and served from public/', () => {
@@ -703,7 +787,7 @@ test('a read external script is rewritten like an inline one and served from pub
         : undefined,
   })
   expect(files['public/tabs.js']).toBe(
-    "for (const t of document.querySelectorAll('.tab'))\n  t.onclick = () => {\n    document.querySelector('.tab[data-on]').toggleAttribute('data-on', false)\n    t.toggleAttribute('data-on', true)\n  }\n",
+    "for (const t of document.querySelectorAll('[data-hook~=tab]'))\n  t.onclick = () => {\n    document.querySelector('[data-hook~=tab][data-on]').toggleAttribute('data-on', false)\n    t.toggleAttribute('data-on', true)\n  }\n",
   )
   expect(report.scripts.unrewritten).toEqual([
     { origin: '/missing.js', line: 0, reason: 'external script, not read' },
@@ -729,9 +813,390 @@ test("a script's relative imports are read and rewritten as well", () => {
   })
   expect(files['public/fx/main.js']).toBeUndefined()
   expect(files['public/fx/lib/mount.js']).toBe(
-    "import './fallback.js'\nexport const mount = () => document.querySelector('.art').toggleAttribute('data-nogl', true)\n",
+    "import './fallback.js'\nexport const mount = () => document.querySelector('[data-hook~=art]').toggleAttribute('data-nogl', true)\n",
   )
   expect(files['public/fx/lib/fallback.js']).toBe(
-    "document.querySelector('.art[data-nogl]')?.remove()\n",
+    "document.querySelector('[data-hook~=art][data-nogl]')?.remove()\n",
   )
+})
+
+test('a longhand on an element joins the animation the element plays, not its ::before', () => {
+  const { report } = importPage({
+    page: 'list.html',
+    html: `<!doctype html><html><head><style>
+@keyframes on { to { opacity: 1 } }
+@keyframes dot { to { scale: 1 } }
+.li { animation: on 1s backwards }
+.li::before { content: ''; animation: dot 1s backwards }
+.li:last-child { animation-fill-mode: forwards }
+</style></head><body>
+<ul class="list"><li class="li">a</li><li class="li">b</li></ul>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(
+    report.declarations.find((d) => d.selector === '.li:last-child')?.outcome,
+  ).toEqual({ kind: 'token', prop: 'animation', token: 'on-2' })
+})
+
+test("an element's type role is the type every rule it matches sets, not the last rule's", () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+h1 { font-size: 50px; line-height: .94; letter-spacing: -.048em }
+.hero h1 { font-size: 48px }
+.note { font-size: 48px }
+</style></head><body>
+<section class="hero"><h1>Title</h1><p class="note">n</p></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  const brand = files['brand.ts']!
+  const roles = [...brand.matchAll(/'(type-\d+)': \{([^}]*)\}/g)].map(
+    ([, name, body]) => [name, body!.replace(/\s+/g, ' ').trim()],
+  )
+  const styles = files['hero.styles.ts']!
+  const roleOf = (part: string) =>
+    new RegExp(`${part}: \\{\\s*typeRole: '(type-\\d+)'`).exec(styles)?.[1]
+  const h1 = roles.find(([name]) => name === roleOf('H1'))?.[1]
+  expect(h1).toBe(
+    "fontSize: '48px', lineHeight: '.94', letterSpacing: '-.048em',",
+  )
+  const note = roles.find(([name]) => name === roleOf('Note'))?.[1]
+  expect(note).toBe("fontSize: '48px',")
+})
+
+test('a part providing two contexts carries both: hover and a held checked input', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.opt .box { background: #FBFAF8 }
+.opt:hover .box { background: #F0EEEA }
+.opt input:checked + .box { background: #fff }
+</style></head><body>
+<section class="buy"><label class="opt"><input type="radio" name="d"><span class="box">A</span></label></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['buy.styles.ts']).toMatch(/\$context: \['opt', 'holds-input'\]/)
+  expect(files['buy.sketch.tsx']).toMatch(/\$context: \['opt', 'holds-input'\]/)
+})
+
+test('a font shorthand over a button reset keeps its weight: the role carries no font: inherit', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+button { font: inherit; color: inherit }
+.stage .go { font: 500 14.5px/1 Inter, sans-serif }
+</style></head><body>
+<section class="hero"><div class="stage"><button class="go">Go</button></div></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['brand.ts']).not.toMatch(/font: 'inherit'/)
+  expect(files['hero.styles.ts']).toMatch(/weight: 'medium'/)
+})
+
+test("a width after a border on one element is the border's rule at that width, style kept", () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.sizers i { border: 4px dashed #D8CFC2 }
+.ring .sizers i { border-width: 3px }
+</style></head><body>
+<section class="hero"><div class="ring"><div class="sizers"><i></i></div></div></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  expect(files['brand.ts']).toMatch(/'dashed-px3': '3px dashed'/)
+  expect(files['hero.styles.ts']).toMatch(/borderWidth: 'dashed-px3'/)
+})
+
+test('a state on an ancestor tag is a context that ancestor provides', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.list button { padding: 14px }
+.list button i { background: #fff }
+.list button[aria-pressed="true"] { background: #eee }
+.list button[aria-pressed="true"] i { background: #b4573f }
+</style></head><body>
+<section class="hero"><ul class="list">
+<li><button type="button" aria-pressed="true"><i>1</i></button></li>
+<li><button type="button" aria-pressed="false"><i>2</i></button></li>
+</ul></section>
+</body></html>`,
+    readAsset: () => undefined,
+    exact: true,
+  })
+  const styles = files['hero.styles.ts']!
+  const within = /'@within ([\w-]+):pressed'/.exec(styles)?.[1]
+  expect(within).toBeTruthy()
+  expect(styles).toMatch(new RegExp(`\\$context: '${within}'`))
+})
+
+test('an inline element keeps the space at its edge: "$11.99<small> a month</small>" reads "$11.99 a month"', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>.big { font-size: 64px } .note { padding: 4px }</style></head><body>
+<section class="note"><p class="big">$11.99<small> a month</small></p><p><b>Bold </b>text <span> spaced </span>end</p>
+<div>
+  <span>first</span>
+</div></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  const sketch = Object.entries(files).find(
+    ([name]) =>
+      name.endsWith('.sketch.tsx') && files[name]!.includes('a month'),
+  )![1]
+  expect(sketch).toMatch(/<small[^>]*>\{" a month"\}<\/small>/)
+  expect(sketch).toMatch(/<b[^>]*>\{"Bold "\}<\/b>/)
+  expect(sketch).toMatch(/<span[^>]*>\{" spaced "\}<\/span>/)
+  expect(sketch).toMatch(/<span[^>]*>first<\/span>/)
+})
+
+test('a rule that matches nothing and that no script builds is left out of the sheet and listed in the report', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.hero { padding: 8px }
+.hero > * { position: relative }
+.hotspot { position: absolute; left: var(--tx) }
+.ptag:hover .card { opacity: 1 }
+</style></head><body>
+<section class="hero"><p>x</p></section>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css']!
+  expect(css).not.toMatch(/hotspot|ptag/)
+  expect(files['report.json']).toMatch(/no script builds it: unused/)
+})
+
+test('an element a script builds gets a contextual rule whose subject is any element', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.stage { position: relative }
+.stage > * { position: absolute; inset: 0 }
+.stage .layer { opacity: 0 }
+</style></head><body>
+<section class="hero"><div class="stage"><img class="still" src="a.png" alt=""></div></section>
+<script>
+const el = new Image()
+el.className = 'layer'
+document.querySelector('.stage').append(el)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const layer =
+    /@layer toned-built \{([\s\S]*)\n\}/.exec(files['structural.css']!)?.[1] ??
+    ''
+  expect(layer).toMatch(
+    /\.stage:where\([^{]*\) > \* \{[^}]*position: absolute;/,
+  )
+})
+
+test('an element a script builds gets every rule its subject matches, below the parts, with root values substituted', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+:root { --ink: #1e1b19; --render: #efebe5 }
+img { display: block; max-width: 100% }
+button { color: inherit; cursor: pointer }
+.stage img { position: absolute; inset: 0 }
+.stage .layer { background: var(--render); opacity: 0 }
+.thumbs button { box-shadow: 0 0 0 2px var(--ink); animation: pop .4s both }
+@keyframes pop { from { opacity: 0; scale: .6 } }
+.thumbs .play { width: 28px }
+.hero { padding: 8px }
+</style></head><body>
+<section class="hero"><div class="stage"><img class="still" src="a.png" alt=""></div>
+<div class="thumbs" id="thumbs"><button type="button">x</button></div></section>
+<script>
+const el = new Image()
+el.className = 'layer'
+document.querySelector('.stage').append(el)
+document.querySelector('#thumbs').innerHTML = '<button type="button"><span class="play"></span></button>'
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css']!
+  const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
+  // The resets and the contextual rule matched markup too: the built elements get them as well.
+  expect(layer).toMatch(
+    /\bimg:where\([^{]*\{[^}]*display: block;[^}]*max-width: 100%;/,
+  )
+  expect(layer).toMatch(/\bbutton:where\([^{]*\{[^}]*color: inherit;/)
+  expect(layer).toMatch(/\.stage:where\([^{]*\) img \{[^}]*position: absolute;/)
+  // A rule only built elements match lives in the same layer, in source order.
+  expect(layer.indexOf('.stage:where')).toBeLessThan(layer.indexOf('.layer {'))
+  expect(layer).toMatch(/\.play \{[^}]*width: 28px;/)
+  // Root variables are substituted, as everywhere else the page reads them.
+  expect(css).not.toMatch(/var\(--(ink|render)\)/)
+  expect(layer).toMatch(/\.layer \{[^}]*background: #efebe5;/)
+  expect(layer).toMatch(/box-shadow: 0 0 0 2px #1e1b19;/)
+  // The brand carries \`pop\` under its own name; a copy that plays it finds the keyframes as written.
+  expect(layer).toMatch(/animation-name: pop|animation: pop/)
+  expect(css).toMatch(/@keyframes pop \{/)
+  // A rule whose subject no script builds stays in its part only.
+  expect(css).not.toMatch(/\.hero/)
+  // Nothing a script builds is styled outside the layer.
+  expect(css.replace(/@layer toned-built \{[\s\S]*\n\}/, '')).not.toMatch(
+    /\.layer|\.play|\bimg\b|\bbutton\b/,
+  )
+  // The classes the copies read stay on the markup.
+  const hero = files['hero.tsx']!
+  expect(hero).toMatch(/\bstage\b/)
+  expect(hero).toMatch(/\bthumbs\b/)
+})
+
+test('a variable a script writes into the markup it builds stays a var() read with its fallback', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.scope { position: relative }
+.scope .ann::before { content: ''; height: var(--lead, 18px) }
+</style></head><body>
+<section class="hero"><div class="scope" id="scope"></div></section>
+<script>
+const x = 40
+document.querySelector('#scope').innerHTML = \`<span class="ann" style="left:\${x}%;--lead:14px"></span>\`
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css']!
+  expect(css).toMatch(/height: var\(--lead, 18px\)/)
+  expect(css).not.toMatch(/height: 18px/)
+})
+
+test('a variable a part declares and a script also writes is a parameter of the declared values', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.who { --d: .55s; transition: opacity var(--d) }
+</style></head><body>
+<section class="hero"><p class="who" id="who">x</p></section>
+<script>
+document.querySelector('#who').style.setProperty('--d', '1.2s')
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['brand.ts']).toContain("'--d': ['.55s'],")
+})
+
+test('a rule whose subject a script builds only in another place gets no copy in the built layer', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+img { display: block }
+.card img { border-radius: 8px }
+.menu button { color: #c00 }
+.thumbs button { width: 40px }
+.stage .layer { opacity: 0 }
+.thumbs .play i { width: 4px }
+.opts .opt input { appearance: none }
+</style></head><body>
+<section class="hero"><div class="card"><img src="c.png" alt=""></div>
+<nav class="menu"><button type="button">m</button></nav>
+<div class="stage" id="stage"><img class="still" src="a.png" alt=""></div>
+<div class="thumbs" id="thumbs"><button type="button">x</button></div>
+<div class="opts"><div id="finishes"></div></div></section>
+<script>
+const $ = (s, r = document) => r.querySelector(s)
+const items = ['a', 'b']
+const box = $('#stage'),
+  thumbs = $('#thumbs')
+const el = new Image()
+el.className = 'layer'
+box.appendChild(el)
+thumbs.innerHTML = items
+  .map(it => \`<button type="button"><img src="\${it}" alt="">\${it === 'b' ? '<span class="play"><i></i></span>' : ''}</button>\`)
+  .join('')
+$('#finishes').innerHTML = \`<label class="opt"><input type="radio" name="f"></label>\`
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css']!
+  const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
+  // The built elements keep every rule that can reach them where the script puts them.
+  expect(layer).toMatch(/\bimg:where\([^{]*\{[^}]*display: block;/)
+  expect(layer).toMatch(/\.thumbs:where\([^{]*\) button \{[^}]*width: 40px;/)
+  expect(layer).toMatch(/\.layer \{[^}]*opacity: 0;/)
+  expect(layer).toMatch(
+    /\.play:where\([^{]*\) i \{[^}]*width: 4px;|\.play i \{[^}]*width: 4px;/,
+  )
+  expect(layer).toMatch(/input \{[^}]*appearance: none;/)
+  // No built img sits in a card and no built button in the menu: those rules stay in their parts.
+  expect(css).not.toMatch(/\.card|\.menu/)
+})
+
+test('markup a script hands to code the importer cannot follow may go anywhere', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.menu button { color: #c00 }
+</style></head><body>
+<section class="hero"><nav class="menu"><button type="button">m</button></nav></section>
+<script>
+const fill = (into, html) => { into.innerHTML = html }
+fill(document.querySelector('.menu'), '<button type="button">n</button>')
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const layer =
+    /@layer toned-built \{([\s\S]*)\n\}/.exec(files['structural.css']!)?.[1] ??
+    ''
+  expect(layer).toMatch(/\.menu:where\([^{]*\) button \{[^}]*color: #c00;/)
+})
+
+const frames = (css: string, script = '') =>
+  importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.strip img { display: block; animation-delay: calc(var(--k) * 100ms) }
+${css}
+</style></head><body>
+<section class="strip"><img src="a.png" alt="" style="--k:0"><img src="b.png" alt="" style="--k:1"><img src="c.png" alt="" style="--k:2"></section>
+<script>${script}</script>
+</body></html>`,
+    readAsset: () => undefined,
+  }).files
+
+test('elements that differ only by a custom property their style attribute sets share one part; the value is a variant', () => {
+  const files = frames('')
+  const styles = files['strip.styles.ts']!
+  expect(styles).toMatch(/^ {2}Img: \{/m)
+  expect(styles).not.toMatch(/Img2/)
+  expect(styles).toContain("import type { Variants } from '@toned/core'")
+  expect(styles).toContain(
+    ".variants(\n  ($: Variants<{ k: '0' | '1' | '2' }>) => ({",
+  )
+  expect(styles).toContain(
+    "[$.k('1')]: {\n      Img: {\n        '--k': 1,\n      },\n    },",
+  )
+  expect(styles).toContain("{ defaults: { k: '0' } }")
+  expect(files['strip.tsx']).toContain(
+    '<S k="1">\n          <S.Img as="img" src="b.png" alt="" />\n        </S>',
+  )
+})
+
+test('a part that reads a state its section provides keeps a part per value: a nested provider would not share that state', () => {
+  const files = frames(
+    '.strip.on img { opacity: 1 }',
+    "document.querySelector('.strip').classList.add('on')",
+  )
+  const styles = files['strip.styles.ts']!
+  expect(styles).not.toContain('.variants(')
+  expect(styles).toMatch(/Img3/)
 })

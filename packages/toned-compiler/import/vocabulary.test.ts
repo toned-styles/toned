@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import {
   buildVocabulary,
   classify,
+  composedType,
   declaredProperties,
   rolesByRule,
   type Use,
@@ -227,6 +228,23 @@ test('exact: zero tolerance keeps every value, adding the steps the scale lacks'
   expect(name('gap', '15px')).toMatch(/^raw: length 15px is outside tolerance/)
 })
 
+test('exact: a wash keeps its own alpha, not the nearest 5% step', () => {
+  const page = [
+    decl('color', '#1e1b19'),
+    decl('backgroundColor', 'rgba(30,27,25,.12)'),
+    decl('borderColor', 'rgba(30,27,25,.075)'),
+  ]
+  const exact = buildVocabulary(page, root, {
+    color: 0,
+    length: 0,
+    duration: 0,
+  })
+  expect(exact.alphas).toEqual([7.5, 12])
+  const name = nameIn(exact)
+  expect(name('backgroundColor', 'rgba(30,27,25,.12)')).toBe('bgColor=ink/12')
+  expect(buildVocabulary(page, root).alphas).toEqual([10])
+})
+
 test('a length no step is near becomes a brand step at the default tolerance', () => {
   const v = buildVocabulary([decl('gap', '52px'), decl('gap', '14px')], root)
   expect(v.steps).toEqual([13])
@@ -241,6 +259,27 @@ test('exact: values a rounding would merge keep their own names', () => {
     { color: 0, length: 0, duration: 0 },
   )
   expect(v.radii).toEqual({ r2: '2px', 'r2.5': '2.5px' })
+})
+
+test('exact: 50% and 999px keep their own radii; only the full value is full', () => {
+  const page = [
+    decl('borderRadius', '50%'),
+    decl('borderRadius', '999px'),
+    decl('borderRadius', '9999px'),
+    decl('borderRadius', '12px 50% 0 0'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.radii).toEqual({ r12: '12px', r999: '999px', 'r50%': '50%' })
+  const name = nameIn(v)
+  expect(name('borderRadius', '50%')).toBe('radius=r50%')
+  expect(name('borderRadius', '999px')).toBe('radius=r999')
+  expect(name('borderRadius', '9999px')).toBe('radius=full')
+  expect(name('borderRadius', '12px 50% 0 0')).toBe(
+    'radiusTopLeft + radiusTopRight + radiusBottomRight + radiusBottomLeft=r12 r50% none none',
+  )
+  expect(nameIn(buildVocabulary(page, root))('borderRadius', '50%')).toBe(
+    'radius=full',
+  )
 })
 
 test('paint keywords are tokens; gradients and images are named brand backgrounds', () => {
@@ -412,6 +451,77 @@ test('lengths no step can say become brand sizes; size props take intrinsic keyw
     'inset=30px 0 18px',
     'paddingTop + paddingBottom=3 50%',
   ])
+})
+
+test("an em length stays em: it scales with the element's font, not the root", () => {
+  // `32em` under an 18px font is 576px; read at the root's 16px it became 512.
+  const page = [
+    decl('maxWidth', '32em'),
+    decl('paddingBottom', '.22em'),
+    decl('marginBottom', '1.5em'),
+    decl('paddingTop', '1rem'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(v.sizes).toEqual(['.22em', '1.5em', '32em'])
+  const roles = rolesByRule(page, v)
+  expect(
+    page.map((u) => {
+      const o = classify(u, v, roles)
+      return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+    }),
+  ).toEqual([
+    'maxWidth=32em',
+    'paddingBottom=.22em',
+    'marginBottom=1.5em',
+    'paddingTop=4',
+  ])
+})
+
+test('an em font size is a type role as written, ordered as if at the root', () => {
+  const page = [decl('fontSize', '.42em', 1), decl('fontSize', '2rem', 2)]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(Object.values(v.type).map((role) => role.fontSize)).toEqual([
+    '2rem',
+    '.42em',
+  ])
+  const roles = rolesByRule(page, v)
+  const o = classify(page[0]!, v, roles)
+  expect(o.kind === 'token' && `${o.prop}=${o.token}`).toBe('typeRole=type-2')
+})
+
+test('font: inherit under a size keeps inheriting the family, weight and line height', () => {
+  // A button's own font is the UA's; `font: inherit` resets every longhand
+  // to the parent's, and the rule's size then overrides just the size.
+  const page = [
+    decl('font', 'inherit', 1),
+    decl('fontSize', '14px', 1),
+    decl('font', 'inherit', 2),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(Object.values(v.type)).toEqual([{ font: 'inherit', fontSize: '14px' }])
+  expect(Object.keys(Object.values(v.type)[0]!)[0]).toBe('font')
+  const roles = rolesByRule(page, v)
+  expect(
+    page.map((u) => {
+      const o = classify(u, v, roles)
+      return o.kind === 'token' ? `${o.prop}=${o.token}` : `raw: ${o.reason}`
+    }),
+  ).toEqual(['typeRole=type-1', 'typeRole=type-1', 'typeRole=inherit'])
+})
+
+test('a font shorthand after font: inherit on one element sets every longhand again', () => {
+  // `button { font: inherit }` then `.x button { font: 500 14.5px/1 Inter }`:
+  // the later shorthand resets the weight too, so the composed role keeps no
+  // `font: inherit` that would override the weight the part writes.
+  const uses = [
+    decl('font', 'inherit', 1),
+    decl('font', '500 14.5px/1 Inter, sans-serif', 2),
+  ]
+  expect(composedType(uses)).toEqual({
+    fontSize: '14.5px',
+    lineHeight: '1',
+    fontFamily: 'Inter, sans-serif',
+  })
 })
 
 test('a value a script drives extends its site token; a staggered transition is a brand transition', () => {
@@ -597,4 +707,72 @@ test('an animation delay or duration the page writes is a literal value of the d
     'duration=2.4s',
   ])
   expect(declaredProperties(page, v, rolesByRule(page, v))).toEqual({})
+})
+
+test('a shadow that reads a runtime variable is a shadow token of its own, as written', () => {
+  const ring =
+    '0 0 0 1px rgba(30,27,25,.14) inset, 0 0 0 4px var(--paper), 0 0 0 5px transparent'
+  const runtime: Use[] = [
+    decl('boxShadow', '0 10px 30px -10px rgba(0,0,0,.3)'),
+    { ...decl('boxShadow', ring), runtime: ['--paper'] },
+    { ...decl('boxShadow', ring), runtime: ['--paper'] },
+  ]
+  const own = buildVocabulary(runtime, new Map())
+  expect(Object.values(own.shadows)).toEqual([
+    '0 10px 30px -10px rgba(0,0,0,.3)',
+    ring,
+  ])
+  const roles = rolesByRule(runtime, own)
+  expect(runtime.map((use) => classify(use, own, roles))).toEqual([
+    { kind: 'token', prop: 'elevation', token: 'shadow-1' },
+    { kind: 'token', prop: 'elevation', token: 'shadow-2' },
+    { kind: 'token', prop: 'elevation', token: 'shadow-2' },
+  ])
+})
+
+test('an exact import keeps shadows whose alphas differ apart', () => {
+  const page = [
+    decl('boxShadow', 'inset 0 0 0 1px rgba(30,27,25,.16)'),
+    decl('boxShadow', 'inset 0 0 0 1px rgba(30,27,25,.16)'),
+    decl('boxShadow', 'inset 0 0 0 1px rgba(30,27,25,.12)'),
+  ]
+  const v = buildVocabulary(page, root, { color: 0, length: 0, duration: 0 })
+  expect(Object.values(v.shadows)).toEqual([
+    'inset 0 0 0 1px rgba(30,27,25,.16)',
+    'inset 0 0 0 1px rgba(30,27,25,.12)',
+  ])
+  const name = nameIn(v)
+  expect(name('boxShadow', 'inset 0 0 0 1px rgba(30,27,25,.12)')).toBe(
+    'elevation=shadow-2',
+  )
+})
+
+test('a clamp that scales with its box is never the fluid token that scales with the viewport, whatever its ends', () => {
+  const box = decl('width', 'clamp(260px, 30%, 420px)')
+  const uses = [decl('gap', 'clamp(260px, 30vw, 420px)'), box]
+  for (const tolerance of [undefined, { color: 0, length: 0, duration: 0 }]) {
+    const vocab = buildVocabulary(uses, new Map(), tolerance)
+    expect(Object.values(vocab.fluid).sort()).toEqual([
+      'clamp(260px, 30%, 420px)',
+      'clamp(260px, 30vw, 420px)',
+    ])
+    const outcome = classify(box, vocab, new Map())
+    expect(outcome.kind).toBe('token')
+    expect(vocab.fluid[(outcome as { token: string }).token]).toBe(
+      'clamp(260px, 30%, 420px)',
+    )
+  }
+})
+
+test('an exact import keeps two clamps apart when their preferred values differ', () => {
+  const uses = [
+    decl('gap', 'clamp(16px, 1rem + 2vw, 40px)'),
+    decl('gap', 'clamp(16px, 0.5rem + 3vw, 40px)'),
+  ]
+  const exact = buildVocabulary(uses, new Map(), {
+    color: 0,
+    length: 0,
+    duration: 0,
+  })
+  expect(Object.keys(exact.fluid)).toHaveLength(2)
 })

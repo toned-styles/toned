@@ -7,7 +7,7 @@ import { describe, expect, test } from 'vitest'
 
 import { buildStyles } from '../build/index.ts'
 import { createWebRenderer } from '../server/index.ts'
-import { reducedMotionFrame } from './animations.ts'
+import { frameCss, reducedMotionFrame } from './animations.ts'
 import { defineAnimations, defineSystem } from './index.ts'
 
 const motion = defineAnimations(
@@ -291,6 +291,19 @@ describe('composition in a part', () => {
     )
   })
 
+  test("animation: 'none' resets every longhand, as CSS's animation: none does", () => {
+    const { Root } = web.resolve(
+      ui.stylesheet({
+        Root: { animation: 'pulse', ':open': { animation: 'none' } },
+      }),
+    )
+    const under = (field: string) =>
+      Root.style?.[`--anim-toned-rule-1-${field}`]
+    expect(under('animationDuration')).toBe('var(--anim-toned_open) 0s')
+    expect(under('animationIterationCount')).toBe('var(--anim-toned_open) 1')
+    expect(under('animationPlayState')).toBe('var(--anim-toned_open) running')
+  })
+
   test('a reducedMotion override needs its animation beside it', () => {
     expect(() =>
       ui.stylesheet({
@@ -395,6 +408,22 @@ describe('scroll timelines', () => {
         } as never,
       }),
     ).toThrow("Toned: animation 'drift' has a range but no timeline")
+  })
+})
+
+describe('a frame that sets transform with an individual transform', () => {
+  test('keeps translate, rotate and scale in an env() fallback, which the minifier does not fold into transform', () => {
+    expect(
+      frameCss({ transform: 'rotate(1deg)', translateY: 8, scale: 2 }),
+    ).toBe(
+      'transform:rotate(1deg);translate:env(toned-apart, 0px 8px);scale:env(toned-apart, 2);',
+    )
+  })
+
+  test('a frame without transform writes them as they are', () => {
+    expect(frameCss({ translateY: 8, rotate: 10 })).toBe(
+      'translate:0px 8px;rotate:10deg;',
+    )
   })
 })
 

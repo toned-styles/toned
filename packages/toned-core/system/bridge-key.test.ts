@@ -42,14 +42,19 @@ describe('$bridge', () => {
       Root: { $bridge: { scrollbar: { display: 'none' } } },
     })
     const { css, manifest } = buildStyles(ui, { sheets: [sheet] })
-    expect(createWebRenderer(ui, { manifest }).resolve(sheet).Root).toEqual(
+    const root = createWebRenderer(ui, { manifest }).resolve(sheet).Root
+    expect(root).toEqual(
       expect.objectContaining({
         style: { '--toned-b-scrollbar-display': 'none' },
       }),
     )
-    // The bridge's own rule reads the same, unrenamed, name.
+    // The part carries the bridge's marker, and the bridge's own rule reads
+    // the same, unrenamed, name on that marker only.
+    expect(root.className!.split(' ')).toContain(
+      'bridged--toned-b-scrollbar-display',
+    )
     expect(css).toContain(
-      '._::-webkit-scrollbar {display: var(--toned-b-scrollbar-display, revert-layer);',
+      '.bridged--toned-b-scrollbar-display::-webkit-scrollbar {display: var(--toned-b-scrollbar-display, revert-layer);',
     )
     expect(css).not.toContain('--bridged-toned-b-')
   })
