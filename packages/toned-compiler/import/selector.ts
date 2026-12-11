@@ -315,6 +315,17 @@ export type BuiltPlaces = {
   fragments: Placed[]
   /** Classes a script writes on elements it does not build here: any built element may carry them. */
   anyClasses: Set<string>
+  /**
+   * Classes a script writes only on elements it selects, with the selectors:
+   * a built element carries one only if it can be what a selector selects.
+   */
+  selectedClasses: Map<string, Set<string>>
+  /**
+   * Tags of elements a script makes with `createElement` or a constructor,
+   * puts in the page and gives no class: no markup holds them, so the import
+   * cannot write a class into them.
+   */
+  bareTags: Set<string>
 }
 
 /** What the page's scripts change at runtime, read from the scripts. */
@@ -334,6 +345,8 @@ export interface Dynamic {
    * starts in that state, and a rule naming only the class matches it.
    */
   markupStates?: ReadonlySet<string>
+  /** Some script writes CSS animation text, so what it builds may play one. */
+  animatesBuilt?: boolean
 }
 
 export interface ContextPlan {
@@ -355,6 +368,8 @@ export interface ContextPlan {
    * sibling's state keeps the nearest: the parent holding both is the one.
    */
   providers?: 'any'
+  /** The values a valued context takes: `@within name=value` reads one. */
+  values?: string[]
 }
 
 /** A sibling state the markup must confirm: each `child`'s parent holds one
@@ -478,7 +493,8 @@ export function planSelector(
   dynamic: Dynamic,
   options: {
     /**
-     * The rule sets only what an animation reads (`animation-play-state`),
+     * The rule sets only what an animation reads (`animation-play-state`,
+     * or `animation: none`),
      * which does nothing on an element with no animation. A universal
      * subject under a named ancestor then stands for the descendants that
      * animate, which the markup and the stylesheet name.
@@ -696,18 +712,22 @@ export function planSelector(
     if (
       state &&
       !statics.length &&
-      matchParts.length &&
+      (matchParts.length || (index === 0 && state.kind === 'class')) &&
       !(state.kind === 'class' && dynamic.documentClasses.has(state.name))
     ) {
-      // An ancestor known only by its state (`.dots [aria-current] i`): the
-      // elements at its position that hold a reader provide the context.
+      // An ancestor known only by its state (`.dots [aria-current] i`, or a
+      // leading `.open .plus` a script sets on some element): the elements at
+      // its position that hold a reader provide the context. Only a state the
+      // scripts set on the document makes it the document's.
       const alias = ancestorAlias(state)
       if (typeof alias === 'object') return fail(alias.reason)
-      const before = compounds[index - 1]!.simples.filter(
+      const before = (compounds[index - 1]?.simples ?? []).filter(
         (s) => s.kind === 'class' || s.kind === 'id' || s.kind === 'type',
       )
       const context = stateName(
-        `${before.length ? primaryName(before) : 'item'}-${state.name}`,
+        index === 0
+          ? state.name
+          : `${before.length ? primaryName(before) : 'item'}-${state.name}`,
       )
       matchParts.push({ combinator: compound.combinator, text: '*' })
       plan.contexts[context] = {

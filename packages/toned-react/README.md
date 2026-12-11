@@ -531,6 +531,31 @@ applications must additionally provide their actual native renderer adapter and
 primitive resolver. The historical `react-web` and `react-native` entry points
 compose these same hosts with legacy configuration for existing applications.
 
+## Parts a script builds
+
+A script that writes markup (`track.innerHTML = '<span class="fill">'`) bypasses React, so the elements it builds cannot
+carry a part's class by themselves. `<BuiltParts>` makes the server publish those classes: it renders a
+`<script type="application/json" data-toned-built>` that maps each name the script writes to its part's compiled class.
+
+```tsx
+<BuiltParts sheet={barStyles} parts={{ fill: 'Fill', ext: 'Ext' }} />
+```
+
+```js
+const built = Object.assign(
+  {},
+  ...[...document.querySelectorAll('script[data-toned-built]')].map((s) =>
+    JSON.parse(s.textContent),
+  ),
+)
+track.innerHTML = `<span class="${built.fill}"></span>`
+```
+
+No toned code runs in the browser. The renderer must be bound to the manifest of a subset build that holds the sheet, so
+each part is a class: a part that would render an inline style throws. An ancestor's state or kind still reaches the
+built element through `@within`, because a context sets inherited properties on its provider. `toned import` writes both
+halves for a page it imports.
+
 ## Server Components
 
 `useStyles` and `createElements` also work in React Server Components. Under

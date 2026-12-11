@@ -142,6 +142,65 @@ export const UNUSED =
 export const SCRIPT_BUILT =
   'matches no element in the markup; a script builds it'
 
+/**
+ * A bare rule for a class no markup carries, which the page uses elsewhere
+ * only as a state of some part (`.card.sw`). The script adds the class to that
+ * part, so the bare rule reaches it by its name alone: a clash with a rule
+ * written for something else (`.sw`, a switch nothing draws). The sheet leaves
+ * it out and the report lists it, as it does an unused rule.
+ */
+const STATE_CLASH = (state: string, owners: Iterable<string>) =>
+  `no markup carries .${state}; a script adds it only as the state of ${[
+    ...owners,
+  ]
+    .map((owner) => `.${owner}`)
+    .join(', ')}, which this rule does not name: a name clash, left out`
+
+/** Whether the sheet leaves a rule with this reason out. */
+export const leftOut = (reason: string | undefined) =>
+  reason === UNUSED || (reason ?? '').endsWith(' a name clash, left out')
+
+/** Whether markup a script builds carries a class. */
+const buildsClass = (dynamic: Dynamic, name: string) =>
+  !dynamic.placed ||
+  dynamic.placed.fragments.some((place) =>
+    fragmentElements(place.html).some((element) =>
+      classes(element).includes(name),
+    ),
+  )
+
+/**
+ * The state classes no markup carries that some selector puts beside a class
+ * of the page's own, with those classes: `.card.sw` gives `sw` → `{card}`.
+ */
+function stateOwners(
+  rules: readonly SourceRule[],
+  dynamic: Dynamic,
+): Map<string, Set<string>> {
+  const owners = new Map<string, Set<string>>()
+  const scripted = (name: string) =>
+    dynamic.stateClasses.has(name) && !dynamic.markupStates?.has(name)
+  for (const rule of rules) {
+    if (rule.kind !== 'style') continue
+    for (const written of parseSelectorList(rule.selector))
+      for (const selector of expandIs(written))
+        for (const compound of selector.compounds) {
+          const names = compound.simples
+            .filter((simple) => simple.kind === 'class')
+            .map((simple) => simple.name)
+          const own = names.filter((name) => !scripted(name))
+          if (!own.length) continue
+          for (const name of names)
+            if (scripted(name)) {
+              const set = owners.get(name) ?? new Set<string>()
+              for (const owner of own) set.add(owner)
+              owners.set(name, set)
+            }
+        }
+  }
+  return owners
+}
+
 const GLOBAL_REASON: Record<string, string> = {
   keyframes: '@keyframes that no imported animation runs',
   'font-face': '@font-face is global CSS; a brand declares fonts',
@@ -207,8 +266,11 @@ export function scriptBuildsSubject(
     })
 }
 
-/** More containers than this and a fragment is checked as if it could go anywhere. */
-const PLACED_CONTAINERS = 64
+/**
+ * More elements than this, a fragment's own times its containers, and the
+ * fragment is checked as if it could go anywhere.
+ */
+const PLACED_ELEMENTS = 4096
 
 type Fragment = { elements: HtmlElement[]; anchored: boolean }
 
@@ -234,18 +296,64 @@ const fragmentElements = (html: string, parent?: HtmlElement) => {
 }
 
 /** Whether a selector names a class a script may add at runtime. */
-const namesAddedClass = (
-  selectors: string | undefined,
-  anyClasses: ReadonlySet<string>,
-) =>
+const namesAddedClass = (selectors: string | undefined, added: Added) =>
   !!selectors &&
   parseSelectorList(selectors).some((selector) =>
     selector.compounds.some((compound) =>
       compound.simples.some(
-        (simple) => simple.kind === 'class' && anyClasses.has(simple.name),
+        (simple) => simple.kind === 'class' && added.page.has(simple.name),
       ),
     ),
   )
+
+/**
+ * The classes a script may add at runtime: to the page's elements, and to
+ * the elements it builds (`id` -1).
+ */
+type Added = { page: ReadonlySet<string>; built: ReadonlySet<string> }
+
+const addedOf = new WeakMap<BuiltPlaces, Added>()
+
+/**
+ * The classes a script may add. One it adds only to elements it selects
+ * reaches a built element only if some built element can be what a selector
+ * selects; one written any other way, or a state, may reach any.
+ */
+function addedClasses(places: BuiltPlaces, dynamic: Dynamic): Added {
+  const known = addedOf.get(places)
+  if (known) return known
+  const page = new Set([
+    ...places.anyClasses,
+    ...dynamic.stateClasses,
+    ...places.selectedClasses.keys(),
+  ])
+  const built = new Set([
+    ...places.anyClasses,
+    ...[...dynamic.stateClasses].filter(
+      (name) => !places.selectedClasses.has(name),
+    ),
+  ])
+  const elements = places.fragments.flatMap((place) =>
+    fragmentElements(place.html),
+  )
+  const any = { page, built }
+  for (const [name, selectors] of places.selectedClasses) {
+    if (built.has(name)) continue
+    const subjects = [...selectors].flatMap((selector) =>
+      parseSelectorList(selector)
+        .flatMap(expandIs)
+        .flatMap((complex) => complex.compounds.at(-1) ?? []),
+    )
+    if (
+      subjects.some((subject) =>
+        elements.some((element) => mayMatch(element, subject, any)),
+      )
+    )
+      built.add(name)
+  }
+  addedOf.set(places, any)
+  return any
+}
 
 const fragmentsOf = new WeakMap<BuiltPlaces, Fragment[]>()
 
@@ -259,7 +367,7 @@ const fragmentsOf = new WeakMap<BuiltPlaces, Fragment[]>()
 function placedFragments(
   places: BuiltPlaces,
   root: HtmlElement,
-  anyClasses: ReadonlySet<string>,
+  anyClasses: Added,
 ): Fragment[] {
   const known = fragmentsOf.get(places)
   if (known) return known
@@ -269,11 +377,19 @@ function placedFragments(
   const fragments = places.fragments.map((place): Fragment => {
     const matches = place.into ? compileMatcher(place.into) : undefined
     const containers = matches
-      ? page
-          .filter(matches)
-          .flatMap((element) =>
-            place.beside ? (element.parent ? [element.parent] : []) : [element],
-          )
+      ? [
+          ...new Set(
+            page
+              .filter(matches)
+              .flatMap((element) =>
+                place.beside
+                  ? element.parent
+                    ? [element.parent]
+                    : []
+                  : [element],
+              ),
+          ),
+        ]
       : []
     if (
       matches &&
@@ -281,11 +397,9 @@ function placedFragments(
       !namesAddedClass(place.into, anyClasses)
     )
       return { elements: [], anchored: true }
-    if (!containers.length || containers.length > PLACED_CONTAINERS)
-      return {
-        elements: fragmentElements(place.html).filter(styled),
-        anchored: false,
-      }
+    const own = fragmentElements(place.html).filter(styled)
+    if (!containers.length || own.length * containers.length > PLACED_ELEMENTS)
+      return { elements: own, anchored: false }
     return {
       elements: containers
         .flatMap((container) => fragmentElements(place.html, container))
@@ -298,19 +412,206 @@ function placedFragments(
 }
 
 /**
+ * The elements a script builds where the import knows their place, each a
+ * child of the page element the script puts it in.
+ */
+export function anchoredBuilt(
+  dynamic: Dynamic,
+  root: HtmlElement,
+): HtmlElement[] {
+  const places = dynamic.placed
+  if (!places) return []
+  const anyClasses = addedClasses(places, dynamic)
+  return placedFragments(places, root, anyClasses).flatMap((fragment) =>
+    fragment.anchored ? fragment.elements : [],
+  )
+}
+
+/**
+ * The `<tag>` of each element without a class a script builds where the
+ * import cannot follow: a part for its tag would reach it too.
+ */
+export function looseBuiltTags(
+  dynamic: Dynamic,
+  root: HtmlElement,
+): Set<string> {
+  const places = dynamic.placed
+  if (!places) return new Set()
+  const anyClasses = addedClasses(places, dynamic)
+  return new Set(
+    placedFragments(places, root, anyClasses).flatMap((fragment) =>
+      fragment.anchored
+        ? []
+        : fragment.elements
+            .filter((element) => !attr(element, 'class'))
+            .map((element) => `<${element.tag}>`),
+    ),
+  )
+}
+
+/** A built element that is a part: its class value, and the copy it is. */
+export interface BuiltCopy {
+  /** The whole class value the script writes, which names its part. */
+  key: string
+  /** The context value that sets this copy apart, if any. */
+  value?: string
+  /** The rules (`rule/selector`) every copy of the key matches. */
+  base: ReadonlySet<string>
+}
+
+export interface BuiltPlan {
+  copies: Map<HtmlElement, BuiltCopy>
+  /** The `built-<key>=<value>` contexts each page element provides. */
+  providers: Map<HtmlElement, string[]>
+  /** Each key's context values. */
+  values: Map<string, string[]>
+}
+
+/** The page element a built element sits in. */
+const containerOf = (element: HtmlElement) => {
+  let up = element.parent
+  while (up && up.id === -1) up = up.parent
+  return up
+}
+
+/**
+ * What a built part reads from one selector of a rule: the rule and the
+ * selector's toned form. Copies a list matches through different selectors
+ * (`img, video`) read the rule alike.
+ */
+const appliedEntry = (rule: PlannedRule, index: number) => {
+  const { plan, specificity } = rule.applied[index]!
+  return `${rule.rule.id}/${JSON.stringify([
+    plan.within,
+    plan.conditions,
+    plan.pseudoElement,
+    plan.pseudoState,
+    specificity,
+  ])}`
+}
+
+/** The context a key's copies read: `built-<key>`. */
+export const builtContext = (key: string) =>
+  `built-${key.replace(/[^\w-]+/g, '-')}`
+
+/**
+ * How the copies of each built part differ. Copies that match the same rules
+ * share the part as they are; a copy that matches more reads those rules
+ * under a context the page element holding it provides. A key is refused
+ * (returned in `refused`) when a copy's place would provide another copy's
+ * value too, or when it sits in no element of the markup's sections.
+ */
+export function planBuilt(
+  planned: PlannedRule[],
+  parted: ReadonlyMap<HtmlElement, string>,
+  markup: ReadonlySet<HtmlElement>,
+): { plan: BuiltPlan; refused: Set<string> } {
+  const applied = new Map<HtmlElement, string[]>()
+  for (const rule of planned) {
+    if (rule.reason) continue
+    rule.applied.forEach((entry, index) => {
+      for (const element of entry.elements)
+        if (parted.has(element))
+          applied.set(element, [
+            ...(applied.get(element) ?? []),
+            appliedEntry(rule, index),
+          ])
+    })
+  }
+  const byKey = new Map<string, HtmlElement[]>()
+  for (const [element, key] of parted)
+    byKey.set(key, [...(byKey.get(key) ?? []), element])
+  const plan: BuiltPlan = {
+    copies: new Map(),
+    providers: new Map(),
+    values: new Map(),
+  }
+  const refused = new Set<string>()
+  for (const [key, copies] of byKey) {
+    // An element no rule styles needs no part: its class stays as written.
+    if (!copies.some((copy) => applied.has(copy))) {
+      refused.add(key)
+      continue
+    }
+    const base = new Set(applied.get(copies[0]!) ?? [])
+    for (const copy of copies.slice(1)) {
+      const own = new Set(applied.get(copy) ?? [])
+      for (const entry of base) if (!own.has(entry)) base.delete(entry)
+    }
+    const valueOf = new Map<string, string>()
+    const copyValue = new Map<HtmlElement, string | undefined>()
+    for (const copy of copies) {
+      const extra = (applied.get(copy) ?? [])
+        .filter((entry) => !base.has(entry))
+        .join(' ')
+      if (!extra) {
+        copyValue.set(copy, undefined)
+        continue
+      }
+      if (!valueOf.has(extra)) valueOf.set(extra, `v${valueOf.size + 1}`)
+      copyValue.set(copy, valueOf.get(extra))
+    }
+    const containers = new Map<HtmlElement, string | undefined>()
+    let ok = true
+    for (const copy of copies) {
+      const container = containerOf(copy)
+      if (!container || !markup.has(container)) {
+        ok = false
+        break
+      }
+      const value = copyValue.get(copy)
+      if (containers.has(container) && containers.get(container) !== value) {
+        ok = false
+        break
+      }
+      containers.set(container, value)
+    }
+    // A copy reads every value an element around it provides.
+    if (ok && valueOf.size)
+      for (const copy of copies) {
+        const own = copyValue.get(copy)
+        for (const [container, value] of containers)
+          if (
+            value !== undefined &&
+            value !== own &&
+            (container === containerOf(copy) || holds(container, copy))
+          )
+            ok = false
+      }
+    if (!ok) {
+      refused.add(key)
+      continue
+    }
+    for (const copy of copies)
+      plan.copies.set(copy, { key, value: copyValue.get(copy), base })
+    if (!valueOf.size) continue
+    plan.values.set(key, [...valueOf.values()])
+    for (const [container, value] of containers)
+      if (value !== undefined)
+        plan.providers.set(container, [
+          ...(plan.providers.get(container) ?? []),
+          `${builtContext(key)}=${value}`,
+        ])
+  }
+  return { plan, refused }
+}
+
+/**
  * Whether a compound can match an element whatever happens at runtime: only
  * its tag, id and the classes no script writes decide.
  */
 const mayMatch = (
   element: HtmlElement,
   compound: Compound,
-  anyClasses: ReadonlySet<string>,
+  anyClasses: Added,
 ) =>
   compound.simples.every((simple) =>
     simple.kind === 'type'
       ? element.tag === simple.name.toLowerCase()
       : simple.kind === 'class'
-        ? anyClasses.has(simple.name) || classes(element).includes(simple.name)
+        ? (element.id === -1 ? anyClasses.built : anyClasses.page).has(
+            simple.name,
+          ) || classes(element).includes(simple.name)
         : simple.kind === 'id'
           ? attr(element, 'id') === simple.name
           : true,
@@ -320,11 +621,28 @@ const mayMatchFrom = (
   element: HtmlElement,
   compounds: Compound[],
   index: number,
-  anyClasses: ReadonlySet<string>,
+  anyClasses: Added,
 ): boolean => {
   if (!mayMatch(element, compounds[index]!, anyClasses)) return false
+  return mayMatchAbove(element, compounds, index, anyClasses)
+}
+
+/**
+ * Whether what comes before `compounds[index]` can hold for `element`. A
+ * sibling compound is any element of the same parent, so it is passed over
+ * and what comes before it is checked from the shared parent.
+ */
+const mayMatchAbove = (
+  element: HtmlElement,
+  compounds: Compound[],
+  index: number,
+  anyClasses: Added,
+): boolean => {
   if (index === 0) return true
-  if (compounds[index]!.combinator === '>')
+  const combinator = compounds[index]!.combinator
+  if (combinator === '+' || combinator === '~')
+    return mayMatchAbove(element, compounds, index - 1, anyClasses)
+  if (combinator === '>')
     return (
       !!element.parent &&
       mayMatchFrom(element.parent, compounds, index - 1, anyClasses)
@@ -336,51 +654,111 @@ const mayMatchFrom = (
 
 /**
  * Whether an element a script builds can be the subject of a selector in a
- * list, where the script puts it. Markup the import cannot place, and a
- * selector with a sibling combinator, is checked by the subject alone, as
- * {@link scriptBuildsSubject} does, but against each built element's own tag
- * and classes.
+ * list, where the script puts it. Markup the import cannot place is checked
+ * by the subject alone, as {@link scriptBuildsSubject} does, but against each
+ * built element's own tag and classes. A sibling in the selector may be any
+ * element of the same parent.
  */
 export function builtCanMatch(
   selectors: string,
   dynamic: Dynamic,
   root: HtmlElement,
+  /** Built elements that are parts: their rules are theirs, not the layer's. */
+  parted: ReadonlySet<HtmlElement> = new Set(),
+  /**
+   * The page's rules, when the rule only pauses or plays animations: then a
+   * built element counts only if a rule or a script may animate it.
+   */
+  animatedBy?: readonly SourceRule[],
+  /** Whether the rule sets `display`, and so may show an element the browser hides. */
+  shows = true,
 ): boolean {
   const places = dynamic.placed
   if (!places) return scriptBuildsSubject(selectors, dynamic.built)
-  const anyClasses = new Set([...places.anyClasses, ...dynamic.stateClasses])
+  const anyClasses = addedClasses(places, dynamic)
   const fragments = placedFragments(places, root, anyClasses)
-  return parseSelectorList(selectors)
-    .flatMap(expandIs)
-    .some((selector) => {
-      const compounds = selector.compounds
-      const subject = compounds.at(-1)
-      if (!subject) return false
-      const named = subject.simples.some(
-        (simple) => simple.kind === 'type' || simple.kind === 'class',
-      )
-      if (!named && compounds.length === 1) return false
-      const siblings = compounds.some(
-        (compound) =>
-          compound.combinator === '+' || compound.combinator === '~',
-      )
-      return fragments.some((fragment) =>
-        fragment.elements.some((element) =>
-          fragment.anchored && !siblings
-            ? mayMatchFrom(element, compounds, compounds.length - 1, anyClasses)
-            : mayMatch(element, subject, anyClasses),
-        ),
-      )
-    })
+  const matching = (text: string, element: HtmlElement, anchored: boolean) =>
+    parseSelectorList(text)
+      .flatMap(expandIs)
+      .some((selector) => {
+        const compounds = selector.compounds
+        const subject = compounds.at(-1)
+        if (!subject) return false
+        const named = subject.simples.some(
+          (simple) => simple.kind === 'type' || simple.kind === 'class',
+        )
+        if (!named && compounds.length === 1) return false
+        return anchored
+          ? mayMatchFrom(element, compounds, compounds.length - 1, anyClasses)
+          : mayMatch(element, subject, anyClasses)
+      })
+  const animations = animatedBy?.filter(
+    (rule) =>
+      rule.kind === 'style' &&
+      rule.declarations.some(
+        (declaration) =>
+          (declaration.property === 'animation' ||
+            declaration.property === 'animation-name') &&
+          declaration.value.trim() !== 'none',
+      ),
+  )
+  const mayAnimate = (element: HtmlElement, anchored: boolean) =>
+    !animations ||
+    dynamic.animatesBuilt ||
+    animations.some((rule) => matching(rule.selector, element, anchored))
+  return fragments.some((fragment) =>
+    fragment.elements.some(
+      (element) =>
+        !parted.has(element) &&
+        (shows || !UNRENDERED.has(element.tag)) &&
+        matching(selectors, element, fragment.anchored) &&
+        mayAnimate(element, fragment.anchored),
+    ),
+  )
 }
 
-/** Plan every rule against the elements in the sections. */
+/**
+ * Tags the browser renders no box for: its own sheet hides them
+ * (`display: none`), and `<source>` and `<track>` belong in a media element,
+ * whose children it does not render. A rule reaches one only by setting
+ * `display`.
+ */
+export const setsDisplay = (rule: SourceRule) =>
+  rule.kind !== 'style' ||
+  rule.declarations.some((declaration) => declaration.property === 'display')
+
+const UNRENDERED = new Set([
+  'area',
+  'base',
+  'datalist',
+  'head',
+  'link',
+  'meta',
+  'noembed',
+  'noframes',
+  'param',
+  'rp',
+  'source',
+  'template',
+  'title',
+  'track',
+])
+
+/**
+ * Plan every rule against the elements in the sections. With the page's
+ * `root`, a rule that matches no markup element counts as built only when an
+ * element a script builds can match it where the script puts it.
+ */
 export function planRules(
   rules: SourceRule[],
   dynamic: Dynamic,
   scope: HtmlElement[],
+  root?: HtmlElement,
+  parted?: ReadonlySet<HtmlElement>,
 ): PlannedRule[] {
   let animated: Map<HtmlElement, Set<string>> | undefined
+  const covered = documentStopCovers(rules)
+  const owners = stateOwners(rules, dynamic)
   return rules.map((rule) => {
     const planned: PlannedRule = {
       rule,
@@ -401,14 +779,23 @@ export function planRules(
     }
     planned.media = media.keys
     planned.addedMedia = media.added
-    const animatedOnly = rule.declarations.every(
-      (declaration) => declaration.property === 'animation-play-state',
-    )
+    // A stop the page's own `*` stop already makes is the document's
+    // reducedMotion (see index.ts), not a style of each part.
+    const animatedOnly =
+      rule.declarations.every(readsOnlyAnimations) &&
+      !(rule.declarations.every(stopsAnimation) && covered(rule))
     for (const written of parseSelectorList(rule.selector))
       for (const selector of expandIs(written)) {
         const plan = planSelector(selector, dynamic, { animatedOnly })
         if (plan.structural) {
-          planned.reason = plan.structural
+          const state = /^no markup carries \.([\w-]+);/.exec(
+            plan.structural,
+          )?.[1]
+          const clash =
+            state && !buildsClass(dynamic, state)
+              ? owners.get(state)
+              : undefined
+          planned.reason = clash ? STATE_CLASH(state!, clash) : plan.structural
           planned.applied = []
           return planned
         }
@@ -436,11 +823,74 @@ export function planRules(
         })
       }
     if (planned.applied.every((applied) => !applied.elements.size))
-      planned.reason = builtByScript(rule.selector, dynamic.built)
+      planned.reason = (
+        root && dynamic.placed
+          ? builtCanMatch(
+              rule.selector,
+              dynamic,
+              root,
+              parted,
+              animatedOnly ? rules : undefined,
+              setsDisplay(rule),
+            )
+          : builtByScript(rule.selector, dynamic.built)
+      )
         ? SCRIPT_BUILT
         : UNUSED
     return planned
   })
+}
+
+/**
+ * Whether a declaration changes only an element's animation: pausing it
+ * (`animation-play-state`) or stopping it (`animation: none`). On an element
+ * nothing animates it does nothing.
+ */
+const readsOnlyAnimations = (declaration: {
+  property: string
+  value: string
+}) =>
+  declaration.property === 'animation-play-state' || stopsAnimation(declaration)
+
+/** `animation: none` or `animation-name: none`. */
+const stopsAnimation = (declaration: { property: string; value: string }) =>
+  (declaration.property === 'animation' ||
+    declaration.property === 'animation-name') &&
+  declaration.value.trim() === 'none'
+
+const REDUCED_MOTION = /prefers-reduced-motion:\s*reduce/
+/** A selector's pseudo-element, `::before` for `:before`, or `''`. */
+const pseudoElementOf = (selector: string) => {
+  const pseudo = /::?(before|after)$/.exec(selector)?.[1]
+  return pseudo ? `::${pseudo}` : ''
+}
+
+/**
+ * Whether the page's own reduced-motion stop on everything (`*`, and
+ * `*::before`, `*::after` for pseudo-elements) already stops what a rule
+ * reaches, for each of its selectors.
+ */
+export function documentStopCovers(
+  rules: readonly SourceRule[],
+): (rule: SourceRule) => boolean {
+  const stopped = new Set<string>()
+  for (const rule of rules)
+    if (
+      rule.kind === 'style' &&
+      rule.atRules.some((at) => REDUCED_MOTION.test(at)) &&
+      rule.declarations.some(stopsAnimation)
+    )
+      for (const written of rule.selector.split(',')) {
+        const selector = written.trim()
+        if (selector.replace(/::?(before|after)$/, '') === '*')
+          stopped.add(pseudoElementOf(selector))
+      }
+  return (rule) =>
+    rule.kind === 'style' &&
+    rule.atRules.some((at) => REDUCED_MOTION.test(at)) &&
+    rule.selector
+      .split(',')
+      .every((selector) => stopped.has(pseudoElementOf(selector.trim())))
 }
 
 /**
@@ -524,6 +974,11 @@ export interface SketchSection {
   >
   /** The axis values each such element's own provider passes. */
   variantOf: Map<HtmlElement, Record<string, string>>
+  /**
+   * Set for the section of the elements scripts build: the part of each
+   * class value a script writes. It renders no markup of its own.
+   */
+  built?: Record<string, string>
 }
 
 /** The declaration behind each value of a folded rules tree. */
@@ -785,17 +1240,52 @@ export function buildSections(
   valueOf: (declaration: SourceDeclaration) => string,
   /** Root variables: substituted where the page reads them, never set. */
   rootDeclarations: ReadonlySet<number> = new Set(),
+  /** The elements scripts build that are parts, and how their copies differ. */
+  built?: BuiltPlan,
 ): StructureResult {
   const overrides = new Map<number, Outcome>()
   const notes: string[] = []
   const sources: Sources = new WeakMap()
   const live = planned.filter((rule) => !rule.reason)
 
-  const sections = page.sections.map((section): SketchSection => {
+  const builtSection =
+    built?.copies.size &&
+    ({
+      name: 'built',
+      element: {
+        type: 'element',
+        id: -1,
+        tag: 'template',
+        attrs: [],
+        children: [],
+        line: 0,
+      },
+      elements: [...built.copies.keys()],
+      built: true,
+    } as const)
+  /**
+   * The contexts the built parts read, with the built elements that read
+   * each: the built section comes first, and a page element around one of
+   * those elements provides the context, though no markup element reads it.
+   */
+  const builtReads = new Map<
+    string,
+    {
+      context: SketchSection['contexts'][string]
+      readers: HtmlElement[]
+      position?: { match: Set<string>; parentOf: Set<string> }
+    }
+  >()
+  const sections = [
+    ...(builtSection ? [builtSection] : []),
+    ...page.sections,
+  ].map((section): SketchSection => {
+    const isBuilt = 'built' in section
     const sketch: SketchSection = {
       name: section.name,
       root: section.element,
-      ...(section.elements && { only: new Set(section.elements) }),
+      ...(section.elements && !isBuilt && { only: new Set(section.elements) }),
+      ...(isBuilt && { built: {} }),
       partOf: new Map(),
       styles: {},
       generated: new Map(),
@@ -820,6 +1310,8 @@ export function buildSections(
         readers: Set<HtmlElement>
       }
     >()
+    /** Built section only: each context's reading elements. */
+    const readersOf = new Map<string, Set<HtmlElement>>()
 
     for (const element of elements) {
       const contributions: Contribution[] = []
@@ -832,6 +1324,11 @@ export function buildSections(
           Object.assign(sketch.states, plan.states)
           for (const [name, context] of Object.entries(plan.contexts)) {
             const known = (sketch.contexts[name] ??= {})
+            if (isBuilt)
+              readersOf.set(
+                name,
+                (readersOf.get(name) ?? new Set()).add(element),
+              )
             if (context.match || context.parentOf) {
               const entry = placed.get(name) ?? {
                 match: new Set(),
@@ -854,8 +1351,15 @@ export function buildSections(
           const pseudo = plan.pseudoElement
             ? `::${plan.pseudoElement.replace(/^:+/, '')}`
             : undefined
+          const copy = built?.copies.get(element)
+          const apart =
+            copy?.value !== undefined &&
+            !copy.base.has(appliedEntry(rule, index))
+              ? [`@within ${builtContext(copy.key)}=${copy.value}`]
+              : []
           const path = [
             ...rule.media,
+            ...apart,
             ...plan.within,
             ...plan.conditions,
             ...(pseudo ? [pseudo] : []),
@@ -886,15 +1390,69 @@ export function buildSections(
       signatureOf.set(element, signature.join(' '))
     }
 
+    // Every copy of a built key is one part: its contributions together.
+    if (isBuilt) {
+      const together = new Map<string, Contribution[]>()
+      for (const element of elements) {
+        const { key } = built!.copies.get(element)!
+        const seen = (together.get(key) ?? []).map(
+          (c) => `${c.declaration.id}|${c.path.join('/')}`,
+        )
+        together.set(key, [
+          ...(together.get(key) ?? []),
+          ...contributionsOf
+            .get(element)!
+            .filter(
+              (c) => !seen.includes(`${c.declaration.id}|${c.path.join('/')}`),
+            ),
+        ])
+      }
+      for (const element of elements) {
+        const { key } = built!.copies.get(element)!
+        contributionsOf.set(element, together.get(key)!)
+        signatureOf.set(element, `built/${key}`)
+      }
+    }
+
     // Context providers carry `$context`, so they need a part.
     const providers = new Map<HtmlElement, string[]>()
-    for (const [name, context] of Object.entries(sketch.contexts)) {
+    for (const [name, context] of Object.entries(sketch.contexts))
+      if (isBuilt && !context.root)
+        builtReads.set(name, {
+          context,
+          readers: [...(readersOf.get(name) ?? [])],
+          position: placed.get(name),
+        })
+    const contexts = [
+      ...Object.entries(sketch.contexts).map(
+        ([name, context]) => [name, context, placed.get(name)] as const,
+      ),
+      ...(isBuilt
+        ? []
+        : [...builtReads]
+            .filter(([name]) => !(name in sketch.contexts))
+            .map(
+              ([name, read]) =>
+                [
+                  name,
+                  read.context,
+                  {
+                    match: read.position?.match ?? new Set<string>(),
+                    parentOf: read.position?.parentOf ?? new Set<string>(),
+                    readers: new Set(read.readers),
+                  },
+                ] as const,
+            )),
+    ]
+    for (const [name, context, position] of contexts) {
       if (context.root) continue
-      const position = placed.get(name)
+      // Read only by built elements: the provider holds one of them.
+      const byBuilt = !isBuilt && !(name in sketch.contexts)
       const byMatch = position && [...position.match].map(compileMatcher)
       const byChild = position && [...position.parentOf].map(compileMatcher)
       const atPosition =
         position &&
+        (position.match.size > 0 || position.parentOf.size > 0) &&
         ((element: HtmlElement) =>
           byMatch!.some((matches) => matches(element)) ||
           element.children.some(
@@ -911,7 +1469,11 @@ export function buildSections(
             !readers.some((reader) => holds(element, reader))
           )
             continue
-        } else if (!classes(element).map(stateName).includes(name)) continue
+        } else if (
+          !classes(element).map(stateName).includes(name) ||
+          (byBuilt && !readers.some((reader) => holds(element, reader)))
+        )
+          continue
         providers.set(element, [...(providers.get(element) ?? []), name])
         signatureOf.set(
           element,
@@ -919,6 +1481,21 @@ export function buildSections(
         )
       }
     }
+
+    // A page element that holds a built copy set apart provides its value.
+    if (built && !isBuilt)
+      for (const element of elements) {
+        const provided = built.providers.get(element)
+        if (!provided) continue
+        providers.set(element, [...(providers.get(element) ?? []), ...provided])
+        signatureOf.set(
+          element,
+          `${signatureOf.get(element)} ${provided.map((name) => `context/${name}`).join(' ')}`.trim(),
+        )
+      }
+    if (isBuilt)
+      for (const [key, values] of built!.values)
+        sketch.contexts[builtContext(key)] = { values, providers: 'any' }
 
     // Elements that set parameters share a part only when two or more would,
     // each axis belongs to one part, and the element provides no context: a
@@ -969,11 +1546,13 @@ export function buildSections(
       let name = nameOf.get(key)
       if (!name) {
         name = unique(
-          section.elements
-            ? pascal(element.tag)
-            : root
-              ? 'Root'
-              : pascal(classes(element)[0] ?? element.tag),
+          isBuilt
+            ? pascal(built!.copies.get(element)!.key)
+            : section.elements
+              ? pascal(element.tag)
+              : root
+                ? 'Root'
+                : pascal(classes(element)[0] ?? element.tag),
         )
         nameOf.set(key, name)
         sketch.styles[name] = {}
@@ -993,6 +1572,7 @@ export function buildSections(
         }
       }
       sketch.partOf.set(element, name)
+      if (sketch.built) sketch.built[built!.copies.get(element)!.key] = name
       const params = paramsOf.get(element)
       if (params) {
         const values: Record<string, string> = {}
@@ -1025,7 +1605,12 @@ export function buildSections(
       const byPseudo = new Map<string, Contribution[]>()
       for (const contribution of contributions) {
         const last = contribution.path.at(-1)
-        if (last && isPseudoKey(last) && /^::(before|after)$/.test(last))
+        if (
+          !isBuilt &&
+          last &&
+          isPseudoKey(last) &&
+          /^::(before|after)$/.test(last)
+        )
           byPseudo.set(last, [...(byPseudo.get(last) ?? []), contribution])
         else keep.push(contribution)
       }

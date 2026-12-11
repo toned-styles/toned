@@ -26,6 +26,8 @@ export type ScriptDynamic = {
   built: Set<string>
   /** The markup it builds, and where it puts it. */
   placed: BuiltPlaces
+  /** Some script writes CSS animation text, so what it builds may play one. */
+  animatesBuilt: boolean
 }
 
 export type Unrewritten = { line: number; reason: string }
@@ -55,8 +57,9 @@ const closing = (code: string, open: number): number => {
   const stack: string[] = []
   for (let i = open; i < code.length; i++) {
     const c = code[i]!
-    if (c === "'" || c === '"' || c === '`') {
-      i = skipString(code, i)
+    const skipped = skipOpaque(code, i)
+    if (skipped >= i) {
+      i = skipped
       continue
     }
     if (pairs[c]) stack.push(pairs[c])
@@ -75,6 +78,26 @@ const skipString = (code: string, start: number): number => {
     else if (code[i] === quote) return i
   }
   return code.length
+}
+
+/**
+ * The index of the last character of the string or comment that starts at
+ * `start`, or `start - 1` when none does. Scanners step over both: a quote in
+ * a comment (`// the ring's metal`) opens no string, and a brace in either
+ * opens no block.
+ */
+const skipOpaque = (code: string, start: number): number => {
+  const c = code[start]
+  if (c === "'" || c === '"' || c === '`') return skipString(code, start)
+  if (c === '/' && code[start + 1] === '/') {
+    const end = code.indexOf('\n', start)
+    return end < 0 ? code.length : end - 1
+  }
+  if (c === '/' && code[start + 1] === '*') {
+    const end = code.indexOf('*/', start + 2)
+    return end < 0 ? code.length : end + 1
+  }
+  return start - 1
 }
 
 /** The start of the member expression that ends just before `end`. */
@@ -120,7 +143,8 @@ const splitArgs = (text: string): string[] => {
   let start = 0
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!
-    if (c === "'" || c === '"' || c === '`') i = skipString(text, i)
+    const skipped = skipOpaque(text, i)
+    if (skipped >= i) i = skipped
     else if (c === '(' || c === '[' || c === '{') depth++
     else if (c === ')' || c === ']' || c === '}') depth--
     else if (c === ',' && depth === 0) {
@@ -131,6 +155,37 @@ const splitArgs = (text: string): string[] => {
   const last = text.slice(start).trim()
   if (last || out.length) out.push(last)
   return out
+}
+
+/**
+ * The values a conditional expression may give, `a ? b : c` as `b` and `c`
+ * (each split again); any other expression as itself.
+ */
+const branchesOf = (text: string): string[] => {
+  let depth = 0
+  let question = -1
+  let nested = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!
+    const skipped = skipOpaque(text, i)
+    if (skipped >= i) i = skipped
+    else if (c === '(' || c === '[' || c === '{') depth++
+    else if (c === ')' || c === ']' || c === '}') depth--
+    else if (depth > 0) continue
+    else if (c === '?' && text[i + 1] !== '?' && text[i + 1] !== '.') {
+      if (question < 0) question = i
+      else nested++
+    } else if (c === '?') i++
+    else if (c === ':' && question >= 0) {
+      if (nested) nested--
+      else
+        return [
+          ...branchesOf(text.slice(question + 1, i).trim()),
+          ...branchesOf(text.slice(i + 1).trim()),
+        ]
+    }
+  }
+  return [text]
 }
 
 const literal = (arg: string): string | undefined => {
@@ -179,6 +234,10 @@ const CONSTRUCTED: Record<string, string> = {
 }
 const CONSTRUCTOR = /\bnew\s+(Image|Audio|Option)\s*\(/g
 
+/** CSS animation a script writes: a stylesheet's or a style's, not an event name. */
+const SCRIPT_ANIMATION =
+  /@keyframes\b|\banimation(?:-name)?\s*:|\.animation(?:Name)?\s*=|setProperty\(\s*['"]animation/
+
 const DOCUMENT_ALIAS =
   /\b([A-Za-z_$][\w$]*)\s*=\s*document\s*\.\s*(?:documentElement|body)\b/g
 
@@ -190,10 +249,17 @@ export const readDynamic = (scripts: string[]): ScriptDynamic => {
     dynamicAttributes: new Set(),
     documentAttributes: new Set(),
     built: new Set(),
-    placed: { fragments: [], anyClasses: new Set() },
+    placed: {
+      fragments: [],
+      anyClasses: new Set(),
+      selectedClasses: new Map(),
+      bareTags: new Set(),
+    },
+    animatesBuilt: false,
   }
   for (const code of scripts) {
     readPlaces(code, dynamic.placed)
+    if (SCRIPT_ANIMATION.test(code)) dynamic.animatesBuilt = true
     const classes = (list: string) => {
       for (const name of list.split(/\s+/))
         if (name) dynamic.built.add(`.${name}`)
@@ -290,7 +356,8 @@ class Scopes {
     const open: number[] = []
     for (let i = 0; i < code.length; i++) {
       const c = code[i]!
-      if (c === "'" || c === '"' || c === '`') i = skipString(code, i)
+      const skipped = skipOpaque(code, i)
+      if (skipped >= i) i = skipped
       else if (c === '{') open.push(i)
       else if (c === '}') {
         const start = open.pop()
@@ -379,6 +446,28 @@ class Scopes {
     return around.filter((c) => c.scope === innermost).flatMap((c) => c.values)
   }
 
+  /**
+   * The selector argument of the innermost `if (name.matches(selector))`
+   * whose body holds `at`, or undefined when there is none.
+   */
+  guardAt(name: string, at: number): Bound | undefined {
+    const code = this.code
+    let found: Bound | undefined
+    let start = -1
+    for (const match of code.matchAll(
+      new RegExp(
+        `\\bif\\s*\\(\\s*${escapeName(name)}\\s*\\.\\s*matches\\s*\\(([^()]*)\\)\\s*\\)`,
+        'g',
+      ),
+    )) {
+      const body = match.index + match[0].length
+      if (at < body || at > this.bodyEnd(body) || match.index < start) continue
+      start = match.index
+      found = { text: match[1]!.trim(), at: match.index }
+    }
+    return found
+  }
+
   /** Functions with `name` as a parameter: its body, and what each call passes. */
   private functionsWith(name: string): Candidate[] {
     const code = this.code
@@ -439,7 +528,8 @@ const expressionEnd = (code: string, from: number): number => {
   let depth = 0
   for (let i = from; i < code.length; i++) {
     const c = code[i]!
-    if (c === "'" || c === '"' || c === '`') i = skipString(code, i)
+    const skipped = skipOpaque(code, i)
+    if (skipped >= i) i = skipped
     else if (c === '(' || c === '[' || c === '{') depth++
     else if (c === ')' || c === ']' || c === '}') {
       if (depth === 0) return i
@@ -478,6 +568,32 @@ const markupOf = (text: string): string =>
     })
     .join('')
 
+/** Methods that draw an element they are given, and never insert it, and a constructor. */
+const DRAWS =
+  /^(?:drawImage|texImage2D|texSubImage2D|createImageBitmap|createPattern|new)$/
+
+/**
+ * The name of the call whose argument list holds `at`, or ''. A constructor
+ * call (`new THREE.CanvasTexture(c)`) reads as `new`: it makes an object of
+ * what it is given, and puts nothing in the page.
+ */
+const calleeOf = (code: string, at: number): string => {
+  let depth = 0
+  for (let index = at; index >= 0; index--) {
+    const char = code[index]
+    if (char === ')') depth++
+    else if (char === '(') {
+      if (depth === 0) {
+        const before = code.slice(0, index)
+        if (/\bnew\s+[A-Za-z_$][\w$.]*\s*$/.test(before)) return 'new'
+        return /([A-Za-z_$][\w$]*)\s*$/.exec(before)?.[1] ?? ''
+      }
+      depth--
+    }
+  }
+  return ''
+}
+
 /**
  * Where a script puts the elements it builds: markup written through
  * `innerHTML`, `outerHTML` or `insertAdjacentHTML`, and elements it constructs
@@ -505,12 +621,17 @@ function readPlaces(code: string, places: BuiltPlaces): void {
   const query = new RegExp(
     `^(?:[\\w$.]*\\.\\s*querySelector(?:All)?${aliases.map((alias) => `|${alias.replace(/\$/g, '\\$')}`).join('')})\\s*\\(\\s*(['"\`])([^'"\`$]+)\\1\\s*(?:,[^()]*)?\\)$`,
   )
-  const direct = (text: string): string | undefined => {
+  const direct = (text: string, at: number): string | undefined => {
     const spread =
       /^(?:\[\s*\.\.\.([^]*)\]|Array\s*\.\s*from\s*\(([^]*)\))$/.exec(text)
-    if (spread) return direct((spread[1] ?? spread[2]!).trim())
+    if (spread) return direct((spread[1] ?? spread[2]!).trim(), at)
     const found = query.exec(text)
     if (found) return found[2]
+    const named =
+      /^[\w$.]*\.\s*querySelector(?:All)?\s*\(\s*([A-Za-z_$][\w$]*)\s*\)$/.exec(
+        text,
+      )
+    if (named) return stringOf(named[1]!, at)
     const id =
       /^document\s*\.\s*getElementById\s*\(\s*(['"`])([\w-]+)\1\s*\)$/.exec(
         text,
@@ -521,6 +642,13 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     return undefined
   }
   const scopes = new Scopes(code)
+  /** The string a name holds at `at`, when every value bound to it is a literal. */
+  const stringOf = (name: string, at: number): string | undefined => {
+    const text = name.trim()
+    if (!/^[A-Za-z_$][\w$]*$/.test(text)) return literal(text)
+    const values = scopes.bindingsAt(text, at)
+    return join(values.map((value) => value && literal(value.text)))
+  }
   /** The selector of what `receiver` holds at `at`, or undefined where the import cannot follow. */
   const selectorOf = (
     receiver: string,
@@ -528,7 +656,10 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     seen: ReadonlySet<string> = new Set(),
   ): string | undefined => {
     const text = receiver.trim()
-    if (!/^[A-Za-z_$][\w$]*$/.test(text)) return direct(text)
+    if (!/^[A-Za-z_$][\w$]*$/.test(text)) return direct(text, at)
+    // Inside `if (name.matches(selector))` the name holds what the selector matches.
+    const guard = scopes.guardAt(text, at)
+    if (guard !== undefined) return stringOf(guard.text, guard.at)
     const key = `${text}@${at}`
     if (seen.has(key)) return undefined
     const next = new Set([...seen, key])
@@ -547,14 +678,68 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     if (known) return known
     if (!/^[A-Za-z_$][\w$]*$/.test(name)) return undefined
     const tags = new Set<string>()
-    for (const value of bindings(name)) {
-      const match = CONSTRUCTION.exec(value)
-      if (match) tags.add(match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!)
-    }
+    for (const value of bindings(name))
+      for (const branch of branchesOf(value)) {
+        const match = CONSTRUCTION.exec(branch)
+        if (match) tags.add(match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!)
+      }
     if (!tags.size) return undefined
     const entry = { tags, inner: [] as string[], children: [] as string[] }
     built.set(name, entry)
     return entry
+  }
+  /**
+   * Where something put in `receiver` at `at` lands. A parent reached through
+   * `parentElement` or `parentNode` of an element puts it beside that element.
+   */
+  const target = (
+    receiver: string,
+    at: number,
+    beside: boolean,
+  ): Omit<Placed, 'html'> | undefined => {
+    const text = receiver.trim()
+    const values = /^[A-Za-z_$][\w$]*$/.test(text)
+      ? scopes.bindingsAt(text, at)
+      : [{ text, at }]
+    const children = values.map((value) =>
+      value
+        ? /^([^]+?)\s*\.\s*parent(?:Element|Node)$/.exec(value.text.trim())
+        : null,
+    )
+    if (beside || !values.length || !children.every(Boolean)) {
+      const into = selectorOf(receiver, at)
+      return into === undefined ? undefined : { into, beside }
+    }
+    const into = join(
+      children.map((child, index) => selectorOf(child![1]!, values[index]!.at)),
+    )
+    return into === undefined ? undefined : { into, beside: true }
+  }
+  /**
+   * The name a factory call returns: `make(…)` where `make` is a function
+   * whose every `return` gives the same name.
+   */
+  const madeBy = (call: string): string | undefined => {
+    const text = call.trim()
+    const head = /^([A-Za-z_$][\w$]*)\s*\(/.exec(text)
+    if (!head || closing(text, head[0].length - 1) !== text.length - 1)
+      return undefined
+    const fn = escapeName(head[1]!)
+    const declared = new RegExp(
+      `(?:function\\s+${fn}\\s*\\([^()]*\\)|(?:const|let|var)\\s+${fn}\\s*=\\s*(?:async\\s*)?(?:function\\s*\\([^()]*\\)|\\([^()]*\\)\\s*=>|[A-Za-z_$][\\w$]*\\s*=>))\\s*\\{`,
+    ).exec(code)
+    if (!declared) return undefined
+    const open = declared.index + declared[0].length - 1
+    const body = code.slice(open, closing(code, open))
+    const names = new Set(
+      [...body.matchAll(/\breturn\b\s*([^;\n}]*)/g)].map((ret) =>
+        ret[1]!.trim(),
+      ),
+    )
+    const [name] = names
+    return names.size === 1 && name && /^[A-Za-z_$][\w$]*$/.test(name)
+      ? name
+      : undefined
   }
   const consumed: [number, number][] = []
   /** Where each constructed element goes; undefined where the import cannot follow. */
@@ -570,12 +755,7 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     if (!MARKUP.test(html)) return
     const into = constructed(receiver.trim())
     if (into && !beside) into.inner.push(html)
-    else
-      places.fragments.push({
-        html,
-        into: selectorOf(receiver, from),
-        beside,
-      })
+    else places.fragments.push({ html, ...target(receiver, from, beside) })
   }
   for (const match of code.matchAll(HTML_WRITE)) {
     const receiver = code.slice(receiverStart(code, match.index), match.index)
@@ -601,16 +781,16 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     }
     const parent = beside ? undefined : constructed(receiver.trim())
     for (const arg of match[1] === 'insertBefore' ? args.slice(0, 1) : args) {
-      if (!constructed(arg)) continue
+      const name = madeBy(arg) ?? arg
+      if (!constructed(name)) continue
       // An element put in one the script built goes where that one goes.
       if (parent) {
-        parent.children.push(arg)
+        parent.children.push(name)
         continue
       }
-      const into = selectorOf(receiver, match.index)
-      placements.set(arg, [
-        ...(placements.get(arg) ?? []),
-        into === undefined ? undefined : { into, beside },
+      placements.set(name, [
+        ...(placements.get(name) ?? []),
+        target(receiver, match.index, beside),
       ])
     }
   }
@@ -651,7 +831,9 @@ function readPlaces(code: string, places: BuiltPlaces): void {
     )
   }
   const nested = new Set([...built.values()].flatMap((entry) => entry.children))
-  for (const name of built.keys()) {
+  for (const [name, entry] of built) {
+    if (!classesOf(name).size)
+      for (const tag of entry.tags) places.bareTags.add(`<${tag}>`)
     const where = placements.get(name) ?? (nested.has(name) ? [] : [undefined])
     const anywhere = where.includes(undefined)
     for (const html of htmlOf(name)) {
@@ -659,18 +841,72 @@ function readPlaces(code: string, places: BuiltPlaces): void {
       else for (const place of where) places.fragments.push({ html, ...place })
     }
   }
+  // An element constructed where the import does not follow it may go
+  // anywhere, with the classes the script writes on its name: one built inline
+  // as a call's argument, or one whose name a function returns or passes on.
+  // One only bound, given properties and kept, as a preloaded image is, never
+  // reaches the page.
+  const passedOn = (name: string, at: number) => {
+    const escaped = name.replace(/\$/g, '\\$')
+    return [
+      ...code.matchAll(
+        new RegExp(
+          `\\breturn\\s+${escaped}\\b|[(,]\\s*${escaped}\\s*[,)]`,
+          'g',
+        ),
+      ),
+    ].some(
+      (use) =>
+        !DRAWS.test(calleeOf(code, use.index)) &&
+        scopes
+          .bindingsAt(name, use.index)
+          .some(
+            (value) =>
+              !!value && value.at <= at && at <= value.at + value.text.length,
+          ),
+    )
+  }
+  for (const match of code.matchAll(
+    new RegExp(`${CREATE_ELEMENT.source}|${CONSTRUCTOR.source}`, 'g'),
+  )) {
+    const name = /([A-Za-z_$][\w$]*)\s*=\s*$/.exec(
+      code.slice(0, match.index).replace(/document\s*\.\s*$/, ''),
+    )?.[1]
+    if (name && (built.has(name) || !passedOn(name, match.index))) continue
+    if (
+      !name &&
+      !/[(,]\s*(?:document\s*\.\s*)?$/.test(code.slice(0, match.index))
+    )
+      continue
+    const tag = match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!
+    const classNames = name ? classesOf(name) : new Set<string>()
+    if (!classNames.size) places.bareTags.add(`<${tag}>`)
+    places.fragments.push({
+      html: `<${tag}${classNames.size ? ` class="${[...classNames].join(' ')}"` : ''}></${tag}>`,
+    })
+  }
   // A class written on an element the script did not build here may land on a built one.
   for (const match of code.matchAll(
     /(?:\.className\s*\+?=|\.classList\s*\.\s*(?:add|toggle|replace)\s*\(|setAttribute\s*\(\s*['"]class['"]\s*,)/g,
   )) {
     const receiver = code.slice(receiverStart(code, match.index), match.index)
     if (constructed(receiver.trim())) continue
+    // On an element the script selects, the class lands only where that
+    // selector can match.
+    const selector = selectorOf(receiver, match.index)
     const from = match.index + match[0].length
     for (const string of code
       .slice(from, expressionEnd(code, from))
       .matchAll(STRING))
-      for (const word of string[2]!.split(/\s+/))
-        if (/^-?[_a-zA-Z][\w-]*$/.test(word)) places.anyClasses.add(word)
+      for (const word of string[2]!.split(/\s+/)) {
+        if (!/^-?[_a-zA-Z][\w-]*$/.test(word)) continue
+        if (selector === undefined) places.anyClasses.add(word)
+        else
+          places.selectedClasses.set(
+            word,
+            new Set([...(places.selectedClasses.get(word) ?? []), selector]),
+          )
+      }
   }
   for (const found of literals(code)) {
     if (consumed.some(([from, to]) => found.start >= from && found.end <= to))
@@ -728,6 +964,21 @@ export const rewriteScript = (
   const list = (index: number, reason: string) =>
     unrewritten.push({ line: firstLine + lineOf(code, index), reason })
 
+  // A `class="…"` a template fills with an expression has no constant value to
+  // give a part: it keeps what it writes, so it is listed rather than left.
+  for (const literal of literals(code)) {
+    if (code[literal.start - 1] !== '`') continue
+    for (const match of literal.masked.matchAll(MARKUP_CLASS_VALUE)) {
+      const start = literal.start + match.index
+      const written = code.slice(start, start + match[0].length)
+      if (written.includes('${'))
+        list(
+          start,
+          `class value ${written.replace(/^class\s*=\s*\\?/, '').replace(/\\(["'])$/, '$1')} has an expression in it; the import cannot give it a part, so it keeps these classes`,
+        )
+    }
+  }
+
   for (const call of classListCalls(code)) {
     const names = call.method === 'toggle' ? call.args.slice(0, 1) : call.args
     const literals = names.map(literal)
@@ -782,6 +1033,7 @@ export const rewriteScript = (
   }
 
   // A className write of literal, non-state classes sets what it always did.
+  let made: ReturnType<typeof madeElements> | undefined
   for (const match of code.matchAll(CLASS_NAME)) {
     const start = receiverStart(code, match.index)
     const from = match.index + match[0].length
@@ -795,6 +1047,49 @@ export const rewriteScript = (
     const sets = strings.some((m) =>
       m[2]!.split(/\s+/).some((name) => states.has(name)),
     )
+    const receiver = code.slice(start, match.index).trim()
+    // One constant value on a plain name, as a statement of its own: the
+    // states in it are set as attributes after the other classes.
+    const only = /^\s*(['"])([^'"\\]*)\1\s*$/.exec(value)
+    if (
+      !computed &&
+      sets &&
+      only &&
+      /^[A-Za-z_$][\w$]*$/.test(receiver) &&
+      /(?:^|[;{}\n])\s*$/.test(code.slice(0, start)) &&
+      !only[2]!.split(/\s+/).some((name) => own.has(name))
+    ) {
+      const names = only[2]!.split(/\s+/).filter(Boolean)
+      const quote = only[1]!
+      const kept = names.filter((name) => !states.has(name)).join(' ')
+      const toggles = names
+        .filter((name) => states.has(name))
+        .map(
+          (name) =>
+            `${receiver}.toggleAttribute('data-${stateName(name)}', true)`,
+        )
+      // An element the script makes has no class to clear: its part's class
+      // is given where it is made.
+      if (
+        !kept &&
+        (made ??= madeElements(code, states)).some(
+          (element) => element.name === receiver,
+        )
+      ) {
+        edits.push({
+          start,
+          end: from + value.length,
+          text: toggles.join('; '),
+        })
+        continue
+      }
+      edits.push({
+        start: from,
+        end: from + value.length,
+        text: ` ${quote}${kept}${quote}${toggles.map((toggle) => `; ${toggle}`).join('')}`,
+      })
+      continue
+    }
     if (computed || sets)
       list(start, `className write: ${code.slice(start, from)}${value}`)
   }
@@ -869,6 +1164,23 @@ function literals(code: string): Literal[] {
 /** A statement that sets or tests classes: each string in it is a class list. */
 const CLASS_STATEMENT =
   /\.className\s*\+?=|setAttribute\s*\(\s*['"]class['"]|\.classList\s*\.\s*(?:add|remove|toggle|contains|replace)\s*\(/
+/**
+ * Whether a literal with this statement before it is a class value: the
+ * value a `className` assignment gives, or an argument of a class list call
+ * still open at the literal. A string after a call that has closed
+ * (`el.dataset.front = p.classList.contains('ios') ? 'ios' : 'and'`) is data.
+ */
+function inClassStatement(context: string): boolean {
+  const matches = [...context.matchAll(new RegExp(CLASS_STATEMENT, 'g'))]
+  const last = matches.at(-1)
+  if (!last) return false
+  if (!last[0].endsWith('(')) return true
+  let depth = 1
+  for (const c of context.slice(last.index + last[0].length))
+    if (c === '(') depth++
+    else if (c === ')' && --depth === 0) return false
+  return true
+}
 const MARKUP_CLASS_VALUE = /\bclass\s*=\s*(\\?["'])(.*?)\1/g
 const SELECTOR_CLASS = /\.(-?[_a-zA-Z][\w-]*)/g
 
@@ -913,9 +1225,21 @@ type Place = {
   start: number
   end: number
   name: string
-  /** A class list statement, a `class=` value in markup, or a `.name` in a selector. */
-  kind: 'list' | 'markup' | 'selector'
+  /**
+   * A class list statement, a `class=` value in markup, a `.name` in a
+   * selector, or the one name a `classList.contains(…)` call tests.
+   */
+  kind: 'list' | 'markup' | 'selector' | 'test'
+  /** For a test, the span of `classList.contains('name')`, without its dot. */
+  call?: { start: number; end: number }
 }
+
+/** A selection: a selector names the class, or `classList.contains` tests it. */
+const selects = (place: Place) =>
+  place.kind === 'selector' || place.kind === 'test'
+
+/** A `classList.contains(` call open at the end of a literal's context. */
+const CONTAINS_CALL = /\.(classList\s*\.\s*contains\s*\(\s*)$/
 
 /** Where in the code each class name is read or written. */
 function classPlaces(code: string): Place[] {
@@ -931,7 +1255,23 @@ function classPlaces(code: string): Place[] {
         })
   }
   for (const literal of literals(code)) {
-    if (CLASS_STATEMENT.test(literal.context)) {
+    // `el.classList.contains('name')` asks what `el.matches('.name')` asks.
+    const contains = CONTAINS_CALL.exec(literal.context)
+    const close = /^\s*\)/.exec(code.slice(literal.end + 1))
+    if (contains && close && /^[\w-]+$/.test(literal.text)) {
+      places.push({
+        start: literal.start,
+        end: literal.end,
+        name: literal.text,
+        kind: 'test',
+        call: {
+          start: literal.start - 1 - contains[1]!.length,
+          end: literal.end + 1 + close[0].length,
+        },
+      })
+      continue
+    }
+    if (inClassStatement(literal.context)) {
       tokens(literal.text, literal.start, 'list')
       continue
     }
@@ -965,39 +1305,86 @@ function classPlaces(code: string): Place[] {
   return places
 }
 
+/** One script's code, or each of a page's scripts. */
+type Scripts = string | readonly string[]
+
+/**
+ * Where the scripts read or write the page's classes. Each script is read on
+ * its own, and the names it styles itself (see {@link scriptOwnClasses}) are
+ * its own, not the page's.
+ */
+function pageClassPlaces(code: Scripts): Place[] {
+  return (typeof code === 'string' ? [code] : code).flatMap((text) => {
+    const own = scriptOwnClasses(text)
+    return classPlaces(text).filter((place) => !own.has(place.name))
+  })
+}
+
 /**
  * The class names a script reads or writes: in a selector string, in class
  * markup it builds, or as a `className` it sets. Prose and comments name none.
  */
-export const scriptClassReferences = (code: string): Set<string> =>
-  new Set(classPlaces(code).map((place) => place.name))
+export const scriptClassReferences = (code: Scripts): Set<string> =>
+  new Set(pageClassPlaces(code).map((place) => place.name))
+
+/** The class names a script sets, lists or tests through `className` or `classList`. */
+export const scriptListedClasses = (code: Scripts): Set<string> =>
+  new Set(
+    pageClassPlaces(code)
+      .filter((place) => place.kind === 'list')
+      .map((place) => place.name),
+  )
+
+/**
+ * The class names a script styles itself: it writes them (a class list
+ * statement, or markup it builds) and names them in text that is no selector
+ * the import reads, such as a stylesheet it injects. They are the script's
+ * own, whatever the markup calls its elements.
+ */
+export function scriptOwnClasses(code: string): Set<string> {
+  const written = new Set(
+    classPlaces(code)
+      .filter((place) => !selects(place))
+      .map((place) => place.name),
+  )
+  return new Set(
+    unplacedClassMentions(code, written).map((mention) => mention.name),
+  )
+}
 
 /**
  * The class names a script reads only through selectors: it never sets them,
  * lists them or writes them into markup it builds.
  */
-export function scriptSelectorClasses(code: string): Set<string> {
+export function scriptSelectorClasses(code: Scripts): Set<string> {
   const selected = new Set<string>()
   const other = new Set<string>()
-  for (const place of classPlaces(code))
-    (place.kind === 'selector' ? selected : other).add(place.name)
+  for (const place of pageClassPlaces(code))
+    (selects(place) ? selected : other).add(place.name)
   for (const name of other) selected.delete(name)
   return selected
 }
 
 /**
  * Each selector's `.name` for a hook in `hooks` rewritten as the attribute the
- * markup carries instead, `[data-hook~=name]`. Everything else is left byte
- * for byte.
+ * markup carries instead, `[data-hook~=name]`. A name the script styles
+ * itself is its own and stays. Everything else is left byte for byte.
  */
 export function hookScriptClasses(
   code: string,
   hooks: ReadonlySet<string>,
+  own = scriptOwnClasses(code),
 ): string {
   let out = ''
   let at = 0
   for (const place of classPlaces(code)) {
-    if (place.kind !== 'selector' || !hooks.has(place.name)) continue
+    if (!selects(place) || !hooks.has(place.name) || own.has(place.name))
+      continue
+    if (place.call) {
+      out += `${code.slice(at, place.call.start)}matches('[data-hook~=${place.name}]')`
+      at = place.call.end
+      continue
+    }
     out += `${code.slice(at, place.start - 1)}[data-hook~=${place.name}]`
     at = place.end
   }
@@ -1023,6 +1410,302 @@ export function renameScriptClasses(
   return out + code.slice(at)
 }
 
+/** A statement that sets an element's whole class: `.className = …`, `setAttribute('class', …)`. */
+const WHOLE_CLASS = /\.className\s*=(?!=)|setAttribute\s*\(\s*['"]class['"]\s*,/
+
+type ClassValue = {
+  /** The value's span in the code, inside its literal. */
+  start: number
+  end: number
+  /** The value, its spaces collapsed. */
+  value: string
+  /** The quote of the literal holding it. */
+  quote: string
+  /** A `class="…"` attribute in markup, not a `className` value. */
+  attribute?: boolean
+  /** An element the script makes (`start`–`end`), given the class around it. */
+  made?: boolean
+  /**
+   * A tag that has no class: `value` is `<tag>`, and the class is written
+   * after the tag name (`start`). `unsure` when the tag is not whole in its
+   * literal, or an expression may write its attributes: nothing is written.
+   */
+  tag?: 'whole' | 'unsure'
+}
+
+/** A markup tag in a literal; its attributes run to the `>` that ends it. */
+const LITERAL_TAG = /<([a-zA-Z][\w-]*)(?=[\s/>]|$)([^<>]*)(>?)/g
+
+/** Whether an expression in a tag's attributes may write a `class`. */
+function writesClass(attrs: string): boolean {
+  for (let i = 0; i < attrs.length; i++) {
+    if (attrs[i] !== '$' || attrs[i + 1] !== '{') continue
+    const end = closing(attrs, i + 1)
+    if (end < 0 || /\bclass\b/.test(attrs.slice(i + 2, end))) return true
+    i = end
+  }
+  return false
+}
+
+/** Each tag in a literal's markup that has no class attribute. */
+function unclassedTags(literal: Literal, quote: string): ClassValue[] {
+  const found: ClassValue[] = []
+  for (const match of literal.masked.matchAll(LITERAL_TAG)) {
+    const tag = match[1]!.toLowerCase()
+    if (!ELEMENTS.has(tag) && !tag.includes('-')) continue
+    const attrs = match[2]!
+    if (/\bclass\s*=/.test(attrs)) continue
+    const at = literal.start + match.index + 1 + match[1]!.length
+    const raw = literal.text.slice(
+      match.index + 1 + match[1]!.length,
+      match.index + match[0].length,
+    )
+    found.push({
+      start: at,
+      end: at,
+      value: `<${tag}>`,
+      quote,
+      tag: match[3] && !writesClass(raw) ? 'whole' : 'unsure',
+    })
+  }
+  return found
+}
+
+/**
+ * Each whole class value a script writes as a constant: `class="…"` in markup
+ * it builds, or a literal it sets as `className` or the `class` attribute. A
+ * value with `${…}` in it is not constant, and `classList` calls set single
+ * names, never a whole value.
+ */
+function classValues(code: string, offset = 0): ClassValue[] {
+  const found: ClassValue[] = []
+  const push = (start: number, raw: string, quote: string) => {
+    if (/[${}]/.test(raw) || !raw.trim()) return
+    found.push({
+      start: offset + start,
+      end: offset + start + raw.length,
+      value: raw.trim().replace(/\s+/g, ' '),
+      quote,
+    })
+  }
+  for (const literal of literals(code)) {
+    const quote = code[literal.start - 1]!
+    if (WHOLE_CLASS.test(literal.context)) {
+      push(literal.start, literal.text, quote)
+      continue
+    }
+    // A template's own text is read with its expressions blanked; the
+    // strings inside an expression are read on their own.
+    found.push(
+      ...unclassedTags(literal, quote).map((place) => ({
+        ...place,
+        start: place.start + offset,
+        end: place.end + offset,
+      })),
+    )
+    for (const match of literal.masked.matchAll(MARKUP_CLASS_VALUE)) {
+      const start =
+        literal.start +
+        match.index +
+        match[0].length -
+        match[1]!.length -
+        match[2]!.length
+      push(start, code.slice(start, start + match[2]!.length), quote)
+      const last = found.at(-1)
+      if (last?.start === offset + start) last.attribute = true
+    }
+    if (quote !== '`') continue
+    for (let i = 0; i < literal.text.length; i++) {
+      if (literal.text[i] !== '$' || literal.text[i + 1] !== '{') continue
+      const end = closing(literal.text, i + 1)
+      if (end < 0) break
+      found.push(
+        ...classValues(
+          literal.text.slice(i + 2, end),
+          offset + literal.start + i + 2,
+        ),
+      )
+      i = end
+    }
+  }
+  return found.sort((a, b) => a.start - b.start)
+}
+
+/** The class writes a script makes on a name, and whether each is a constant. */
+function classWrites(code: string, name: string) {
+  const names = new Set<string>()
+  let readable = true
+  let whole = 0
+  const escaped = name.replace(/\$/g, '\\$')
+  for (const match of code.matchAll(
+    new RegExp(
+      `(?<![\\w$.])${escaped}\\s*\\.\\s*(?:(className\\s*\\+?=(?!=))|classList\\s*\\.\\s*(add|toggle|replace)\\s*\\(|(setAttribute\\s*\\(\\s*['"]class['"]\\s*,))`,
+      'g',
+    ),
+  )) {
+    const from = match.index + match[0].length
+    const text = code.slice(from, expressionEnd(code, from))
+    for (const string of text.matchAll(STRING))
+      for (const word of string[2]!.split(/\s+/))
+        if (/^-?[_a-zA-Z][\w-]*$/.test(word)) names.add(word)
+    const rest = text.replace(STRING, '')
+    if (match[1] || match[3]) {
+      whole++
+      if (!/^[\s)]*$/.test(rest) || text.includes('${')) readable = false
+    } else if (match[2] === 'toggle') {
+      if (!/^\s*(['"])[^'"]*\1/.test(text)) readable = false
+    } else if (!/^[\s,)]*$/.test(rest)) readable = false
+  }
+  return { names, readable, whole }
+}
+
+/**
+ * Each element a script makes (`document.createElement('img')`, `new
+ * Image()`) that it gives no class but state classes, which are set as
+ * attributes: it is the part of its tag, given the class where it is made.
+ * One bound to a name is followed by that name; one made as a call's
+ * argument has no name to give it a class by. `name` is its binding.
+ */
+function madeElements(code: string, states: ReadonlySet<string>) {
+  const found: { start: number; end: number; tag: string; name?: string }[] = []
+  for (const match of code.matchAll(
+    new RegExp(
+      `(?:document\\s*\\.\\s*)?${CREATE_ELEMENT.source}|${CONSTRUCTOR.source}`,
+      'g',
+    ),
+  )) {
+    const end = match[3]
+      ? closing(code, match.index + match[0].length - 1) + 1
+      : match.index + match[0].length
+    if (!end) continue
+    const before = code.slice(0, match.index)
+    const name = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*$/.exec(before)?.[1]
+    if (!name && !/[(,]\s*$/.test(before)) continue
+    if (name) {
+      const writes = classWrites(code, name)
+      if (
+        !writes.readable ||
+        writes.whole > 1 ||
+        [...writes.names].some((word) => !states.has(word))
+      )
+        continue
+    }
+    found.push({
+      start: match.index,
+      end,
+      tag: match[2]?.toLowerCase() ?? CONSTRUCTED[match[3]!]!,
+      name,
+    })
+  }
+  return found
+}
+
+/** The `<tag>` keys of the elements a script makes that take their tag's part. */
+export const madeTags = (
+  code: string,
+  states: ReadonlySet<string>,
+): Set<string> =>
+  new Set(madeElements(code, states).map((made) => `<${made.tag}>`))
+
+/** The whole class values a script writes as constants (see {@link classValues}). */
+export const builtClassValues = (code: string): Set<string> =>
+  new Set(
+    classValues(code)
+      .filter((place) => place.tag !== 'unsure')
+      .map((place) => place.value),
+  )
+
+/** The `<tag>` keys of tags a script writes that the import cannot give a class. */
+export const unsureBuiltTags = (code: string): Set<string> =>
+  new Set(
+    classValues(code)
+      .filter((place) => place.tag === 'unsure')
+      .map((place) => place.value),
+  )
+
+/** The class names a script selects, wherever else it names them. */
+export const scriptSelectedClasses = (code: Scripts): Set<string> =>
+  new Set(
+    pageClassPlaces(code)
+      .filter(selects)
+      .map((place) => place.name),
+  )
+
+/**
+ * Reads the classes the server publishes for the parts a script builds
+ * (`<BuiltParts>` in `@toned/react`), once, when first asked.
+ */
+const BUILT_READER =
+  "const tonedBuilt = ((map) => (name) => (map ??= Object.assign({}, ...Array.from(document.querySelectorAll('script[data-toned-built]'), (s) => JSON.parse(s.textContent))))[name] ?? '')();\n"
+
+/**
+ * Each whole class value in `parts` written as the class its part compiles
+ * to, read from the page at runtime: `'<span class="fill">'` becomes
+ * `'<span class="' + tonedBuilt('fill') + '">'`. `parts` gives the names of
+ * the value to keep beside it (a class some rule still reads), or ''; a name
+ * the script styles itself is kept as well. The
+ * reader is declared once, at the top, when anything is rewritten.
+ */
+export function writeBuiltClasses(
+  code: string,
+  parts: ReadonlyMap<string, string | { kept: string; hooks: string }>,
+): string {
+  let out = ''
+  let at = 0
+  // A name the script styles itself stays in its write: its own rules and
+  // selectors still read it there.
+  const own = scriptOwnClasses(code)
+  const made: ClassValue[] = madeElements(code, new Set())
+    .filter((element) => parts.has(`<${element.tag}>`))
+    .map((element) => ({
+      start: element.start,
+      end: element.end,
+      value: `<${element.tag}>`,
+      quote: '',
+      made: true,
+    }))
+  for (const place of [...classValues(code), ...made].sort(
+    (a, b) => a.start - b.start,
+  )) {
+    if (place.made) {
+      const read = `tonedBuilt('${place.value}')`
+      out += `${code.slice(at, place.start)}Object.assign(${code.slice(place.start, place.end)}, { className: ${read} })`
+      at = place.end
+      continue
+    }
+    const part = parts.get(place.value)
+    if (part === undefined || place.tag === 'unsure') continue
+    const given = typeof part === 'string' ? { kept: part, hooks: '' } : part
+    const hooks = given.hooks
+    const kept = place.value
+      .split(' ')
+      .filter(
+        (name) =>
+          name && (given.kept.split(' ').includes(name) || own.has(name)),
+      )
+      .join(' ')
+    const read = `tonedBuilt(${JSON.stringify(place.value).replace(/^"|"$/g, "'")})`
+    const attribute = place.quote === '"' ? "'" : '"'
+    const value = place.tag
+      ? place.quote === '`'
+        ? ` class=${attribute}\${${read}}${attribute}`
+        : ` class=${attribute}${place.quote} + ${read} + ${place.quote}${attribute}`
+      : place.quote === '`'
+        ? `${kept ? `${kept} ` : ''}\${${read}}`
+        : `${kept ? `${kept} ` : ''}${place.quote} + ${read} + ${place.quote}`
+    out += code.slice(at, place.start) + value
+    at = place.end
+    // A name a script selects goes on as the hook it selects instead.
+    if (hooks && place.attribute) {
+      const close = code[at] === '\\' ? 2 : 1
+      const quote = code.slice(at, at + close)
+      out += `${quote} data-hook=${quote}${hooks}`
+    }
+  }
+  if (!at) return code
+  return BUILT_READER + out + code.slice(at)
+}
+
 /**
  * Where a script names one of `names` as `.name` in text the import does not
  * read as a selector, such as a stylesheet it builds: a rename would miss it.
@@ -1035,7 +1718,7 @@ export function unplacedClassMentions(
   const found: { line: number; name: string }[] = []
   for (const literal of literals(code)) {
     if (
-      CLASS_STATEMENT.test(literal.context) ||
+      inClassStatement(literal.context) ||
       SHADER.test(literal.context) ||
       /\bclass\s*=/.test(literal.text) ||
       isSelector(literal.text)

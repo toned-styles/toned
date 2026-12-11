@@ -25,6 +25,7 @@ import {
 } from 'react'
 
 import { bind as _bind, useBind as _useBind } from './bind.tsx'
+import { builtParts } from './built-parts.tsx'
 import { ContainerSizesContext, ContainerStoreContext } from './containers.tsx'
 import { createElements as _createElements } from './create-elements.tsx'
 import { useOverriddenSheet } from './overrides.tsx'
@@ -338,6 +339,17 @@ export const createElements = _createElements as unknown as <
 export const bind = _bind as <T extends StylesheetLike>(
   stylesheet: T,
 ) => BoundElementsOf<T>
+
+/**
+ * The classes of the parts a script builds, published by the server. DOM a
+ * script writes never passes through React, so it cannot carry a part's
+ * class unless the page says what it is: this renders
+ * `<script type="application/json" data-toned-built>` mapping each name the
+ * script writes to its part's compiled class, and the script reads it. No
+ * toned code runs in the browser. The renderer must be bound to a subset
+ * build's manifest, so every part is a class rather than an inline style.
+ */
+export const BuiltParts = builtParts(useStyles as never)
 
 export { ContainerSizesContext } from './containers.tsx'
 export { WithinContext } from './within.tsx'

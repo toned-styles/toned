@@ -202,11 +202,52 @@ test('shader source is not a stylesheet: its swizzles name no class', () => {
   ])
 })
 
-test('a className write is listed only when it can set a state', () => {
+test('a className write is listed only when it may set a state the import cannot write', () => {
   const code =
     "c.className = 'orb'\ng.className = big ? 'grain box' : 'grain'\nn.className = 'tab on'\nm.className = 'tab ' + kind\n"
   expect(rewriteScript(code, new Set(['on']), 1).unrewritten).toEqual([
-    { line: 3, reason: "className write: n.className = 'tab on'" },
     { line: 4, reason: "className write: m.className = 'tab ' + kind" },
+  ])
+})
+
+test('a constant className write sets its states as attributes beside the other classes; on an element the script makes, with no other class, it sets only them', () => {
+  const code =
+    "n.className = 'tab on'\nconst ni = new Image(); ni.className = 'out'; vis.appendChild(ni)\n"
+  const out = rewriteScript(code, new Set(['on', 'out']), 1)
+  expect(out.code).toBe(
+    "n.className = 'tab'; n.toggleAttribute('data-on', true)\nconst ni = new Image(); ni.toggleAttribute('data-out', true); vis.appendChild(ni)\n",
+  )
+  expect(out.unrewritten).toEqual([])
+})
+
+test("a quote in a comment opens no string: a name's scope still ends where its block does", () => {
+  const { placed } = readDynamic([
+    `// the ring's metal
+function shadow(THREE) {
+  const c = document.createElement('canvas')
+  return new THREE.CanvasTexture(c)
+}
+function tint(a) {
+  for (let i = 0; i < 3; i++)
+    for (let c = 0; c < 3; c++) a.setComponent(i, c, 1)
+}`,
+  ])
+  expect(placed!.fragments).toEqual([])
+})
+
+test('a class value with an expression in it is listed: its classes stay as written', () => {
+  const code = [
+    'const at = n.at',
+    'box.innerHTML = `<span class="ann ${at}">${n.text}</span>`',
+    "el.className = 'card ' + kind",
+    'ok.innerHTML = `<b class="ann">${n.text}</b>`',
+  ].join('\n')
+  expect(rewriteScript(code, new Set(), 1).unrewritten).toEqual([
+    {
+      line: 2,
+      reason:
+        'class value "ann ${at}" has an expression in it; the import cannot give it a part, so it keeps these classes',
+    },
+    { line: 3, reason: "className write: el.className = 'card ' + kind" },
   ])
 })

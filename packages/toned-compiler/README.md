@@ -202,7 +202,9 @@ The importer reads the page's `<style>` blocks, local stylesheets, inline
   `className`, which toned composes into the part's own. A class a script only
   selects is a hook, not a class: the element carries it as `data-hook` (`<S.Card
 data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
-  no stylesheet can reach it. A hook named in script text the import cannot
+  no stylesheet can reach it. Asking an element whether it has a class
+  (`p.classList.contains('ios')`) is selecting it too: the call becomes
+  `p.matches('[data-hook~=ios]')`. A hook named in script text the import cannot
   read as a selector is listed in the report. Elements that differ only by the custom
   properties their style attributes set (`style="--k:3"` on each frame of a
   sequence) share one part: each property is a variant axis of the sheet, and
@@ -214,19 +216,94 @@ data-hook="card">`) and the script's selectors read `[data-hook~=card]`, so
   `Body` parts on its own `<html>` and `<body>`. A value with no token outcome
   stops the import with its section, part and key.
 - `structural.css`: rules with no toned form, each with the reason and its
-  source line. A rule whose subject a script builds stays structural only when
+  source line. A rule whose subject a script builds, and that is not a built
+  part, stays structural only when
   a built element can match it where the script puts it: the import follows
   each built fragment into the containers the script selects (through
-  variables, loops, iteration callbacks and mount functions), and a fragment
-  whose container is in no page goes nowhere.
+  variables, loops, iteration callbacks, mount functions, selectors held in
+  constants and `if (el.matches(…))` guards). An element a factory function
+  returns goes where its call is inserted, and one put in an element's
+  `parentElement` goes beside that element. A fragment whose container is in
+  no page goes nowhere. A rule that matches no markup and that no built element
+  can reach where it lands is dropped as unused. A bare rule for a class no
+  markup carries, which the page uses elsewhere only as the state of a part
+  (`.sw` beside `.card.sw`), reaches that part by its name alone: the report
+  lists it as a name clash and the sheet leaves it out. An element the script builds
+  and only passes on, to a call or a `return` the import does not follow, may
+  go anywhere; one only kept, drawn or given to a constructor, like a
+  preloaded image or a canvas made into a texture, never reaches the page.
+  A rule that only pauses or stops animations (`animation-play-state`,
+  `animation: none`) on every descendant of a part (`.viz *`, `.viz *::after`)
+  is a style of each descendant something animates, under the rule's
+  conditions (`'@reduced-motion': { animation: 'none' }` on that part); when
+  the page's own `*` stop already covers it, it is the animation's
+  `reducedMotion` instead. Such a rule reaches a built element only
+  when a rule may give it an animation or a script writes CSS animation text
+  (`@keyframes`, `animation:`, `el.style.animation =`). A built element the
+  browser renders no box for (`<link>`, `<meta>`, `<template>`, the
+  `<source>` and `<track>` of a media element) takes only a rule that sets
+  `display`. A class a script adds to an element it selects
+  (`$('#turn').classList.add('swap')`) reaches a built element only when a
+  built element can be what that selector selects; one added to an element
+  the import cannot follow may reach any.
+- `built.styles.ts` and `built.tsx`: the parts of the elements scripts build.
+  A built element is a part when the import knows where it lands and the
+  script writes its whole class value as a constant (`class="fill"` in markup
+  it builds, or `el.className = 'fill'`), no script toggles that class as a
+  state, and no head script writes it. A state class the script adds after
+  (`el.classList.add('on')`) is no part of the value: it becomes `data-on`
+  on the part, and a rule on `.fill.on` is the part's `:on` state. A name a script only selects goes on
+  the built element as `data-hook="fill"` beside the part's class, and the
+  script's selectors read the hook, as they do for markup. A name a script
+  writes only into whole values that are parts is a hook too when it also
+  selects it, and the markup's elements of that name carry the hook instead
+  of the class; a name it writes only into parts and never selects leaves
+  the markup altogether. A name a script both sets and selects any other way
+  stays beside the part's class as it is. A name a script writes and styles
+  itself, in a stylesheet it injects, is that script's own: a class prefix
+  leaves it as it is there, though the markup carries the same name, and the
+  import reads none of that script's mentions of it as the page's class. A
+  string read after a class list call has closed is data, not a class: a
+  prefix leaves `duo.dataset.front = p.classList.contains('ios') ? 'ios' :
+'and'` storing `ios` and `and`. An element a script makes and gives only
+  state classes (`ni = new Image(); ni.className = 'out'`) is the part of
+  its tag: the script makes it as
+  `Object.assign(new Image(), { className: tonedBuilt('<img>') })` and sets
+  its states as attributes. Every copy of a value
+  is one part. A copy that matches more rules than the others reads them
+  under a valued context, `@within built-fill=v1`, that the page element
+  holding it provides with `$context: 'built-fill=v1'`; copies a rule's list
+  matches through different selectors (`img, video`) read it alike, and an
+  element bound by a conditional (`v ? createElement('video') : new Image()`)
+  is each element it may be; a value whose copies
+  cannot be told apart by where they sit stays in the built layer. A state a
+  script sets on a page element and only built parts read (`.bars.in .fill`)
+  is provided by the page element that holds those parts, so `#bars` carries
+  `$context: 'bars'` though no markup element reads it.
+  `<Built />` renders `<BuiltParts>` from `@toned/react`, which publishes each
+  part's class, and the effects write `tonedBuilt('fill')` where the class
+  value was. A class a rule of the built layer still reads is written beside
+  it, and so is a name the script styles itself (grain.js writes
+  `'grain box ' + tonedBuilt('grain box')`, since its own `.grain.box` rule and
+  selectors read it). A tag without a class in markup a script builds is a part too, keyed
+  `<li>`: the effects write `class="' + tonedBuilt('<li>') + '"` into every
+  such tag. The tag stays in the built layer when the script also makes one
+  with `createElement` or a constructor, puts it in the page and gives it
+  no class (one the script gives a constant class, `el.className = 'layer'`,
+  carries that class; one it only preloads never reaches the page), writes
+  it where the import cannot follow, or an expression in its attributes may write a class. An element
+  no rule styles is no part, and keeps its class as written.
 - `page.tsx`: the page's sections in body order, inside the page's own
-  `<main>`.
+  `<main>`, after `<Built />` when scripts build parts.
 - `head.ts`: the head as data in a router's head shape: `<html>` and `<body>`
   attributes, the title, meta, links and scripts in document order. An inline
   head script runs before first paint, so it stays a head script, rewritten
   like the effects. A stylesheet the import read is left out.
 - `effects.js`: the body's inline scripts, with `classList` toggles rewritten to
-  `data-*` attributes, then the external scripts the body loaded. It is the
+  `data-*` attributes (a constant `className` holding a state keeps its other
+  classes and sets the state after: `ni.className = 'out'` becomes
+  `ni.className = ''; ni.toggleAttribute('data-out', true)`), then the
+  external scripts the body loaded. It is the
   page's own JavaScript, so it is a `.js` file exporting `runEffects`. A static
   page, rendered on the server and not hydrated, runs it as the original did:
   its text and `runEffects()` in an inline module script at the end of the

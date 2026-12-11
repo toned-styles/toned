@@ -58,6 +58,7 @@ export function mergeSectionPlans(
         contexts[name] = {
           ...plan,
           ...(plan.states ? { states: [...plan.states] } : {}),
+          ...(plan.values ? { values: [...plan.values] } : {}),
         }
         continue
       }
@@ -72,6 +73,10 @@ export function mergeSectionPlans(
       for (const state of plan.states ?? [])
         if (!states.includes(state)) states.push(state)
       if (states.length) known.states = states
+      const values = [...(known.values ?? [])]
+      for (const value of plan.values ?? [])
+        if (!values.includes(value)) values.push(value)
+      if (values.length) known.values = values
     }
   })
   return {

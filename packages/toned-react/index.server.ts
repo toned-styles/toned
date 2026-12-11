@@ -9,6 +9,7 @@
  * client entry is not loaded: it imports hooks the server build of React does
  * not have.
  */
+import { builtParts } from './built-parts.tsx'
 import type * as client from './index.ts'
 import {
   createElements as serverCreateElements,
@@ -20,6 +21,9 @@ export { registerRenderer } from './server-registry.ts'
 
 export const useStyles: typeof client.useStyles =
   serverUseStyles as unknown as typeof client.useStyles
+export const BuiltParts: typeof client.BuiltParts = builtParts(
+  serverUseStyles as never,
+)
 export const createElements: typeof client.createElements =
   serverCreateElements as unknown as typeof client.createElements
 

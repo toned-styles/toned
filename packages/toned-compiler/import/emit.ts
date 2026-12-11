@@ -526,6 +526,31 @@ export function sheetsSource(sections: readonly string[]): string {
 /** The element family each section component renders its parts with. */
 const FAMILY = 'S'
 
+/**
+ * The built section's component: it renders no markup, only the classes of
+ * its parts, for the scripts that build them to write.
+ */
+export function builtSource(section: SketchSection): string {
+  const styles = stylesName(section.name)
+  const parts = Object.entries(section.built ?? {})
+    .map(
+      ([key, part]) =>
+        `${/^[A-Za-z_$][\w$]*$/.test(key) ? key : quote(key)}: ${quote(part)}`,
+    )
+    .join(', ')
+  return [
+    "import { BuiltParts } from '@toned/react'",
+    '',
+    `import { ${styles} } from ${quote(`./${section.name}.styles.ts`)}`,
+    '',
+    "/** The classes of the parts the page's scripts build, published for them to write. */",
+    `export function ${componentName(section.name)}() {`,
+    `  return <BuiltParts sheet={${styles}} parts={{ ${parts} }} />`,
+    '}',
+    '',
+  ].join('\n')
+}
+
 /** One section's component: the sketch's markup as its stylesheet's elements. */
 export function componentSource(
   section: SketchSection,
@@ -691,6 +716,8 @@ const textOf = (node: HtmlElement) =>
 export function pageSource(
   sections: { name: string; element: HtmlElement }[],
   body: HtmlElement | undefined,
+  /** Whether the page publishes the classes of parts its scripts build. */
+  built = false,
 ): string {
   const names = new Map(
     sections.map((section) => [section.element, componentName(section.name)]),
@@ -712,6 +739,7 @@ export function pageSource(
     })
   const used = [...names.values()].sort()
   return [
+    ...(built ? ["import { Built } from './built.tsx'"] : []),
     ...used.map(
       (name) =>
         `import { ${name} } from ${quote(`./${sections.find((s) => componentName(s.name) === name)!.name}.tsx`)}`,
@@ -720,6 +748,7 @@ export function pageSource(
     'export function Page() {',
     '  return (',
     '    <>',
+    ...(built ? ['      <Built />'] : []),
     ...(body ? lines(body, '      ') : []),
     '    </>',
     '  )',

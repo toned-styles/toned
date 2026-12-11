@@ -349,10 +349,11 @@ if (document.querySelector('.phone').classList.contains('ios')) go()
   const sketch = files['feats.sketch.tsx']!
   expect(sketch).toMatch(/':run': \{\s+opacity: '0'/)
   expect(sketch).toContain('data-run=""')
-  // The script only selects .phone: a hook. It reads .ios as a class.
-  expect(sketch).toContain("className: 'ios'")
-  expect(sketch).toContain('data-hook="phone"')
-  expect(files['effects.js']).toContain("classList.contains('ios')")
+  // The script only selects .phone and asks whether it has .ios: both hooks.
+  expect(sketch).toContain('data-hook="phone ios"')
+  expect(files['effects.js']).toContain(
+    "querySelector('[data-hook~=phone]').matches('[data-hook~=ios]')",
+  )
 })
 
 test('html and body are the parts of a document sketch; * is the brand document layer', () => {
@@ -606,16 +607,17 @@ test('a class prefix: kept classes carry it in markup, structural CSS, effects a
 <nav class="nav"><i class="dot"></i><b class="hint">by and now</b></nav>
 <script>
 // a hint, by default
-document.querySelector('.nav').insertAdjacentHTML('beforeend', '<i class="made"></i>')
+document.querySelector('.nav')\nwhere().insertAdjacentHTML('beforeend', '<i class="made"></i>')
 </script>
 </body></html>`,
     readAsset: (href) =>
       href === '/orb.js'
-        ? "el.className = 'orb'\ndocument.querySelector('.dot')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n"
+        ? "el.className = 'orb'\ndocument.querySelector('.dot')\ndocument.querySelector('.made')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\nel.className = 'made'\n"
         : undefined,
     classPrefix: 'hq-',
   })
-  // The rule for what the script builds keeps .nav a class: it takes the prefix.
+  // A script builds .made where the import cannot follow, so it is no part:
+  // the rule for it keeps .nav a class, and that class takes the prefix.
   expect(files['nav.tsx']).toContain('className="hq-nav"')
   expect(files['structural.css']).toMatch(/\.hq-nav\b[^{]*\.made\b/)
   expect(files['effects.js']).toContain("querySelector('.hq-nav')")
@@ -627,12 +629,12 @@ document.querySelector('.nav').insertAdjacentHTML('beforeend', '<i class="made">
   // The orb is the script's own class, styled by the script and the page's CSS
   // alike: it keeps its name everywhere.
   expect(files['public/orb.js']).toBe(
-    "el.className = 'orb'\ndocument.querySelector('[data-hook~=dot]')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\n",
+    "el.className = 'orb'\ndocument.querySelector('[data-hook~=dot]')\ndocument.querySelector('.made')\nconst a = '/x/orb.js'\nconst css = '.orb { inset: 0 }'\nconst hint = '.dot { inset: 0 }'\nel.className = 'made'\n",
   )
   // A hook in text the import cannot read as a selector is listed.
   expect(report.scripts.unrewritten).toContainEqual({
     origin: '/orb.js',
-    line: 5,
+    line: 6,
     reason:
       '.dot is named in text the import cannot read as a selector; the element carries it only as data-hook',
   })
@@ -977,6 +979,28 @@ test('a rule that matches nothing and that no script builds is left out of the s
   expect(files['report.json']).toMatch(/no script builds it: unused/)
 })
 
+test('an element a script builds only to hand to a constructor, as a texture source, reaches no rule', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.hero { padding: 8px }
+.float > :nth-child(1) { transition-delay: 1.3s }
+</style></head><body>
+<section class="hero"><p>x</p></section>
+<script>
+function shadow(THREE) {
+  const c = document.createElement('canvas')
+  c.width = 256
+  const t = new THREE.CanvasTexture(c)
+  return t
+}
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['structural.css']!).not.toMatch(/float/)
+})
+
 test('an element a script builds gets a contextual rule whose subject is any element', () => {
   const { files } = importPage({
     page: 'index.html',
@@ -994,11 +1018,13 @@ document.querySelector('.stage').append(el)
 </body></html>`,
     readAsset: () => undefined,
   })
-  const layer =
-    /@layer toned-built \{([\s\S]*)\n\}/.exec(files['structural.css']!)?.[1] ??
-    ''
-  expect(layer).toMatch(
-    /\.stage:where\([^{]*\) > \* \{[^}]*position: absolute;/,
+  // The built image is a part, and the rule for any child of the stage is its own.
+  expect(files['built.styles.ts']).toMatch(
+    /Layer: \{[^}]*position: 'absolute',[^}]*inset: '0',[^}]*opacity: '0',/,
+  )
+  expect(files['structural.css']).not.toMatch(/toned-built|\.stage/)
+  expect(files['effects.js']).toContain(
+    "el.className = '' + tonedBuilt('layer') + ''",
   )
 })
 
@@ -1029,31 +1055,31 @@ document.querySelector('#thumbs').innerHTML = '<button type="button"><span class
   })
   const css = files['structural.css']!
   const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
-  // The resets and the contextual rule matched markup too: the built elements get them as well.
-  expect(layer).toMatch(
-    /\bimg:where\([^{]*\{[^}]*display: block;[^}]*max-width: 100%;/,
+  // A built element is a part, every rule its copies match in it; one
+  // without a class too, the reset and the contextual rule with it.
+  const built = files['built.styles.ts']!
+  expect(built).toMatch(
+    /Button: \{\s*textColor: 'inherit',\s*cursor: 'pointer',\s*elevation: 'shadow-1',\s*animation: 'pop',/,
   )
-  expect(layer).toMatch(/\bbutton:where\([^{]*\{[^}]*color: inherit;/)
-  expect(layer).toMatch(/\.stage:where\([^{]*\) img \{[^}]*position: absolute;/)
-  // A rule only built elements match lives in the same layer, in source order.
-  expect(layer.indexOf('.stage:where')).toBeLessThan(layer.indexOf('.layer {'))
-  expect(layer).toMatch(/\.play \{[^}]*width: 28px;/)
+  expect(files['effects.js']).toContain(
+    `'<button class="' + tonedBuilt('<button>') + '" type="button">`,
+  )
+  expect(built).toMatch(
+    /Layer: \{[^}]*display: 'block',[^}]*maxWidth: '100%',[^}]*position: 'absolute',[^}]*opacity: '0',/,
+  )
+  expect(built).toMatch(/Play: \{[^}]*width: 7,/)
   // Root variables are substituted, as everywhere else the page reads them.
   expect(css).not.toMatch(/var\(--(ink|render)\)/)
-  expect(layer).toMatch(/\.layer \{[^}]*background: #efebe5;/)
-  expect(layer).toMatch(/box-shadow: 0 0 0 2px #1e1b19;/)
-  // The brand carries \`pop\` under its own name; a copy that plays it finds the keyframes as written.
-  expect(layer).toMatch(/animation-name: pop|animation: pop/)
-  expect(css).toMatch(/@keyframes pop \{/)
+  expect(layer).toBe('')
   // A rule whose subject no script builds stays in its part only.
   expect(css).not.toMatch(/\.hero/)
   // Nothing a script builds is styled outside the layer.
   expect(css.replace(/@layer toned-built \{[\s\S]*\n\}/, '')).not.toMatch(
     /\.layer|\.play|\bimg\b|\bbutton\b/,
   )
-  // The classes the copies read stay on the markup.
+  // The class the copy reads stays on the markup; the parts need none.
   const hero = files['hero.tsx']!
-  expect(hero).toMatch(/\bstage\b/)
+  expect(hero).not.toMatch(/className="[^"]*stage/)
   expect(hero).toMatch(/\bthumbs\b/)
 })
 
@@ -1072,9 +1098,9 @@ document.querySelector('#scope').innerHTML = \`<span class="ann" style="left:\${
 </body></html>`,
     readAsset: () => undefined,
   })
-  const css = files['structural.css']!
-  expect(css).toMatch(/height: var\(--lead, 18px\)/)
-  expect(css).not.toMatch(/height: 18px/)
+  const built = files['built.styles.ts']!
+  expect(built).toMatch(/height: 'var\(--lead, 18px\)'/)
+  expect(built).not.toMatch(/height: '18px'/)
 })
 
 test('a variable a part declares and a script also writes is a parameter of the declared values', () => {
@@ -1128,14 +1154,25 @@ $('#finishes').innerHTML = \`<label class="opt"><input type="radio" name="f"></l
   })
   const css = files['structural.css']!
   const layer = /@layer toned-built \{([\s\S]*)\n\}/.exec(css)?.[1] ?? ''
-  // The built elements keep every rule that can reach them where the script puts them.
-  expect(layer).toMatch(/\bimg:where\([^{]*\{[^}]*display: block;/)
-  expect(layer).toMatch(/\.thumbs:where\([^{]*\) button \{[^}]*width: 40px;/)
-  expect(layer).toMatch(/\.layer \{[^}]*opacity: 0;/)
-  expect(layer).toMatch(
-    /\.play:where\([^{]*\) i \{[^}]*width: 4px;|\.play i \{[^}]*width: 4px;/,
+  // The img a constructor makes gets a constant class, so it is the Layer
+  // part and the markup img is the <img> part: every built element is a
+  // part, the img rule lands in both and nothing is left in the built layer.
+  expect(layer).toBe('')
+  const built = files['built.styles.ts']!
+  expect(built).toMatch(/Img: \{\s*display: 'block',/)
+  expect(built).toMatch(/Layer: \{\s*display: 'block',\s*opacity: '0',/)
+  expect(built).toMatch(/Button: \{\s*width: 10,/)
+  expect(built).toMatch(/I: \{\s*width: 1,/)
+  expect(built).toMatch(/Input: \{\s*appearance: 'none',/)
+  // A class no rule reads is no part; the script writes it as it did.
+  expect(built).not.toMatch(/Play|Opt/)
+  const effects = files['effects.js']!
+  expect(effects).toContain(
+    `'<span class="play"><i class="' + tonedBuilt('<i>') + '"></i></span>'`,
   )
-  expect(layer).toMatch(/input \{[^}]*appearance: none;/)
+  expect(effects).toContain(
+    '<input class="${tonedBuilt(\'<input>\')}" type="radio" name="f">',
+  )
   // No built img sits in a card and no built button in the menu: those rules stay in their parts.
   expect(css).not.toMatch(/\.card|\.menu/)
 })
@@ -1199,4 +1236,679 @@ test('a part that reads a state its section provides keeps a part per value: a n
   const styles = files['strip.styles.ts']!
   expect(styles).not.toContain('.variants(')
   expect(styles).toMatch(/Img3/)
+})
+
+test('an element a script builds is a part of the page built sheet: the ancestor that sets one copy apart provides a context, and the script writes the class the server publishes', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.bars { display: grid; gap: 8px }
+.bar .track { position: relative; height: 6px }
+.bar .fill { position: absolute; height: 100%; background: #333333 }
+.bar.us .fill { background: #cc0000 }
+</style></head><body>
+<section class="hero"><div class="bars"><div class="bar us"><div class="track"></div></div><div class="bar"><div class="track"></div></div></div></section>
+<script>
+document.querySelectorAll('.track').forEach((t) => { t.innerHTML = '<span class="fill"></span>' })
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  // Nothing is left for a global class to carry.
+  expect(files['structural.css']).not.toMatch(/\.fill|\.bar|\.us|toned-built/)
+  expect(files['hero.tsx']).not.toMatch(/className=/)
+  // The built element is a part; the copy under .us reads a context its track provides.
+  const built = files['built.styles.ts']!
+  expect(built).toMatch(/Fill: \{/)
+  expect(built).toMatch(/'@within built-fill=v1': \{/)
+  expect(files['hero.styles.ts']).toMatch(/\$context: 'built-fill=v1'/)
+  expect(files['brand.ts']).toMatch(/'built-fill': \{[^}]*values: \['v1'\]/)
+  // The server publishes the part's class, and the page renders it.
+  expect(files['built.tsx']).toMatch(
+    /<BuiltParts sheet=\{builtStyles\} parts=\{\{ fill: 'Fill' \}\} \/>/,
+  )
+  expect(files['page.tsx']).toMatch(/<Built \/>/)
+  expect(files['sheets.ts']).toMatch(/built/)
+  // The script writes that class.
+  const effects = files['effects.js']!
+  expect(effects).not.toMatch(/class="fill"/)
+  expect(effects).toMatch(/class="' \+ tonedBuilt\('fill'\) \+ '"/)
+  expect(effects).toMatch(/data-toned-built/)
+})
+
+test('an element a script builds without a class is a part too: the script writes the class the server publishes into its tag', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.calls { display: grid; gap: 8px }
+.calls li { position: relative; padding-left: 18px }
+.calls li small { color: #777777 }
+</style></head><body>
+<section class="hero"><ul class="calls"></ul></section>
+<script>
+const calls = document.querySelector('.calls')
+calls.innerHTML = ['a', 'b'].map((t) => '<li>' + t + ' <small>now</small></li>').join('')
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  // Nothing is left for a global class or a tag rule to carry.
+  expect(files['structural.css'] ?? '').not.toMatch(/\.calls|toned-built/)
+  const built = files['built.styles.ts']!
+  expect(built).toMatch(/Li: \{\s*position: 'relative',\s*paddingLeft/)
+  expect(built).toMatch(/Small: \{\s*textColor/)
+  const effects = files['effects.js']!
+  expect(effects).toMatch(/'<li class="' \+ tonedBuilt\('<li>'\) \+ '">'/)
+  expect(effects).toMatch(
+    /<small class="' \+ tonedBuilt\('<small>'\) \+ '">now<\/small>/,
+  )
+})
+
+test('a tag a script also builds where the import cannot follow, or by createElement, keeps its rule in the built layer: a class written into every such tag would reach elements the rule does not', () => {
+  for (const extra of [
+    "window.later = '<li>loose</li>'",
+    "calls.append(document.createElement('li'))",
+  ]) {
+    const { files } = importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.calls li { position: relative; padding-left: 18px }
+</style></head><body>
+<section class="hero"><ul class="calls"></ul></section>
+<script>
+const calls = document.querySelector('.calls')
+calls.innerHTML = '<li>a</li>'
+${extra}
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    })
+    expect(files['structural.css']).toMatch(/\.calls[^{]* li \{/)
+    expect(files['effects.js']).not.toMatch(/tonedBuilt\('<li>'\)/)
+  }
+})
+
+test('an element a constructor or createElement makes and the script then gives a constant class is no classless tag: the tag the markup builds stays a part', () => {
+  for (const make of ['new Image()', "document.createElement('img')"]) {
+    const { files } = importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.thumbs img { width: 100%; object-fit: cover }
+.vis .shot { max-width: 86% }
+</style></head><body>
+<section class="hero"><div class="thumbs" id="thumbs"></div><div class="vis" id="vis"></div></section>
+<script>
+document.querySelector('#thumbs').innerHTML = '<button type="button"><img src="a.webp" alt=""></button>'
+const ni = ${make}
+ni.className = 'shot'
+document.querySelector('#vis').appendChild(ni)
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    })
+    expect(files['structural.css'] ?? '').not.toMatch(/\.thumbs|toned-built/)
+    expect(files['effects.js']).toMatch(
+      /<img class="' \+ tonedBuilt\('<img>'\) \+ '"/,
+    )
+  }
+})
+
+test('an image a script only preloads never reaches the page: the tag the markup builds stays a part', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.thumbs img { width: 100%; object-fit: cover }
+</style></head><body>
+<section class="hero"><div class="thumbs" id="thumbs"></div></section>
+<script>
+const frames = []
+document.querySelector('#thumbs').innerHTML = '<button type="button"><img src="a.webp" alt=""></button>'
+const pre = new Image(); pre.src = 'b.webp'
+pre.decode().then(() => {})
+const im = document.createElement('img'); im.decoding = 'async'
+im.onload = () => { frames[0] = im }
+im.src = 'c.webp'
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/\.thumbs|toned-built/)
+  expect(files['effects.js']).toMatch(
+    /<img class="' \+ tonedBuilt\('<img>'\) \+ '"/,
+  )
+})
+
+test('a built element a script then gives a state class is the part of its other classes, with the state as an attribute', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.stagebox { position: relative }
+.stagebox > * { position: absolute; inset: 0 }
+.stagebox .layer { opacity: 0; transition: opacity .5s }
+.stagebox .layer.on { opacity: 1 }
+</style></head><body>
+<section class="hero"><div class="stagebox" id="stagebox"><img class="still" src="a.webp" alt=""></div></section>
+<script>
+const box = document.querySelector('#stagebox')
+const el = document.createElement('img')
+el.className = 'layer'
+box.appendChild(el)
+requestAnimationFrame(() => el.classList.add('on'))
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const css = files['structural.css'] ?? ''
+  expect(css).not.toMatch(/toned-built|\.stagebox|\.layer/)
+  expect(files['built.styles.ts']).toMatch(/Layer: \{[^]*opacity: '0',/)
+  const effects = files['effects.js']!
+  expect(effects).toContain("el.className = '' + tonedBuilt('layer') + ''")
+  expect(effects).toContain("el.toggleAttribute('data-on', true)")
+  expect(files['built.styles.ts']).toMatch(/':on': \{\s*opacity: '1',/)
+})
+
+test('copies of a built part that match one rule through different selectors of its list read it alike', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+img, video { display: block; max-width: 100% }
+.stage .layer { opacity: 0 }
+</style></head><body>
+<section class="hero"><div class="stage" id="stage"><img class="still" src="a.webp" alt=""></div></section>
+<script>
+const box = document.querySelector('#stage')
+const show = (video) => {
+  const el = video ? document.createElement('video') : new Image()
+  el.className = 'layer'
+  box.appendChild(el)
+}
+show(true)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/toned-built|\.layer/)
+  expect(files['built.styles.ts']).toMatch(
+    /Layer: \{\s*display: 'block',\s*maxWidth: '100%',\s*opacity: '0',\s*\}/,
+  )
+})
+
+test('an element the browser never renders, built where the import cannot follow, takes no rule that does not set display', () => {
+  const page = (rule: string) =>
+    importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.stage { position: relative }
+.stage > * { position: absolute; inset: 0${rule} }
+</style>
+<script>(function(){var l=document.createElement('link');l.rel='preload';l.as='image';l.href='a.webp';document.head.appendChild(l)})()</script>
+</head><body>
+<section class="hero"><div class="stage"><img class="still" src="a.webp" alt=""></div>
+<video class="film" muted></video></section>
+<script>
+const setSrc = (v, base) => { v.innerHTML = \`<source src="\${base}.webm" type="video/webm"><track kind="captions" src="\${base}.vtt">\` }
+setSrc(document.querySelector('.film'), 'f')
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    }).files
+  const quiet = page('')
+  expect(quiet['structural.css'] ?? '').not.toMatch(/toned-built|\.stage/)
+  // A rule that sets display could show what the browser hides: it stays.
+  const shown = page('; display: block')
+  expect(shown['structural.css']).toMatch(/@layer toned-built \{[^]*\.stage/)
+})
+
+test('a tag whose attributes an expression writes is still a part, unless an expression may write its class', () => {
+  const page = (attrs: string) =>
+    importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.opts input { appearance: none }
+</style></head><body>
+<section class="hero"><div class="opts"></div></section>
+<script>
+const on = true, id = 'a', cls = 'x'
+document.querySelector('.opts').innerHTML = \`<input type="radio" ${attrs}>\`
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    }).files
+  const valued = page("value=\"${id}\"${on ? ' checked' : ''}")
+  expect(valued['built.styles.ts']).toMatch(/Input: \{/)
+  expect(valued['effects.js']).toContain(
+    '<input class="${tonedBuilt(\'<input>\')}" type="radio" value="${id}"',
+  )
+  const classed = page("${on ? ' class=\"' + cls + '\"' : ''}")
+  expect(classed['structural.css']).toMatch(/\.opts[^{]* input \{/)
+})
+
+test('a built element whose class a script selects is a part, and carries the name as a hook the script selects instead', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.scope { position: relative }
+.scope .ann { position: absolute; opacity: 0 }
+.scope .ann[data-on] { opacity: 1 }
+.opt .box { width: 10px }
+</style></head><body>
+<section class="hero"><div class="scope" id="scope"></div>
+<label class="opt"><span class="box"></span></label><div id="opts"></div></section>
+<script>
+const s = document.querySelector('#scope')
+s.innerHTML = '<span class="ann">a</span>'
+requestAnimationFrame(() => s.querySelectorAll('.ann').forEach((a) => a.toggleAttribute('data-on', true)))
+document.querySelector('#opts').innerHTML = '<label class="opt"><span class="box"></span></label>'
+console.log(document.querySelectorAll('.box').length)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/\.ann|\.box|toned-built/)
+  const built = files['built.styles.ts']!
+  expect(built).toMatch(/Ann: \{/)
+  expect(built).toMatch(/Box: \{/)
+  const effects = files['effects.js']!
+  expect(effects).toContain(
+    `'<span class="' + tonedBuilt('ann') + '" data-hook="ann">a</span>'`,
+  )
+  expect(effects).toContain(`querySelectorAll('[data-hook~=ann]')`)
+  expect(effects).toContain(
+    `<span class="' + tonedBuilt('box') + '" data-hook="box"></span>`,
+  )
+  expect(effects).toContain(`querySelectorAll('[data-hook~=box]')`)
+  // The page's own box carries the same hook, and no class.
+  const hero = files['hero.tsx']!
+  expect(hero).toMatch(/data-hook="box"/)
+  expect(hero).not.toMatch(/className="[^"]*box/)
+})
+
+test('the built-class reader ends its statement, so a script that opens with a parenthesis still runs', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.x .fill { padding: 4px }
+</style></head><body>
+<section class="hero"><ul class="x" id="x"><li>a</li></ul></section>
+<script>
+(() => { document.querySelector('#x').innerHTML = '<li class="fill">a</li>' })()
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const effects = files['effects.js']!
+  expect(effects).toContain("?? '')();\n")
+  const written: string[] = []
+  const target = {
+    set innerHTML(html: string) {
+      written.push(html)
+    },
+  }
+  const document = {
+    querySelector: () => target,
+    querySelectorAll: () => [
+      { textContent: JSON.stringify({ fill: 'tnd-fill' }) },
+    ],
+  }
+  new Function(
+    'document',
+    `${effects.replace(/^export /gm, '')}\nrunEffects()`,
+  )(document)
+  expect(written).toEqual(['<li class="tnd-fill">a</li>'])
+})
+
+test('a built element whose class a script both sets and selects is a part, and keeps the name beside the part class', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.feat { padding: 8px }
+.feat > * { position: relative; z-index: 1 }
+</style></head><body>
+<section class="hero"><div class="feat" id="feat"><p>a</p></div></section>
+<script>
+const g = document.createElement('span')
+g.className = 'grain'
+const feat = document.querySelector('#feat')
+if (!feat.querySelector('.grain')) feat.append(g)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['built.styles.ts']).toMatch(
+    /Grain: \{[^}]*position: 'relative',[^}]*zIndex: '1',/,
+  )
+  expect(files['structural.css'] ?? '').not.toMatch(/toned-built|\.feat/)
+  expect(files['effects.js']).toContain(
+    "g.className = 'grain ' + tonedBuilt('grain') + ''",
+  )
+  expect(files['effects.js']).toContain("feat.querySelector('.grain')")
+})
+
+test('a class prefix leaves a name a script sets and styles itself as it is in that script, though the markup carries the same name', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.opts .box { padding: 2px }
+</style>
+<script type="module" src="/grain.js"></script>
+</head><body>
+<section class="hero"><div class="opts"><span class="box"></span></div></section>
+<script>
+if (document.querySelector('.box').classList.contains('box')) document.body.dataset.ok = ''
+</script>
+</body></html>`,
+    readAsset: (href) =>
+      href === '/grain.js'
+        ? "const css = '.grain.box { inset: 0 }'\nconst g = document.createElement('span')\ng.className = 'grain box'\nif (!document.querySelector(':scope > .grain.box')) document.body.append(g)\n"
+        : undefined,
+    classPrefix: 'hq-',
+  })
+  // The page script only selects .box: a hook, which the prefix leaves.
+  expect(files['hero.tsx']).toMatch(/data-hook="box"/)
+  expect(files['effects.js']).toContain(
+    "querySelector('[data-hook~=box]').matches('[data-hook~=box]')",
+  )
+  const grain = files['public/grain.js'] ?? ''
+  expect(grain).not.toContain('hq-box')
+})
+
+test('a class a script only asks an element whether it has is a hook, and the script matches it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.duo[data-front="ios"] .ios { z-index: 2 }
+.duo[data-front="and"] .and { z-index: 2 }
+</style></head><body>
+<section class="hero"><div class="duo" data-front="ios"><figure class="ph ios"></figure><figure class="ph and"></figure></div></section>
+<script>
+const duo = document.querySelector('.duo')
+duo.querySelectorAll('.ph').forEach(p => p.addEventListener('click', () => { duo.dataset.front = p.classList.contains('ios') ? 'ios' : 'and' }))
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+    classPrefix: 'hq-',
+  })
+  expect(files['effects.js']).toContain(
+    "p.matches('[data-hook~=ios]') ? 'ios' : 'and'",
+  )
+  expect(files['hero.tsx']).not.toMatch(/hq-ios/)
+  expect(files['hero.tsx']).toMatch(/data-hook="[^"]*\bios\b/)
+})
+
+test('a class prefix leaves a string a script stores as data as it is, though it spells a class', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.duo[data-front="ios"] .ios { z-index: 2 }
+.duo[data-front="and"] .and { z-index: 2 }
+</style></head><body>
+<section class="hero"><div class="duo" data-front="ios"><figure class="ph ios"></figure><figure class="ph and"></figure></div></section>
+<script>
+const duo = document.querySelector('.duo')
+duo.querySelectorAll('.ph').forEach(p => p.addEventListener('click', () => { duo.dataset.front = p.classList.contains('ios') ? 'ios' : 'and' }))
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+    classPrefix: 'hq-',
+  })
+  expect(files['effects.js']).toContain('duo.dataset.front = ')
+  expect(files['effects.js']).toMatch(/\? 'ios' : 'and'/)
+})
+
+test('a script that styles the names it writes into a built part keeps them beside the part class', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.hero .box { position: relative; z-index: 1 }
+</style>
+<script type="module" src="/grain.js"></script>
+</head><body>
+<section class="hero"><span class="box"></span></section>
+</body></html>`,
+    readAsset: (href) =>
+      href === '/grain.js'
+        ? "const css = '.grain { opacity: .5 } .grain.box { inset: 0 }'\nconst hero = document.querySelector('.hero')\nconst g = document.createElement('span')\ng.className = 'grain box'\nif (!hero.querySelector(':scope > .grain.box')) hero.append(g)\n"
+        : undefined,
+  })
+  const grain = files['public/grain.js'] ?? ''
+  expect(grain).toContain("tonedBuilt('grain box')")
+  expect(grain).toContain(
+    "g.className = 'grain box ' + tonedBuilt('grain box')",
+  )
+})
+
+test.each([
+  ['', 'no stop of its own'],
+  [
+    '@media (prefers-reduced-motion: reduce) { * { animation: none !important } }',
+    'a stop on elements only',
+  ],
+])(
+  'a rule that only stops animations below a part is a style of each descendant that animates, not a structural rule (%#: %s)',
+  (stop) => {
+    const { files } = importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+${stop}
+@keyframes pulse { to { opacity: .2 } }
+.viz { padding: 4px }
+.viz .dot { animation: pulse 2s infinite }
+.viz .ring::after { content: ''; animation: pulse 3s infinite }
+.viz .bar { opacity: .5 }
+@media (prefers-reduced-motion: reduce) {
+  .viz *, .viz *::before, .viz *::after { animation: none !important }
+}
+</style></head><body>
+<section class="feats"><div class="viz"><span class="dot"></span><span class="ring"></span><span class="bar"></span></div></section>
+</body></html>`,
+      readAsset: () => undefined,
+    })
+    expect(files['structural.css'] ?? '').not.toMatch(/animation: none/)
+    const sketch = files['feats.sketch.tsx']!
+    const part = (name: string) =>
+      sketch.slice(sketch.indexOf(`    ${name}: {`)).split(/\n    \w+: \{/)[0]!
+    // The page's own `*` stop already stops the dot: its animation's
+    // reducedMotion carries that. No page stop reaches the ring's ::after.
+    if (stop) expect(part('Dot')).not.toMatch(/@reduced-motion/)
+    else
+      expect(part('Dot')).toMatch(/'@reduced-motion': \{\s+animation: 'none'/)
+    expect(part('Ring')).toMatch(
+      /'@reduced-motion': \{\s+'::after': \{\s+animation: 'none'/,
+    )
+    expect(part('Bar')).not.toMatch(/animation/)
+    expect(sketch).not.toMatch(/className: 'viz'/)
+  },
+)
+
+test('a rule that only pauses animations reaches a built element only when something may animate it', () => {
+  const page = (css: string, script = '') =>
+    importPage({
+      page: 'index.html',
+      html: `<!doctype html><html><head><style>
+.art { padding: 4px }
+main > section.zz * { animation-play-state: paused !important }
+${css}
+</style></head><body><main>
+<section class="feature" id="f"><div class="art" id="art"></div></section>
+</main>
+<script>
+const f = document.querySelector('#f')
+new IntersectionObserver(([e]) => f.classList.toggle('zz', !e.isIntersecting)).observe(f)
+const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+document.querySelector('#art').appendChild(svg)
+${script}
+</script>
+</body></html>`,
+      readAsset: () => undefined,
+    }).files['structural.css'] ?? ''
+  expect(page('')).not.toMatch(/animation-play-state/)
+  expect(page('', "svg.style.animation = 'spin 1s infinite'")).toMatch(
+    /animation-play-state: paused !important/,
+  )
+  expect(
+    page(
+      '@keyframes spin { to { rotate: 1turn } }\nsvg { animation: spin 1s infinite }',
+    ),
+  ).toMatch(/@layer toned-built[\s\S]*animation-play-state: paused !important/)
+})
+
+test('a name a script writes only into the parts it builds, and selects, leaves the markup as a hook; another script that styles the same name itself does not keep it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.opt { display: block }
+.opt input:checked + .box { padding: 2px }
+.sw .opt .box { margin: 1px }
+</style>
+<script type="module" src="/grain.js"></script>
+</head><body>
+<section class="hero"><div class="devs"><label class="opt"><input type="radio" name="d" value="ring"><span class="box"><img src="a.png" alt=""></span></label></div>
+<div class="sw" id="finishes"></div></section>
+<script>
+const d = 'ring'
+document.querySelectorAll(\`.devs input[value="\${d}"] + .box img\`).forEach((im) => { im.alt = d })
+document.querySelector('#finishes').innerHTML = ['a', 'b'].map((f) => \`<label class="opt"><input type="radio" name="f" value="\${f}"><span class="box"></span></label>\`).join('')
+</script>
+</body></html>`,
+    readAsset: (href) =>
+      href === '/grain.js'
+        ? "const css = '.grain.box { inset: 0 }'\nconst g = document.createElement('span')\ng.className = 'grain box'\nif (!document.querySelector(':scope > .grain.box')) document.body.append(g)\n"
+        : undefined,
+    classPrefix: 'hq-',
+  })
+  const markup = Object.entries(files)
+    .filter(([path]) => path.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(markup).not.toMatch(/hq-(?:opt|box)/)
+  expect(markup).toContain('data-hook="box"')
+  expect(files['effects.js']).toContain('+ [data-hook~=box] img')
+  expect(files['effects.js']).not.toMatch(/hq-(?:opt|box)/)
+  expect(files['effects.js']).toContain(
+    '<span class="${tonedBuilt(\'box\')}" data-hook="box">',
+  )
+  // The script that styles its own names is served as it was.
+  expect(files['public/grain.js']).toBeUndefined()
+})
+
+test('a class a script adds to an element it selects reaches a built element only when the built element can be what it selects', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.cfg h2 .swap { display: inline-block }
+canvas.swap { opacity: 0 }
+</style></head><body>
+<section class="hero"><div class="cfg"><h2><span class="swap">Ring</span></h2></div><canvas id="cv"></canvas><div class="list"></div></section>
+<script>
+const cv = document.querySelector('#cv')
+cv.classList.add('swap')
+setTimeout(() => cv.classList.remove('swap'), 300)
+document.addEventListener('pick', (e) => { e.target.innerHTML = \`<span>\${e.detail}</span>\` })
+</script>
+</body></html>`,
+    classPrefix: 'hq-',
+  })
+  expect(files['structural.css'] ?? '').not.toContain('cfg')
+  const markup = Object.entries(files)
+    .filter(([path]) => path.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(markup).not.toContain('hq-cfg')
+})
+
+test('an element a script makes with only state classes is the part of its tag: the script gives it the class where it makes it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.card .vis img { max-height: 100% }
+.c-dev .vis img { position: absolute }
+.c-dev .vis img.out { opacity: 0 }
+</style></head><body>
+<section class="hero"><article class="card c-dev"><div class="vis" id="v"><img src="a.png" alt=""></div></article></section>
+<script>
+const vis = document.querySelector('#v'), old = vis.querySelector('img'), ni = new Image()
+ni.src = 'b.png'; ni.alt = ''; ni.className = 'out'; vis.appendChild(ni)
+requestAnimationFrame(() => { ni.classList.remove('out'); old.classList.add('out') })
+</script>
+</body></html>`,
+    classPrefix: 'hq-',
+  })
+  expect(files['structural.css'] ?? '').not.toMatch(/card|vis|c-dev/)
+  const markup = Object.entries(files)
+    .filter(([path]) => path.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(markup).not.toMatch(/hq-(?:card|vis|c-dev)/)
+  expect(files['effects.js']).toContain(
+    "ni = Object.assign(new Image(), { className: tonedBuilt('<img>') })",
+  )
+  expect(files['effects.js']).not.toContain('ni.className')
+})
+
+test('a bare rule for a class that no markup carries and the page uses only as the state of a part is a name clash: left out and reported', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.sw { width: 36px; height: 22px; background: #4C8A62 }
+.sw::after { content: ""; position: absolute }
+.card { display: flex; width: 352px }
+.card.sw .txt { opacity: 0 }
+</style></head><body>
+<section class="hero"><a class="card" href="#" data-card><span class="txt">Band</span></a></section>
+<script>
+const card = document.querySelector('[data-card]')
+card.classList.add('sw')
+setTimeout(() => card.classList.remove('sw'), 260)
+</script>
+</body></html>`,
+  })
+  const css = files['structural.css'] ?? ''
+  expect(css).not.toMatch(/sw/)
+  expect(files['report.json']).toMatch(
+    /no markup carries \.sw; a script adds it only as the state of \.card, which this rule does not name: a name clash, left out/,
+  )
+  const parts = Object.entries(files)
+    .filter(([path]) => path.endsWith('.ts') || path.endsWith('.tsx'))
+    .map(([, text]) => text)
+    .join('\n')
+  expect(parts).toMatch(/opacity: '0'/)
+  expect(parts).not.toContain('36')
+})
+
+test('a page element whose state a script sets is the context provider of the built elements that read it, though no markup element reads it', () => {
+  const { files } = importPage({
+    page: 'index.html',
+    html: `<!doctype html><html><head><style>
+.bars { display: grid; gap: 4px }
+.bar { padding: 14px 0 }
+.track { position: relative; height: 40px }
+.js .bar .fill { transform: scaleX(0); transition: transform .6s }
+.js .bars.in .fill { transform: none }
+.js .bar:nth-child(2) .fill { transition-delay: .1s }
+</style></head><body>
+<section class="cmp"><div class="bars" id="bars"><div class="bar"><span class="track"></span></div><div class="bar"><span class="track"></span></div></div></section>
+<script>
+document.documentElement.classList.add('js')
+const box = document.querySelector('#bars')
+for (const track of box.querySelectorAll('.track')) {
+  const fill = document.createElement('span')
+  fill.className = 'fill'
+  track.appendChild(fill)
+}
+new IntersectionObserver(([entry]) => { if (entry.isIntersecting) box.classList.add('in') }).observe(box)
+</script>
+</body></html>`,
+    readAsset: () => undefined,
+  })
+  const built = files['built.styles.ts']!
+  expect(built).toContain("'@within bars:in'")
+  expect(built).toContain("'@within bar:nth-child-2'")
+  const styles = Object.entries(files)
+    .filter(
+      ([path]) => path.endsWith('.styles.ts') && path !== 'built.styles.ts',
+    )
+    .map(([, text]) => text)
+    .join('\n')
+  expect(styles).toMatch(/\$context: '[^']*\bbars\b/)
+  expect(styles).toMatch(/\$context: '[^']*\bbar\b/)
 })
