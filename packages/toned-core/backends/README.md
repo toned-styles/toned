@@ -168,6 +168,28 @@ backends can implement the same optional hook to reject unsupported authored pla
 Platform specialization still precedes this check, so native-only branches are
 irrelevant to an inline web renderer. The inline profile is not a PDF/native adapter.
 
+### Dark mode in email
+
+Pass a `definePalette` palette instead of resolving colours in the token
+resolvers, and the renderer handles the other themes too:
+
+```ts
+const email = createInlineRenderer(ui, {
+  tokens: { base: 4 },
+  palette, // { ink: { light: '#0b1220', dark: '#f4f6f8' }, … }
+  themeSelectors: { dark: ['[data-ogsc]'] }, // Outlook.com
+})
+email.resolve(sheet).Card // { style: { …light values }, className: 'tnd-bgColor-card' }
+email.themeCss // put it in the email's <style>
+```
+
+The default theme renders inline. A token value whose output differs in
+another theme marks the part with a `tnd-<token>-<value>` class, and `themeCss`
+holds that theme's `!important` overrides under `prefers-color-scheme` and each
+extra selector. The CSS comes from the system and palette alone, so it is
+complete before any sheet resolves. A part loses a value's class when a later
+declaration overrides one of the fields that value writes.
+
 ## PDF point profile
 
 `pdfBackend` / `createPdfRenderer` support the common static React PDF and Forme
