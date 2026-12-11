@@ -7,6 +7,8 @@ import {
   nativeBackend,
   pdfBackend,
 } from '../backends/index.ts'
+import type { ThemeSelectors } from '../backends/inline-themes.ts'
+import { inlineThemes } from '../backends/inline-themes.ts'
 import type { BuildManifest } from '../build/index.ts'
 import {
   assertManifestConditions,
@@ -26,6 +28,7 @@ import {
   recordAnimation,
 } from '../system/animations.ts'
 import { ownerOf } from '../system/owner.ts'
+import type { Palette } from '../system/palette.ts'
 import type { SystemTheme } from '../system/theme-types.ts'
 import { createTokenComposer } from '../system/token-composer.ts'
 import type {
@@ -378,12 +381,43 @@ export function createNativeRenderer<S extends TokenStyleDeclaration>(
   return createRenderer(system, { ...options, backend: nativeBackend })
 }
 
-/** Static HTML/email output with explicit literal theme tokens and no global installation. */
+/**
+ * Static HTML/email output with explicit literal theme tokens and no global installation.
+ *
+ * With a `palette`, the default theme renders inline and `themeCss` carries the
+ * `<style>` text that switches to the palette's other themes: `prefers-color-scheme`
+ * for a theme with a `colorScheme`, plus any `themeSelectors` ancestors. Parts
+ * get the `tnd-` classes those rules target. See backends/inline-themes.ts.
+ */
 export function createInlineRenderer<S extends TokenStyleDeclaration>(
   system: TokenSystem<S>,
-  options: { tokens: SystemTheme<NoInfer<S>> },
-) {
-  return createRenderer(system, { ...options, backend: inlineBackend })
+  options: {
+    tokens: SystemTheme<NoInfer<S>>
+    palette?: Palette
+    themeSelectors?: ThemeSelectors
+  },
+): PureRenderer<S> & { readonly themeCss: string } {
+  if (!options.palette)
+    return Object.freeze({
+      ...createRenderer(system, {
+        tokens: options.tokens,
+        backend: inlineBackend,
+      }),
+      themeCss: '',
+    })
+  const themes = inlineThemes(
+    system,
+    options.palette,
+    options.tokens as Tokens,
+    options.themeSelectors,
+  )
+  return Object.freeze({
+    ...createRenderer(system, {
+      tokens: themes.tokens as SystemTheme<NoInfer<S>>,
+      backend: themes.backend,
+    }),
+    themeCss: themes.css,
+  })
 }
 
 /** Static PDF point values in the supported React PDF/Forme profile. */
