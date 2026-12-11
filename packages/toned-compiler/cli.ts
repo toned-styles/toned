@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { proposeValueEdit } from './edits.ts'
+import { IMPORT_USAGE, parseImportArgs, runImport } from './import/command.ts'
 import { DesignProject } from './project.ts'
 import { parseEditRequest, parseQuery } from './requests.ts'
 import { loadWorkspace } from './workspace.ts'
@@ -11,12 +12,20 @@ const args = process.argv.slice(2),
   command = args[0] ?? 'help'
 if (command === 'help' || command === '--help') {
   process.stdout.write(
-    'toned inspect <directory> [kind] [name] [--offset=N] [--limit=N]\ntoned propose <directory> <JSON scoped edit request>\n\nInspect returns a bounded page of source declarations. Propose returns a revision-bound source patch without writing files. Start the editor server with toned-lsp --stdio.\n',
+    `toned inspect <directory> [kind] [name] [--offset=N] [--limit=N]\ntoned propose <directory> <JSON scoped edit request>\n${IMPORT_USAGE}\n\nInspect returns a bounded page of source declarations. Propose returns a revision-bound source patch without writing files. Import turns an HTML page and its CSS into toned sketches, a vocabulary and a report. Start the editor server with toned-lsp --stdio.\n`,
+  )
+} else if (command === 'import') {
+  const { report } = await runImport(parseImportArgs(args.slice(1)))
+  const { counts } = report
+  process.stdout.write(
+    `${counts.declarations} declarations: ${counts.token} token, ${counts.raw} raw, ${counts.structural} structural; ${report.sections.length} sketches\n`,
   )
 } else {
   const directory = args[1]
   if (!directory || !['inspect', 'propose'].includes(command))
-    throw new Error('Expected toned inspect|propose <directory>; use --help')
+    throw new Error(
+      'Expected toned inspect|propose <directory> or toned import <page.html>; use --help',
+    )
   const project = new DesignProject()
   try {
     const indexed = await loadWorkspace(

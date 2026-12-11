@@ -1,0 +1,856 @@
+/**
+ * The vocabulary: the fewest tokens that cover a page's values within
+ * tolerance, and the outcome of each declaration against it.
+ *
+ * Without a system, values cluster greedily, most frequent first: colours
+ * within OKLab ΔE 2 (alpha apart, in 5% steps), lengths onto the 4px step
+ * scale within 2px or into fluid clamps, radii and shadow layers within 2px,
+ * durations within 50 ms. With a system, the same classifier runs against the
+ * system's vocabulary and anything outside tolerance is drift: raw, with the
+ * nearest token and its distance. No token is ever added to a given system.
+ *
+ * @module import/vocabulary
+ */
+import { DEFAULT_TOLERANCE, deltaE, type Rgba } from '@toned/core/nearest'
+import { STEPS } from '@toned/systems/site'
+
+import { splitList } from './css.ts'
+import {
+  animationDurations,
+  measureClamp,
+  measureColor,
+  measureShadow,
+  measureTransition,
+  toMs,
+  toPx,
+  words,
+  type ShadowLayer,
+} from './values.ts'
+
+export type TypeRole = {
+  fontFamily?: string
+  fontSize: string
+  lineHeight?: string
+  letterSpacing?: string
+}
+
+/** Plain data, the shape `vocabulary.ts` is written in and `--system` is read in. */
+export interface Vocabulary {
+  /** Colour name to its opaque value. Alpha is a suffix (`ink/12`), not a token. */
+  colors: Record<string, string>
+  /** The alpha steps the page uses, in percent. */
+  alphas: number[]
+  fonts: Record<string, string>
+  type: Record<string, TypeRole>
+  radii: Record<string, string>
+  shadows: Record<string, string>
+  /** Material name to its backdrop filter. */
+  materials: Record<string, string>
+  widths: Record<string, string>
+  fluid: Record<string, string>
+  ease: string
+  durations: Record<string, number>
+}
+
+/** One declaration's value, after root variables are substituted. */
+export interface Use {
+  id: number
+  /** camelCase, or a custom property as written. */
+  property: string
+  value: string
+  /** Declarations sharing a rule share a type role. */
+  rule: number
+  /** Variables the value still reads at runtime. */
+  runtime?: string[]
+}
+
+export type Outcome =
+  | {
+      kind: 'token'
+      prop: string
+      token: string
+      distance?: number
+      unit?: 'ΔE' | 'px' | 'ms'
+    }
+  | { kind: 'raw'; reason: string }
+  | { kind: 'structural'; reason: string }
+
+const T = DEFAULT_TOLERANCE
+
+/** Paint properties and the site prop each sets. */
+const PAINT: Record<string, string> = {
+  color: 'textColor',
+  backgroundColor: 'bgColor',
+  background: 'bgColor',
+  borderColor: 'borderColor',
+  fill: 'svgFill',
+  stroke: 'svgStroke',
+}
+const BORDERS: Record<string, string> = {
+  border: 'borderWidth',
+  borderTop: 'borderTopWidth',
+  borderBottom: 'borderBottomWidth',
+}
+const SPACE: Record<string, string> = {
+  padding: 'padding',
+  paddingInline: 'paddingX',
+  paddingBlock: 'paddingY',
+  paddingTop: 'paddingTop',
+  paddingBottom: 'paddingBottom',
+  paddingLeft: 'paddingLeft',
+  paddingRight: 'paddingRight',
+  gap: 'gap',
+  rowGap: 'rowGap',
+  columnGap: 'columnGap',
+  width: 'width',
+  height: 'height',
+  minWidth: 'minWidth',
+  minHeight: 'minHeight',
+  maxWidth: 'maxWidth',
+  maxHeight: 'maxHeight',
+}
+const OFFSETS = new Set(['top', 'left', 'right', 'bottom'])
+const TYPE_PROPS = new Set([
+  'fontSize',
+  'lineHeight',
+  'letterSpacing',
+  'fontFamily',
+  'font',
+])
+
+/** Site keyword props: property to the values the system enumerates. */
+const KEYWORDS: Record<string, readonly string[]> = {
+  display: [
+    'block',
+    'inline',
+    'inline-block',
+    'flex',
+    'inline-flex',
+    'grid',
+    'none',
+  ],
+  position: ['static', 'relative', 'absolute', 'fixed', 'sticky'],
+  overflow: ['hidden', 'auto', 'visible', 'scroll'],
+  overflowX: ['hidden', 'auto', 'visible', 'scroll', 'clip'],
+  overflowY: ['hidden', 'auto', 'visible', 'scroll'],
+  flexDirection: ['column', 'column-reverse', 'row', 'row-reverse'],
+  flexWrap: ['wrap', 'wrap-reverse', 'nowrap'],
+  flexGrow: ['0', '1'],
+  flexShrink: ['0', '1'],
+  flex: ['1', 'none'],
+  justifyContent: [
+    'normal',
+    'flex-start',
+    'flex-end',
+    'center',
+    'space-between',
+    'space-around',
+    'space-evenly',
+    'stretch',
+  ],
+  justifyItems: ['flex-start', 'flex-end', 'center', 'stretch'],
+  justifySelf: ['auto', 'flex-start', 'flex-end', 'center', 'stretch'],
+  alignContent: [
+    'normal',
+    'flex-start',
+    'flex-end',
+    'center',
+    'space-between',
+    'space-around',
+    'space-evenly',
+    'baseline',
+    'stretch',
+  ],
+  alignItems: ['flex-start', 'flex-end', 'center', 'baseline', 'stretch'],
+  alignSelf: [
+    'auto',
+    'flex-start',
+    'flex-end',
+    'center',
+    'baseline',
+    'stretch',
+  ],
+  placeItems: ['start', 'end', 'center', 'baseline', 'stretch'],
+  placeSelf: ['auto', 'start', 'end', 'center', 'stretch'],
+  zIndex: ['0', '1', '2', '3', '4', '5', '6', '10', '20', '30', '40', '50'],
+  cursor: [
+    'auto',
+    'default',
+    'pointer',
+    'text',
+    'not-allowed',
+    'grab',
+    'grabbing',
+  ],
+  pointerEvents: ['auto', 'none'],
+  objectFit: ['cover', 'contain', 'fill', 'none'],
+  textAlign: ['left', 'center', 'right'],
+  fontStyle: ['italic'],
+  listStyle: ['none'],
+}
+/** Keyword props whose site token takes any string. */
+const FREE = new Set(['aspectRatio', 'objectPosition'])
+const WEIGHTS: Record<string, string> = {
+  '400': 'normal',
+  normal: 'normal',
+  '500': 'medium',
+  '600': 'semibold',
+  '700': 'bold',
+  bold: 'bold',
+}
+/** The site's transition groups, as property sets. */
+const TRANSITIONS: Record<string, string> = {
+  colors: 'background-color,border-color,color',
+  opacity: 'opacity',
+  transform: 'transform',
+  shadow: 'box-shadow',
+  all: 'background-color,border-color,box-shadow,color,opacity,transform',
+}
+
+const squash = (value: string) => value.replace(/\s+/g, ' ').trim()
+const hex = ({ r, g, b }: Rgba) =>
+  `#${[r, g, b].map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`
+const alphaStep = (a: number) => Math.round(a * 20) * 5
+
+const tally = <K>(items: K[]) => {
+  const counts = new Map<K, number>()
+  for (const item of items) counts.set(item, (counts.get(item) ?? 0) + 1)
+  return [...counts].sort((a, b) => b[1] - a[1])
+}
+
+/** Greedy clustering: each value joins the first seed within tolerance. */
+function cluster<V>(
+  values: [string, number][],
+  measure: (raw: string) => V | undefined,
+  close: (a: V, b: V) => boolean,
+  seeds: [string, string][] = [],
+): { name?: string; seed: string; measured: V; members: string[] }[] {
+  const clusters: {
+    name?: string
+    seed: string
+    measured: V
+    members: string[]
+  }[] = []
+  const place = (raw: string, name?: string) => {
+    const measured = measure(raw)
+    if (measured === undefined) return
+    const hit = clusters.find((c) => close(c.measured, measured))
+    if (hit) {
+      hit.members.push(raw)
+      if (name && !hit.name) hit.name = name
+    } else clusters.push({ name, seed: raw, measured, members: [raw] })
+  }
+  for (const [name, raw] of seeds) place(raw, name)
+  for (const [raw] of values) place(raw)
+  return clusters
+}
+
+const colorOf = (use: Use): string | undefined => {
+  if (PAINT[use.property]) return use.value
+  if (BORDERS[use.property] || use.property === 'borderTop')
+    return words(use.value).find((word) => measureColor(word))
+  return undefined
+}
+
+const nameOf = (name: string) =>
+  name
+    .replace(/^--/, '')
+    .replace(/^(color|font)-/, '')
+    .replace(/[^a-zA-Z0-9-]/g, '-')
+
+/** The font tuples per rule: the candidates for type roles. */
+function typeTuples(uses: Use[]) {
+  const byRule = new Map<number, Partial<TypeRole>>()
+  for (const use of uses) {
+    if (!TYPE_PROPS.has(use.property)) continue
+    const tuple = byRule.get(use.rule) ?? {}
+    if (use.property === 'font') Object.assign(tuple, parseFont(use.value))
+    else tuple[use.property as keyof TypeRole] = squash(use.value)
+    byRule.set(use.rule, tuple)
+  }
+  return byRule
+}
+
+/** `600 1rem/1.4 var(--sans)` as its parts. */
+function parseFont(value: string): Partial<TypeRole> {
+  const parts = words(value)
+  const index = parts.findIndex((word) => {
+    const [size] = word.split('/')
+    return toPx(size!) !== undefined || measureClamp(size!) !== undefined
+  })
+  if (index < 0) return {}
+  const [fontSize, lineHeight] = parts[index]!.split('/')
+  return {
+    fontSize,
+    ...(lineHeight ? { lineHeight } : {}),
+    fontFamily: parts.slice(index + 1).join(' ') || undefined,
+  }
+}
+
+const sizeKey = (size: string): number | undefined => {
+  const px = toPx(size)
+  if (px !== undefined) return Math.round(px)
+  const fluid = measureClamp(size)
+  return fluid ? Math.round(fluid.max) : undefined
+}
+
+const roleKey = (tuple: Partial<TypeRole>) => {
+  if (!tuple.fontSize || sizeKey(tuple.fontSize) === undefined) return undefined
+  return [
+    tuple.fontFamily ?? '',
+    squash(tuple.fontSize),
+    tuple.lineHeight ?? '',
+    tuple.letterSpacing ?? '',
+  ].join('|')
+}
+
+/** Build the vocabulary that covers these uses. */
+export function buildVocabulary(
+  uses: Use[],
+  rootVars: ReadonlyMap<string, string>,
+): Vocabulary {
+  const live = uses.filter((use) => !use.runtime?.length)
+  const seedsOf = (test: (value: string) => boolean) =>
+    [...rootVars]
+      .filter(([, value]) => test(value))
+      .map(([name, value]) => [nameOf(name), value] as [string, string])
+
+  // Colours, opaque, with alpha steps apart.
+  const colorUses = live.flatMap((use) => {
+    const raw = colorOf(use)
+    const color = raw && measureColor(raw)
+    return color && color.a > 0 ? [raw] : []
+  })
+  const opaque = (raw: string) => {
+    const color = measureColor(raw)
+    return color ? { ...color, a: 1 } : undefined
+  }
+  const colorClusters = cluster(
+    tally(colorUses),
+    opaque,
+    (a, b) => deltaE(a, b) <= T.color,
+    seedsOf((value) => {
+      const color = measureColor(value)
+      return !!color && color.a === 1
+    }),
+  )
+  const colors: Record<string, string> = {}
+  let tone = 0
+  for (const c of colorClusters)
+    colors[c.name ?? `tone-${++tone}`] = c.name ? c.seed : hex(c.measured)
+  const alphas = [
+    ...new Set(
+      colorUses
+        .map((raw) => measureColor(raw)!.a)
+        .filter((a) => a < 1)
+        .map(alphaStep),
+    ),
+  ].sort((a, b) => a - b)
+
+  // Fluid steps.
+  const clampUses = live.flatMap((use) =>
+    words(use.value).filter((word) => measureClamp(word)),
+  )
+  const fluidClusters = cluster(
+    tally(clampUses),
+    measureClamp,
+    (a, b) =>
+      Math.abs(a.min - b.min) <= T.length &&
+      Math.abs(a.max - b.max) <= T.length,
+    seedsOf((value) => !!measureClamp(value)),
+  )
+  const fluid: Record<string, string> = {}
+  let fluidIndex = 0
+  for (const c of fluidClusters)
+    fluid[c.name ?? `fluid-${++fluidIndex}`] = c.seed
+
+  // Page widths: max-widths past the step scale.
+  const widthUses = live.flatMap((use) => {
+    if (use.property !== 'maxWidth') return []
+    const px = toPx(use.value)
+    return px !== undefined && px > STEPS.at(-1)! * 4 + T.length
+      ? [use.value]
+      : []
+  })
+  const widthClusters = cluster(
+    tally(widthUses),
+    toPx,
+    (a, b) => Math.abs(a - b) <= T.length,
+    seedsOf((value) => (toPx(value) ?? 0) > STEPS.at(-1)! * 4 + T.length),
+  )
+  const widths: Record<string, string> = {}
+  for (const c of widthClusters)
+    widths[c.name ?? `w${Math.round(c.measured)}`] = c.seed
+
+  // Radii.
+  const radiusUses = live.flatMap((use) =>
+    use.property === 'borderRadius' && words(use.value).length === 1
+      ? [use.value]
+      : [],
+  )
+  const radii: Record<string, string> = {}
+  for (const c of cluster(
+    tally(radiusUses.filter((raw) => !isFull(raw))),
+    toPx,
+    (a, b) => Math.abs(a - b) <= T.length,
+  ))
+    if (c.measured > 0) radii[`r${Math.round(c.measured)}`] = c.seed
+
+  // Shadows.
+  const shadowUses = live.flatMap((use) =>
+    use.property === 'boxShadow' && use.value !== 'none' ? [use.value] : [],
+  )
+  const shadows: Record<string, string> = {}
+  let shadowIndex = 0
+  for (const c of cluster(tally(shadowUses), measureShadow, sameShadow))
+    shadows[`shadow-${++shadowIndex}`] = c.seed
+
+  // Materials.
+  const materials: Record<string, string> = {}
+  let materialIndex = 0
+  for (const [raw] of tally(
+    live.flatMap((use) =>
+      /^(Webkit)?[bB]ackdropFilter$/.test(use.property) && use.value !== 'none'
+        ? [squash(use.value)]
+        : [],
+    ),
+  ))
+    materials[`material-${++materialIndex}`] = raw
+
+  // Durations: the most used is `base`.
+  const durationUses = live.flatMap((use) => {
+    if (use.property === 'transition')
+      return measureTransition(use.value).flatMap((layer) =>
+        layer.duration ? [`${layer.duration}ms`] : [],
+      )
+    if (
+      use.property === 'transitionDuration' ||
+      use.property === 'animationDuration'
+    )
+      return splitList(use.value).filter((v) => toMs(v))
+    if (use.property === 'animation')
+      return animationDurations(use.value).map((ms) => `${ms}ms`)
+    return []
+  })
+  const durations: Record<string, number> = {}
+  for (const [index, c] of cluster(
+    tally(durationUses),
+    toMs,
+    (a, b) => Math.abs(a - b) <= T.duration,
+  ).entries())
+    durations[index === 0 ? 'base' : `d${Math.round(c.measured)}`] = c.measured
+  if (!('base' in durations)) durations.base = 300
+
+  // Ease: the root's, else the most used cubic-bezier.
+  const easings = live.flatMap((use) =>
+    use.property === 'transition'
+      ? measureTransition(use.value).flatMap((layer) =>
+          layer.easing ? [layer.easing] : [],
+        )
+      : use.property === 'transitionTimingFunction'
+        ? [use.value]
+        : [],
+  )
+  const rootEase = [...rootVars].find(([name]) => /ease/.test(name))?.[1]
+  const ease = rootEase ?? tally(easings)[0]?.[0] ?? 'ease'
+
+  // Fonts and type roles.
+  const fonts: Record<string, string> = {}
+  for (const [name, value] of seedsOf((value) =>
+    /,\s*(sans-serif|serif|monospace|system-ui)\b/.test(value),
+  ))
+    fonts[name] = value
+  let fontIndex = 0
+  const tuples = typeTuples(live)
+  for (const tuple of tuples.values()) {
+    if (!tuple.fontFamily) continue
+    if (!Object.values(fonts).includes(tuple.fontFamily))
+      fonts[`font-${++fontIndex}`] = tuple.fontFamily
+  }
+  const roles = tally(
+    [...tuples.values()].flatMap((tuple) => {
+      const key = roleKey(tuple)
+      return key ? [key] : []
+    }),
+  )
+  const type: Record<string, TypeRole> = {}
+  const sorted = roles
+    .map(([key]) => key)
+    .sort(
+      (a, b) =>
+        (sizeKey(b.split('|')[1]!) ?? 0) - (sizeKey(a.split('|')[1]!) ?? 0),
+    )
+  for (const [index, key] of sorted.entries()) {
+    const [fontFamily, fontSize, lineHeight, letterSpacing] = key.split('|')
+    type[`type-${index + 1}`] = {
+      ...(fontFamily ? { fontFamily } : {}),
+      fontSize: fontSize!,
+      ...(lineHeight ? { lineHeight } : {}),
+      ...(letterSpacing ? { letterSpacing } : {}),
+    }
+  }
+
+  return {
+    colors,
+    alphas,
+    fonts,
+    type,
+    radii,
+    shadows,
+    materials,
+    widths,
+    fluid,
+    ease,
+    durations,
+  }
+}
+
+const isFull = (raw: string) => {
+  const px = toPx(raw)
+  return raw.trim() === '50%' || (px !== undefined && px >= 999)
+}
+
+const sameLayer = (a: ShadowLayer, b: ShadowLayer) =>
+  a.inset === b.inset &&
+  a.lengths.length === b.lengths.length &&
+  a.lengths.every((n, i) => Math.abs(n - b.lengths[i]!) <= T.length) &&
+  (!a.color || !b.color
+    ? a.color === b.color
+    : deltaE(a.color, b.color) <= T.color &&
+      Math.abs(a.color.a - b.color.a) <= 0.05)
+
+const sameShadow = (a: ShadowLayer[], b: ShadowLayer[]) =>
+  a.length === b.length && a.every((layer, i) => sameLayer(layer, b[i]!))
+
+type Hit = { token: string; distance: number; unit: 'ΔE' | 'px' | 'ms' }
+
+const nearestColor = (vocab: Vocabulary, raw: string): Hit | undefined => {
+  const color = measureColor(raw)
+  if (!color) return undefined
+  let best: Hit | undefined
+  for (const [name, value] of Object.entries(vocab.colors)) {
+    const own = measureColor(value)
+    if (!own) continue
+    const distance = deltaE(own, color)
+    if (!best || distance < best.distance) {
+      const pct = alphaStep(color.a)
+      best = {
+        token: color.a >= 1 ? name : `${name}/${pct}`,
+        distance,
+        unit: 'ΔE',
+      }
+    }
+  }
+  return best
+}
+
+const nearestSpace = (vocab: Vocabulary, raw: string): Hit | undefined => {
+  const value = raw.trim()
+  if (value === 'auto' || value === '100%')
+    return { token: value, distance: 0, unit: 'px' }
+  const clamp = measureClamp(value)
+  if (clamp) {
+    let best: Hit | undefined
+    for (const [name, own] of Object.entries(vocab.fluid)) {
+      const fluid = measureClamp(own)
+      if (!fluid) continue
+      const distance = Math.max(
+        Math.abs(fluid.min - clamp.min),
+        Math.abs(fluid.max - clamp.max),
+      )
+      if (!best || distance < best.distance)
+        best = { token: name, distance, unit: 'px' }
+    }
+    return best
+  }
+  const px = toPx(value)
+  if (px === undefined) return undefined
+  let best: Hit | undefined
+  for (const step of STEPS) {
+    const distance = Math.abs(step * 4 - px)
+    if (!best || distance < best.distance)
+      best = { token: String(step), distance, unit: 'px' }
+  }
+  return best
+}
+
+const nearestOf = (
+  table: Record<string, string>,
+  measure: (raw: string) => number | undefined,
+  raw: string,
+): Hit | undefined => {
+  const target = measure(raw)
+  if (target === undefined) return undefined
+  let best: Hit | undefined
+  for (const [name, value] of Object.entries(table)) {
+    const own = measure(value)
+    if (own === undefined) continue
+    const distance = Math.abs(own - target)
+    if (!best || distance < best.distance)
+      best = { token: name, distance, unit: 'px' }
+  }
+  return best
+}
+
+const describe = (hit: Hit | undefined) =>
+  hit
+    ? `; nearest ${hit.token} at ${hit.distance}${hit.unit === 'ΔE' ? ' ΔE' : hit.unit}`
+    : ''
+
+const within = (hit: Hit) =>
+  hit.distance <=
+  (hit.unit === 'ΔE' ? T.color : hit.unit === 'ms' ? T.duration : T.length)
+
+/** The outcome of one declaration against a vocabulary. */
+export function classify(
+  use: Use,
+  vocab: Vocabulary,
+  roles: ReadonlyMap<number, string | undefined>,
+): Outcome {
+  const { property } = use
+  const value = squash(use.value)
+  const token = (prop: string, hit: Hit | { token: string }): Outcome => ({
+    kind: 'token',
+    prop,
+    token: hit.token,
+    ...('distance' in hit ? { distance: hit.distance, unit: hit.unit } : {}),
+  })
+  const drift = (what: string, hit: Hit | undefined): Outcome => ({
+    kind: 'raw',
+    reason: `${what} ${value} is outside tolerance${describe(hit)}`,
+  })
+
+  if (use.runtime?.length)
+    return {
+      kind: 'raw',
+      reason: `reads a runtime variable (${use.runtime.join(', ')})`,
+    }
+  if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value))
+    return { kind: 'raw', reason: `CSS-wide keyword ${value} has no token` }
+
+  if (PAINT[property]) {
+    const hit = nearestColor(vocab, value)
+    if (!hit) {
+      if (property === 'background' && /gradient|url\(/.test(value))
+        return {
+          kind: 'raw',
+          reason: 'background image or gradient has no token',
+        }
+      if (/^(transparent|none)$/.test(value))
+        return { kind: 'raw', reason: `${value} has no colour token` }
+      return {
+        kind: 'raw',
+        reason: `${property} ${value} is not a single measurable colour`,
+      }
+    }
+    return within(hit) ? token(PAINT[property]!, hit) : drift('colour', hit)
+  }
+
+  if (BORDERS[property]) {
+    const parts = words(value)
+    if (value === 'none' || value === '0')
+      return token(BORDERS[property]!, { token: 'none' })
+    const width = parts.find((part) => toPx(part) !== undefined)
+    const style = parts.find((part) =>
+      /^(solid|dashed|dotted|double|none)$/.test(part),
+    )
+    const color = parts.find((part) => measureColor(part))
+    if (toPx(width ?? '') !== 1 || style !== 'solid' || !color)
+      return {
+        kind: 'raw',
+        reason: 'only a 1px solid rule in a brand colour has a token',
+      }
+    const hit = nearestColor(vocab, color)!
+    return within(hit)
+      ? token(BORDERS[property]!, { token: `thin + borderColor ${hit.token}` })
+      : drift('border colour', hit)
+  }
+
+  if (SPACE[property]) {
+    if (property === 'maxWidth') {
+      const hit = nearestOf(vocab.widths, toPx, value)
+      if (hit && within(hit)) return token('contentWidth', hit)
+    }
+    const parts = words(value)
+    if (
+      parts.length > 2 ||
+      (parts.length === 2 && !property.startsWith('padding'))
+    )
+      return {
+        kind: 'raw',
+        reason: `${parts.length}-value ${property} has no token`,
+      }
+    const hits = parts.map((part) => nearestSpace(vocab, part))
+    if (hits.some((hit) => !hit))
+      return {
+        kind: 'raw',
+        reason: `${value} is not a step, a fluid clamp, auto or 100%`,
+      }
+    if (!hits.every((hit) => within(hit!)))
+      return drift(
+        'length',
+        hits.find((hit) => !within(hit!)),
+      )
+    if (parts.length === 2)
+      return token('paddingY + paddingX', {
+        token: `${hits[0]!.token} ${hits[1]!.token}`,
+      })
+    return token(SPACE[property]!, hits[0]!)
+  }
+
+  if (OFFSETS.has(property) || property === 'inset') {
+    if (property === 'inset' && /^(0|auto)$/.test(value))
+      return token('inset', { token: value })
+    if (property === 'inset')
+      return { kind: 'raw', reason: `inset ${value} is not 0 or auto` }
+    const hit = nearestSpace(vocab, value)
+    if (hit && within(hit) && hit.token !== '100%') return token(property, hit)
+    return toPx(value) !== undefined
+      ? drift('offset', hit)
+      : token(property, { token: value })
+  }
+
+  if (property === 'margin' || property.startsWith('margin')) {
+    if (
+      /^(0 auto|auto)$/.test(value) ||
+      (/^margin(Left|Right|Inline)$/.test(property) && value === 'auto')
+    )
+      return token('marginX', { token: 'auto' })
+    return {
+      kind: 'raw',
+      reason: 'the site system spaces with gap, not margin',
+    }
+  }
+
+  if (property === 'borderRadius') {
+    if (isFull(value)) return token('radius', { token: 'full' })
+    if (toPx(value) === 0) return token('radius', { token: 'none' })
+    if (words(value).length > 1)
+      return { kind: 'raw', reason: 'per-corner radius has no token' }
+    const hit = nearestOf(vocab.radii, toPx, value)
+    return hit && within(hit) ? token('radius', hit) : drift('radius', hit)
+  }
+
+  if (property === 'boxShadow') {
+    if (value === 'none') return token('elevation', { token: 'none' })
+    const layers = measureShadow(value)
+    if (!layers) return { kind: 'raw', reason: 'shadow is not measurable' }
+    const name = Object.keys(vocab.shadows).find((key) => {
+      const own = measureShadow(vocab.shadows[key]!)
+      return own && sameShadow(own, layers)
+    })
+    return name
+      ? token('elevation', { token: name })
+      : { kind: 'raw', reason: `shadow ${value} matches no shadow token` }
+  }
+
+  if (/^(Webkit)?[bB]ackdropFilter$/.test(property)) {
+    const name = Object.keys(vocab.materials).find(
+      (key) => vocab.materials[key] === value,
+    )
+    return name
+      ? token('material', { token: name })
+      : { kind: 'raw', reason: `backdrop filter ${value} matches no material` }
+  }
+
+  if (property === 'fontWeight') {
+    const weight = WEIGHTS[value]
+    return weight
+      ? token('weight', { token: weight })
+      : { kind: 'raw', reason: `weight ${value} is not 400, 500, 600 or 700` }
+  }
+
+  if (TYPE_PROPS.has(property)) {
+    const role = roles.get(use.rule)
+    return role
+      ? token('typeRole', { token: role })
+      : {
+          kind: 'raw',
+          reason: 'its rule has no measurable font size, so no type role',
+        }
+  }
+
+  if (property === 'transition') {
+    const layers = measureTransition(value)
+    const set = layers
+      .map((layer) => layer.property)
+      .sort()
+      .join(',')
+    const group = Object.keys(TRANSITIONS).find(
+      (key) => TRANSITIONS[key] === set,
+    )
+    if (!group)
+      return { kind: 'raw', reason: `transition of ${set} is no site group` }
+    const durations = new Set(layers.map((layer) => layer.duration))
+    const easings = new Set(layers.map((layer) => layer.easing ?? 'ease'))
+    if (durations.size > 1)
+      return { kind: 'raw', reason: 'transition mixes durations' }
+    if (layers.some((layer) => layer.delay))
+      return { kind: 'raw', reason: 'transition has a delay' }
+    if (easings.size > 1 || squash([...easings][0]!) !== squash(vocab.ease))
+      return {
+        kind: 'raw',
+        reason: `transition easing ${[...easings].join(', ')} is not the brand ease`,
+      }
+    const hit = nearestOf(
+      Object.fromEntries(
+        Object.entries(vocab.durations).map(([k, ms]) => [k, `${ms}ms`]),
+      ),
+      toMs,
+      `${[...durations][0] ?? 0}ms`,
+    )
+    if (!hit || hit.distance > T.duration)
+      return drift('duration', hit && { ...hit, unit: 'ms' })
+    return token('transition', {
+      token: hit.token === 'base' ? group : `${group}/${hit.token}`,
+    })
+  }
+
+  if (property === 'opacity')
+    return Number.isFinite(Number(value))
+      ? token('opacity', { token: value })
+      : { kind: 'raw', reason: `opacity ${value} is not a number` }
+
+  if (FREE.has(property)) return token(property, { token: value })
+  if (KEYWORDS[property]) {
+    if (property === 'flexDirection')
+      return KEYWORDS[property].includes(value)
+        ? token('flexLayout', { token: value })
+        : { kind: 'raw', reason: `${value} is not a flex direction token` }
+    return KEYWORDS[property].includes(value)
+      ? token(property, { token: value })
+      : {
+          kind: 'raw',
+          reason: `${property} ${value} is not one of the site values`,
+        }
+  }
+
+  if (property.startsWith('--'))
+    return {
+      kind: 'raw',
+      reason: 'a custom property the page sets on this element',
+    }
+  return { kind: 'raw', reason: `no site token for ${property}` }
+}
+
+/** The type role each rule's font tuple names, for `classify`. */
+export function rolesByRule(
+  uses: Use[],
+  vocab: Vocabulary,
+): Map<number, string | undefined> {
+  const out = new Map<number, string | undefined>()
+  for (const [rule, tuple] of typeTuples(
+    uses.filter((use) => !use.runtime?.length),
+  )) {
+    const key = roleKey(tuple)
+    if (!key) {
+      out.set(rule, undefined)
+      continue
+    }
+    const name = Object.keys(vocab.type).find(
+      (role) => roleKey(vocab.type[role]!) === key,
+    )
+    out.set(rule, name)
+  }
+  return out
+}

@@ -1,0 +1,196 @@
+/**
+ * Measuring CSS values: colours in any syntax, lengths, fluid clamps, shadow
+ * layers, transitions, and `var()` substitution.
+ *
+ * @module import/values
+ */
+import {
+  parseColor,
+  parseDuration,
+  parseLength,
+  type Rgba,
+} from '@toned/core/nearest'
+import { transform } from 'lightningcss'
+
+import { splitList } from './css.ts'
+
+const NOT_A_COLOR =
+  /^(currentcolor|inherit|initial|unset|revert|none|auto)$|^(var|url|calc|clamp|min|max|env|[a-z-]*gradient)\(|^-?[\d.]/i
+
+const colorCache = new Map<string, Rgba | undefined>()
+
+/**
+ * A colour in any syntax the browser reads, as RGBA; `undefined` for
+ * `currentColor`, gradients and anything that is not one colour.
+ */
+export function measureColor(raw: string): Rgba | undefined {
+  const value = raw.trim()
+  if (colorCache.has(value)) return colorCache.get(value)
+  let color = parseColor(value)
+  if (!color && /^transparent$/i.test(value)) color = { r: 0, g: 0, b: 0, a: 0 }
+  else if (!color && words(value).length === 1 && !NOT_A_COLOR.test(value))
+    color = convert(value)
+  colorCache.set(value, color)
+  return color
+}
+
+function convert(value: string): Rgba | undefined {
+  try {
+    const { code } = transform({
+      filename: 'value.css',
+      code: Buffer.from(`a{color:${value}}`),
+      minify: true,
+      targets: { chrome: 60 << 16 },
+    })
+    const out = /^a\{color:([^;}]*)/.exec(code.toString())?.[1]
+    return out && out !== value ? parseColor(out) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export const toPx = (raw: string) => parseLength(raw.trim())
+export const toMs = (raw: string) => parseDuration(raw.trim())
+
+/** Words of a value at depth 0: `1px solid rgb(0 0 0 / .1)` is three. */
+export function words(value: string): string[] {
+  const out: string[] = []
+  let depth = 0
+  let start = -1
+  for (let i = 0; i <= value.length; i++) {
+    const c = value[i]
+    const space = c === undefined || (/\s/.test(c) && depth === 0)
+    if (c === '(') depth++
+    else if (c === ')') depth--
+    if (space) {
+      if (start >= 0) out.push(value.slice(start, i))
+      start = -1
+    } else if (start < 0) start = i
+  }
+  return out
+}
+
+export type Fluid = { min: number; max: number }
+
+/** `clamp(1rem, …, 2rem)` as its two ends in px. */
+export function measureClamp(raw: string): Fluid | undefined {
+  const match = /^clamp\((.*)\)$/s.exec(raw.trim())
+  if (!match) return undefined
+  const parts = splitList(match[1]!)
+  if (parts.length !== 3) return undefined
+  const min = toPx(parts[0]!)
+  const max = toPx(parts[2]!)
+  return min === undefined || max === undefined ? undefined : { min, max }
+}
+
+export type ShadowLayer = { inset: boolean; lengths: number[]; color?: Rgba }
+
+/** Box-shadow layers, or `undefined` if any part is not measurable. */
+export function measureShadow(raw: string): ShadowLayer[] | undefined {
+  const layers: ShadowLayer[] = []
+  for (const layer of splitList(raw)) {
+    const layerOut: ShadowLayer = { inset: false, lengths: [] }
+    for (const word of words(layer)) {
+      if (word === 'inset') layerOut.inset = true
+      else {
+        const px = toPx(word)
+        if (px !== undefined) layerOut.lengths.push(px)
+        else {
+          const color = measureColor(word)
+          if (!color || layerOut.color) return undefined
+          layerOut.color = color
+        }
+      }
+    }
+    if (layerOut.lengths.length < 2) return undefined
+    layers.push(layerOut)
+  }
+  return layers.length ? layers : undefined
+}
+
+export type TransitionLayer = {
+  property: string
+  duration?: number
+  delay?: number
+  easing?: string
+}
+
+const EASING =
+  /^(ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end|cubic-bezier\(.*\)|steps\(.*\)|linear\(.*\))$/s
+
+export function measureTransition(raw: string): TransitionLayer[] {
+  return splitList(raw).map((layer) => {
+    const out: TransitionLayer = { property: 'all' }
+    const times: number[] = []
+    let named = false
+    for (const word of words(layer)) {
+      const ms = toMs(word)
+      if (ms !== undefined) times.push(ms)
+      else if (EASING.test(word) || named) out.easing = word
+      else {
+        out.property = word
+        named = true
+      }
+    }
+    out.duration = times[0]
+    out.delay = times[1]
+    return out
+  })
+}
+
+/** Durations an `animation` shorthand or longhand names. */
+export function animationDurations(raw: string): number[] {
+  return splitList(raw).flatMap((layer) => {
+    const ms = words(layer)
+      .map(toMs)
+      .find((n) => n !== undefined)
+    return ms === undefined ? [] : [ms]
+  })
+}
+
+const VAR = /var\(\s*(--[\w-]+)\s*(?:,([^()]*(?:\([^()]*\)[^()]*)*))?\)/g
+
+/**
+ * Substitute root variables. A variable the page changes elsewhere (or one it
+ * never declares) stays as `var()`, and is returned in `runtime`.
+ */
+export function resolveVars(
+  value: string,
+  root: ReadonlyMap<string, string>,
+  runtime: ReadonlySet<string>,
+): { value: string; runtime: string[] } {
+  const kept: string[] = []
+  let out = value
+  for (let depth = 0; depth < 8 && out.includes('var('); depth++) {
+    let changed = false
+    out = out.replace(VAR, (whole, name: string, fallback?: string) => {
+      if (runtime.has(name)) {
+        kept.push(name)
+        return whole
+      }
+      const own = root.get(name)
+      if (own !== undefined) {
+        changed = true
+        return own
+      }
+      if (fallback !== undefined) {
+        changed = true
+        return fallback.trim()
+      }
+      kept.push(name)
+      return whole
+    })
+    if (!changed) break
+  }
+  return { value: out, runtime: [...new Set(kept)] }
+}
+
+export const camel = (property: string) =>
+  property.startsWith('--')
+    ? property
+    : property
+        .replace(
+          /^-(webkit|moz|ms)-/,
+          (_, p: string) => `${p[0]!.toUpperCase()}${p.slice(1)}-`,
+        )
+        .replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())

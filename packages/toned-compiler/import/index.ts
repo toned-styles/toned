@@ -1,0 +1,408 @@
+/**
+ * `toned import`: an HTML page and its CSS, as toned sketches.
+ *
+ * The page's declarations are inventoried, clustered into a vocabulary (or
+ * mapped onto a given system's), and each one gets exactly one outcome: a
+ * token, raw with a reason, or structural with a reason. The markup becomes
+ * one sketch per top-level section; rules with no toned form go to a
+ * marker-anchored structural stylesheet; inline scripts become one effect.
+ *
+ * @module import
+ */
+import {
+  parseStylesheet,
+  type SourceDeclaration,
+  type SourceRule,
+} from './css.ts'
+import {
+  brandSource,
+  effectsSource,
+  sketchSource,
+  structuralCss,
+  vocabularySource,
+  type EffectScript,
+} from './emit.ts'
+import { classes, readPage, walk, type HtmlElement } from './html.ts'
+import {
+  mappings,
+  reportMarkdown,
+  tally,
+  TARGETS,
+  type DeclarationRecord,
+  type Report,
+} from './report.ts'
+import { readDynamic, rewriteScript } from './scripts.ts'
+import { parseSelectorList } from './selector.ts'
+import {
+  buildSections,
+  planRules,
+  structuralReason,
+  type PlannedRule,
+} from './structure.ts'
+import {
+  camel,
+  measureClamp,
+  measureColor,
+  resolveVars,
+  toPx,
+} from './values.ts'
+import {
+  buildVocabulary,
+  classify,
+  rolesByRule,
+  type Outcome,
+  type Use,
+  type Vocabulary,
+} from './vocabulary.ts'
+
+export type { Outcome, Report, Vocabulary }
+
+export interface ImportOptions {
+  /** The page's file name, for the report and the effects header. */
+  page: string
+  html: string
+  /** A linked stylesheet's or external script's text; undefined when unreadable. */
+  readAsset: (href: string) => string | undefined
+  /** A system's vocabulary; without one, the page's own is built. */
+  system?: { name: string; vocabulary: Vocabulary }
+  /** Where sketches import `defineSketch` from. */
+  sketchModule?: string
+}
+
+export interface ImportResult {
+  /** File name to contents. */
+  files: Record<string, string>
+  report: Report
+}
+
+const SCRIPT_TYPES = /^(|text\/javascript|application\/javascript|module)$/i
+const ROOT_SELECTOR = /^\s*(:root|html)\s*$/
+
+export function importPage(options: ImportOptions): ImportResult {
+  const page = readPage(options.html)
+  const notes: string[] = []
+  const unreadStylesheets: string[] = []
+
+  // 1. Stylesheets in document order, then style attributes.
+  const rules: SourceRule[] = []
+  const declarations: SourceDeclaration[] = []
+  let firstId = 0
+  let firstRuleId = 0
+  const sources = [
+    ...page.styles.map((style, index) => ({
+      line: style.line,
+      origin: `style:${index}`,
+      text: style.text as string | undefined,
+    })),
+    ...page.links.map((link) => ({
+      line: 1,
+      at: link.line,
+      origin: link.href,
+      text: options.readAsset(link.href),
+    })),
+  ].sort((a, b) => ('at' in a ? a.at : a.line) - ('at' in b ? b.at : b.line))
+  for (const source of sources) {
+    if (source.text === undefined) {
+      unreadStylesheets.push(source.origin)
+      continue
+    }
+    const parsed = parseStylesheet(source.text, {
+      origin: source.origin,
+      line: source.line,
+      firstId,
+      firstRuleId,
+    })
+    rules.push(...parsed.rules)
+    declarations.push(...parsed.declarations)
+    firstId = parsed.nextId
+    firstRuleId = parsed.nextRule
+  }
+  const inline = new Map<HtmlElement, SourceDeclaration[]>()
+  const inlineIds = new Set<number>()
+  for (const style of page.inlineStyles) {
+    const parsed = parseStylesheet(style.value, {
+      origin: 'style attribute',
+      line: style.line,
+      inline: `<${style.element.tag}${classes(style.element)
+        .map((c) => `.${c}`)
+        .join('')}> style`,
+      firstId,
+      firstRuleId,
+    })
+    inline.set(style.element, parsed.declarations)
+    for (const declaration of parsed.declarations) inlineIds.add(declaration.id)
+    declarations.push(...parsed.declarations)
+    firstId = parsed.nextId
+    firstRuleId = parsed.nextRule
+  }
+
+  // 2. Scripts: what they change, read from inline and readable external ones.
+  const inlineScripts = page.scripts.filter(
+    (script) => !script.src && SCRIPT_TYPES.test(script.type ?? ''),
+  )
+  const external = page.scripts
+    .filter((script) => script.src)
+    .map((script) => ({
+      src: script.src!,
+      text: options.readAsset(script.src!),
+    }))
+  const dynamic = readDynamic([
+    ...inlineScripts.map((script) => script.text),
+    ...external.flatMap((script) => (script.text ? [script.text] : [])),
+  ])
+
+  // 3. Root variables, and the ones the page changes at runtime.
+  const rootVars = new Map<string, string>()
+  const runtimeVars = new Set<string>()
+  const rootDeclaration = new Set<number>()
+  for (const rule of rules) {
+    const isRoot =
+      rule.kind === 'style' &&
+      !rule.atRules.length &&
+      rule.selector.split(',').every((part) => ROOT_SELECTOR.test(part))
+    for (const declaration of rule.declarations) {
+      if (!declaration.property.startsWith('--')) continue
+      if (isRoot) {
+        rootVars.set(declaration.property, declaration.value)
+        rootDeclaration.add(declaration.id)
+      } else runtimeVars.add(declaration.property)
+    }
+  }
+  for (const declarations of inline.values())
+    for (const declaration of declarations)
+      if (declaration.property.startsWith('--'))
+        runtimeVars.add(declaration.property)
+  const scriptText = [
+    ...inlineScripts.map((script) => script.text),
+    ...external.map((script) => script.text ?? ''),
+  ].join('\n')
+  for (const match of scriptText.matchAll(
+    /setProperty\(\s*(['"`])(--[\w-]+)\1/g,
+  ))
+    runtimeVars.add(match[2]!)
+  for (const name of runtimeVars) rootVars.delete(name)
+
+  // 4. Plan every rule against the sections' markup.
+  const scope = page.sections.flatMap((section) => [...walk(section.element)])
+  const planned = planRules(rules, dynamic, scope)
+  const plannedOf = new Map<number, PlannedRule>(
+    planned.map((rule) => [rule.rule.id, rule]),
+  )
+
+  // 5. One outcome per declaration.
+  const resolved = new Map<number, { value: string; runtime: string[] }>()
+  const valueOf = (declaration: SourceDeclaration) =>
+    resolved.get(declaration.id)?.value ?? declaration.value
+  const structural = new Map<number, string>()
+  const uses: Use[] = []
+  for (const declaration of declarations) {
+    const value = resolveVars(declaration.value, rootVars, runtimeVars)
+    resolved.set(declaration.id, value)
+    const reason = inlineIds.has(declaration.id)
+      ? undefined
+      : structuralReason(declaration, plannedOf.get(declaration.ruleId))
+    if (reason && !rootDeclaration.has(declaration.id)) {
+      structural.set(declaration.id, reason)
+      continue
+    }
+    uses.push({
+      id: declaration.id,
+      property: camel(declaration.property),
+      value: value.value,
+      rule: declaration.ruleId,
+      ...(value.runtime.length ? { runtime: value.runtime } : {}),
+    })
+  }
+  const vocab =
+    options.system?.vocabulary ??
+    buildVocabulary(
+      uses.filter((use) => !rootDeclaration.has(use.id)),
+      rootVars,
+    )
+  const roles = rolesByRule(uses, vocab)
+  const {
+    sections,
+    overrides,
+    notes: foldNotes,
+  } = buildSections(page, planned, inline, valueOf)
+  notes.push(...foldNotes)
+
+  const outcomes = new Map<number, Outcome>()
+  for (const [id, reason] of structural)
+    outcomes.set(id, { kind: 'structural', reason })
+  for (const use of uses) {
+    const override = overrides.get(use.id)
+    if (override) {
+      outcomes.set(use.id, override)
+      continue
+    }
+    if (rootDeclaration.has(use.id)) {
+      const outcome = classify(
+        { ...use, property: rootProperty(use.property, use.value) },
+        vocab,
+        roles,
+      )
+      outcomes.set(
+        use.id,
+        outcome.kind === 'token'
+          ? outcome
+          : {
+              kind: 'raw',
+              reason: 'a root variable, substituted where the page reads it',
+            },
+      )
+      continue
+    }
+    outcomes.set(use.id, classify(use, vocab, roles))
+  }
+  if (outcomes.size !== declarations.length)
+    throw new Error(
+      `guarantee 4 broken: ${declarations.length} declarations in, ${outcomes.size} outcomes out`,
+    )
+
+  // 6. Scripts: rewritten into one effect, the rest listed.
+  const unrewritten: Report['scripts']['unrewritten'] = []
+  let rewritten = 0
+  const effects: EffectScript[] = inlineScripts.map((script) => {
+    if (/^\s*import\s/m.test(script.text)) {
+      unrewritten.push({
+        origin: 'inline module',
+        line: script.line,
+        reason: 'a module with imports cannot run inside the effect',
+      })
+      return { line: script.line, code: script.text, skipped: 'imports' }
+    }
+    const result = rewriteScript(script.text, dynamic.stateClasses, script.line)
+    rewritten += result.rewritten
+    for (const item of result.unrewritten)
+      unrewritten.push({ origin: options.page, ...item })
+    return { line: script.line, code: result.code }
+  })
+  for (const script of external) {
+    const calls = script.text
+      ? [...script.text.matchAll(/\.classList\s*\.\s*\w+\s*\(/g)].length
+      : undefined
+    unrewritten.push({
+      origin: script.src,
+      line: 0,
+      reason:
+        calls === undefined
+          ? 'external script, not read'
+          : `external script, not rewritten (${calls} classList calls)`,
+    })
+  }
+
+  // 7. Markup: classes that structural CSS or scripts still read stay.
+  const keptClasses = new Set<string>()
+  for (const rule of rules)
+    if (
+      rule.kind === 'style' &&
+      rule.declarations.some((d) => structural.has(d.id))
+    )
+      for (const complex of parseSelectorList(rule.selector))
+        for (const compound of complex.compounds)
+          for (const simple of compound.simples)
+            if (simple.kind === 'class') keptClasses.add(simple.name)
+  const allClasses = new Set(scope.flatMap((element) => classes(element)))
+  for (const name of allClasses)
+    if (
+      new RegExp(`[.'"\`\\s]${escapeRegExp(name)}(?![\\w-])`).test(scriptText)
+    )
+      keptClasses.add(name)
+  for (const name of dynamic.stateClasses) keptClasses.delete(name)
+
+  const files: Record<string, string> = {}
+  const dropped: { line: number; reason: string }[] = []
+  const sketchModule = options.sketchModule ?? '../define.ts'
+  for (const section of sections)
+    files[`${section.name}.sketch.tsx`] = sketchSource(section, {
+      sketchModule,
+      keptClasses,
+      stateClasses: dynamic.stateClasses,
+      dropped,
+    })
+  for (const item of dropped)
+    unrewritten.push({ origin: options.page, ...item })
+  files['structural.css'] = structuralCss(rules, structural, dynamic)
+  files['effects.ts'] = effectsSource(options.page, effects)
+  const states = Object.assign({}, ...sections.map((s) => s.states))
+  const contexts = Object.assign({}, ...sections.map((s) => s.contexts))
+  if (!options.system) {
+    files['vocabulary.ts'] = vocabularySource(vocab)
+    files['brand.ts'] = brandSource(
+      vocab,
+      options.page.replace(/\.html?$/, '').replace(/[^\w-]+/g, '-'),
+      contexts,
+      states,
+    )
+  }
+
+  // 8. The report.
+  const records: DeclarationRecord[] = declarations.map((declaration) => ({
+    id: declaration.id,
+    origin: declaration.origin,
+    line: declaration.line,
+    selector: declaration.selector,
+    atRules: declaration.atRules,
+    property: declaration.property,
+    value: declaration.value,
+    outcome: outcomes.get(declaration.id)!,
+  }))
+  const count = (kind: Outcome['kind']) =>
+    records.filter((record) => record.outcome.kind === kind).length
+  const report: Report = {
+    page: options.page,
+    system: options.system?.name ?? 'none',
+    counts: {
+      declarations: declarations.length,
+      outcomes: outcomes.size,
+      token: count('token'),
+      raw: count('raw'),
+      structural: count('structural'),
+    },
+    vocabulary: {
+      colors: Object.keys(vocab.colors).length,
+      alphas: vocab.alphas.length,
+      fonts: Object.keys(vocab.fonts).length,
+      type: Object.keys(vocab.type).length,
+      radii: Object.keys(vocab.radii).length,
+      shadows: Object.keys(vocab.shadows).length,
+      materials: Object.keys(vocab.materials).length,
+      widths: Object.keys(vocab.widths).length,
+      fluid: Object.keys(vocab.fluid).length,
+      ease: vocab.ease ? 1 : 0,
+      durations: Object.keys(vocab.durations).length,
+    },
+    targets: TARGETS,
+    structuralRules: rules.filter((rule) =>
+      rule.declarations.some((d) => structural.has(d.id)),
+    ).length,
+    sections: sections.map((section) => ({
+      name: section.name,
+      file: `${section.name}.sketch.tsx`,
+      parts: Object.keys(section.styles).length,
+    })),
+    mapping: mappings(records),
+    raw: tally(records, 'raw'),
+    structural: tally(records, 'structural'),
+    media: [...new Set(sections.flatMap((section) => section.rawMedia))],
+    scripts: { inline: inlineScripts.length, rewritten, unrewritten },
+    unreadStylesheets,
+    notes,
+    declarations: records,
+  }
+  files['report.json'] = `${JSON.stringify(report, null, 2)}\n`
+  files['report.md'] = reportMarkdown(report)
+  return { files, report }
+}
+
+/** The property a root variable's value is classified as, by its value. */
+function rootProperty(property: string, value: string) {
+  if (measureColor(value)) return 'color'
+  if (measureClamp(value)) return 'gap'
+  if ((toPx(value) ?? 0) > 642) return 'maxWidth'
+  return property
+}
+
+const escapeRegExp = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

@@ -643,6 +643,15 @@ importers:
       '@toned/core':
         specifier: workspace:~
         version: link:../toned-core
+      '@toned/systems':
+        specifier: workspace:~
+        version: link:../toned-systems
+      lightningcss:
+        specifier: 1.33.0
+        version: 1.33.0
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       typescript:
         specifier: ~6.0.3
         version: 6.0.3

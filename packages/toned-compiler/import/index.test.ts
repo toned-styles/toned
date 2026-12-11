@@ -1,0 +1,128 @@
+import { expect, test } from 'vitest'
+
+import { importPage } from './index.ts'
+
+const sheet = `
+:root { --ink: #1e1b19; --paper: #f6f1ea; --gut: clamp(1.25rem, 1rem + 1vw, 2.5rem); --ease: cubic-bezier(.2,.7,.1,1) }
+html { color-scheme: light }
+body { margin: 0; font: 16px/1.5 system-ui }
+.hero { padding: var(--gut); background: var(--paper); color: var(--ink) }
+.hero h1 { font-size: 48px; line-height: 1.1; letter-spacing: -0.02em }
+.btn { color: #1f1c1a; border-radius: 8px; transition: color .2s var(--ease) }
+.btn:hover { color: rgba(30, 27, 25, .6) }
+.menu.open { display: block !important }
+.js .reveal { opacity: 0 }
+.card:has(img) { gap: 12px }
+@media (min-width: 48rem) { .hero { padding: 64px } }
+@media (prefers-reduced-motion: reduce) { .btn { transition: none } }
+@keyframes rise { from { opacity: 0 } to { opacity: 1 } }
+.ghost { color: red }
+`
+
+const html = `<!doctype html><html><head>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="https://fonts.example/css">
+<style>.note { margin: 0 4px; float: left }</style>
+<script>document.documentElement.classList.add('js')</script>
+</head><body>
+<section class="hero"><h1>Title</h1><a class="btn" href="#" style="margin-top: 8px">Go</a>
+<p class="note reveal">n</p></section>
+<nav class="menu"><button onclick="x()">m</button><div class="card"><img src="a.png" alt=""></div></nav>
+<script>
+const menu = document.querySelector('.menu')
+menu.classList.toggle('open')
+document.querySelector(pick()).classList.add(name)
+</script>
+<script src="app.js"></script>
+</body></html>`
+
+const run = () =>
+  importPage({
+    page: 'index.html',
+    html,
+    readAsset: (href) => (href === 'site.css' ? sheet : undefined),
+  })
+
+test('guarantee 4: every declaration in has exactly one outcome out', () => {
+  const { report } = run()
+  const counted = (sheet.match(/:[^;{}]+(;|\s*})/g) ?? []).length
+  expect(report.counts.declarations).toBe(counted + 2 + 1)
+  expect(report.counts.outcomes).toBe(report.counts.declarations)
+  expect(
+    report.counts.token + report.counts.raw + report.counts.structural,
+  ).toBe(report.counts.declarations)
+  expect(new Set(report.declarations.map((d) => d.id)).size).toBe(
+    report.counts.declarations,
+  )
+})
+
+test('outcomes carry tokens, drift distances and reasons', () => {
+  const { report } = run()
+  const outcome = (selector: string, property: string) =>
+    report.declarations.find(
+      (d) => d.selector === selector && d.property === property,
+    )?.outcome
+  expect(outcome('.btn', 'color')).toMatchObject({
+    kind: 'token',
+    prop: 'textColor',
+    token: 'ink',
+    unit: 'ΔE',
+  })
+  expect(outcome('.btn:hover', 'color')).toMatchObject({
+    kind: 'token',
+    token: 'ink/60',
+  })
+  expect(outcome('.menu.open', 'display')).toEqual({
+    kind: 'structural',
+    reason: '!important has no toned form',
+  })
+  expect(outcome('.card:has(img)', 'gap')).toEqual({
+    kind: 'structural',
+    reason: ':has has no toned form',
+  })
+  expect(outcome('.ghost', 'color')?.kind).toBe('structural')
+  expect(outcome('from', 'opacity')?.kind).toBe('structural')
+  expect(outcome(':root', '--ink')).toMatchObject({
+    kind: 'token',
+    token: 'ink',
+  })
+  expect(report.unreadStylesheets).toEqual(['https://fonts.example/css'])
+  expect(report.media).toEqual(['(prefers-reduced-motion: reduce)'])
+})
+
+test('files: a sketch per section, structural CSS, effects and the brand', () => {
+  const { files, report } = run()
+  expect(Object.keys(files).sort()).toEqual([
+    'brand.ts',
+    'effects.ts',
+    'hero.sketch.tsx',
+    'menu.sketch.tsx',
+    'report.json',
+    'report.md',
+    'structural.css',
+    'vocabulary.ts',
+  ])
+  const hero = files['hero.sketch.tsx']!
+  expect(hero).toContain("'@within js': {")
+  expect(hero).toContain(
+    "export const contexts = {\n  js: {\n    root: '[data-js]',",
+  )
+  expect(hero).toContain("padding: 'clamp(1.25rem, 1rem + 1vw, 2.5rem)'")
+  expect(hero).toContain("'@media (prefers-reduced-motion: reduce)': {")
+  expect(files['menu.sketch.tsx']).toContain('<div className="card">')
+  expect(files['structural.css']).toContain(
+    '.menu[data-open]:where([data-toned-import], [data-toned-import] *) {\n  display: block !important;',
+  )
+  expect(files['structural.css']).toContain(
+    '@keyframes rise {\n  /* @keyframes is global CSS; a brand declares animations (line 14) */\n  from {\n    opacity: 0;\n  }\n\n  /* @keyframes is global CSS; a brand declares animations (line 14) */\n  to {',
+  )
+  expect(files['effects.ts']).toContain("menu.toggleAttribute('data-open')")
+  expect(files['effects.ts']).toContain(
+    "document.documentElement.toggleAttribute('data-js', true)",
+  )
+  expect(report.scripts.unrewritten.map((u) => u.reason)).toEqual([
+    'class name is not a literal: document.querySelector(pick()).classList.add(name)',
+    'external script, not read',
+    'inline handler onclick on <button>',
+  ])
+})
