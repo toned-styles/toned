@@ -234,6 +234,13 @@ export interface Dynamic {
   documentClasses: ReadonlySet<string>
   /** Attributes a script sets, plus the aria and `hidden`/`open` ones a page toggles. */
   dynamicAttributes: ReadonlySet<string>
+  /** What a script may build: `.class` names and tag names. */
+  built?: ReadonlySet<string>
+  /**
+   * State classes some element already carries in the markup. Such an element
+   * starts in that state, and a rule naming only the class matches it.
+   */
+  markupStates?: ReadonlySet<string>
 }
 
 export interface ContextPlan {
@@ -356,6 +363,41 @@ export function planSelector(
         !statics.length ||
         (statics.length === 1 && statics[0]!.kind === 'universal')
       ) {
+        // A state the markup already sets names the elements that carry it:
+        // they are the subject, under that state.
+        const carried = dynamicSimples.find(
+          (simple) =>
+            simple.kind === 'class' && dynamic.markupStates?.has(simple.name),
+        )
+        if (carried && !statics.length) {
+          for (const simple of dynamicSimples) {
+            const condition = subjectCondition(simple, dynamic, plan)
+            if (typeof condition === 'object') return fail(condition.reason)
+            plan.conditions.push(condition)
+          }
+          matchParts.push({
+            combinator: compound.combinator,
+            text: carried.text,
+          })
+          continue
+        }
+        // A child of a part is each child the markup gives that part: few,
+        // and known. A descendant at any depth is not.
+        const parent = matchParts[matchParts.length - 1]
+        if (
+          compound.combinator === '>' &&
+          parent?.text &&
+          parent.text !== '*' &&
+          !DOCUMENT_TAGS.has(parent.text)
+        ) {
+          for (const simple of dynamicSimples) {
+            const condition = subjectCondition(simple, dynamic, plan)
+            if (typeof condition === 'object') return fail(condition.reason)
+            plan.conditions.push(condition)
+          }
+          matchParts.push({ combinator: '>', text: '*' })
+          continue
+        }
         if (compounds.length === 1 || documentLevel)
           return fail(
             statics.length || !dynamicSimples.length
@@ -366,7 +408,9 @@ export function planSelector(
           `${selector.text} has no element of its own (universal subject)`,
         )
       }
-      if (documentLevel)
+      // `html`, `body` and `:root` are the document sketch's own parts; only
+      // a universal subject (`*`) stays the whole document.
+      if (documentLevel && statics.some((s) => s.kind === 'universal'))
         return fail('document-level rule (*, html, body or :root) has no part')
       for (const simple of dynamicSimples) {
         const condition = subjectCondition(simple, dynamic, plan)
@@ -401,6 +445,17 @@ export function planSelector(
           const name = stateName(state.text)
           plan.contexts[name] = { root: state.text }
           plan.within.push(`@within ${name}`)
+        } else if (
+          state.kind === 'pseudo-class' &&
+          documentLevel &&
+          statics.length
+        ) {
+          // `html:not(.js)`: the root provides it while it matches.
+          const condition = subjectCondition(state, dynamic, plan)
+          if (typeof condition === 'object') return fail(condition.reason)
+          const name = stateName(condition)
+          plan.contexts[name] = { root: condition }
+          plan.within.push(`@within ${name}`)
         } else
           return fail(
             `ancestor ${state.text} is a state with no element to provide it`,
@@ -414,10 +469,19 @@ export function planSelector(
       }
       const context = stateName(primaryName(statics))
       let alias: string
-      if (state.kind === 'pseudo-class') {
-        if (!BUILT_IN_CONTEXT_STATES.has(state.name) || state.arg !== undefined)
-          return fail(`ancestor pseudo-class ${state.text} has no toned form`)
+      if (
+        state.kind === 'pseudo-class' &&
+        BUILT_IN_CONTEXT_STATES.has(state.name) &&
+        state.arg === undefined
+      )
         alias = state.name
+      else if (state.kind === 'pseudo-class') {
+        // Any other pseudo-class (`:nth-child(2)`, `:not(.in)`) is a state the
+        // ancestor declares, named after the selector it matches.
+        const condition = subjectCondition(state, dynamic, plan)
+        if (typeof condition === 'object') return fail(condition.reason)
+        alias = stateName(condition)
+        plan.states[alias] = condition
       } else {
         const condition = subjectCondition(state, dynamic, plan)
         if (typeof condition === 'object') return fail(condition.reason)

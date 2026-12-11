@@ -5,7 +5,7 @@ import { initMedia } from './media.ts'
 
 const g = globalThis as any
 
-const createMockSystem = (breakpoints?: Record<string, number>) =>
+const createMockSystem = (breakpoints?: Record<string, number | string>) =>
   ({
     system: {},
     config: breakpoints
@@ -406,6 +406,34 @@ describe('query construction per breakpoint value shape', () => {
       g.window = originalWindow
     }
   })
+})
+
+test('a supports condition asks CSS.supports once and never listens', () => {
+  const queries: string[] = []
+  const asked: string[] = []
+  vi.stubGlobal('window', {
+    matchMedia: (q: string) => {
+      queries.push(q)
+      return createMockMediaQueryList(q, false)
+    },
+  })
+  vi.stubGlobal('CSS', {
+    supports: (q: string) => {
+      asked.push(q)
+      return true
+    },
+  })
+  try {
+    const emitter = initMedia(
+      createMockSystem({ scrolled: 'supports (animation-timeline: scroll())' }),
+    )
+    expect(queries).toEqual([])
+    expect(asked).toEqual(['(animation-timeline: scroll())'])
+    expect(emitter.data['@scrolled']).toBe(true)
+    emitter.sub(() => {})()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 test('media listeners attach only for subscribers and detach with the last one', () => {

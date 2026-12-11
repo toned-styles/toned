@@ -14,6 +14,8 @@
  *
  * @module import/structure
  */
+import { SHORTHANDS } from '@toned/core/core'
+
 import type { SourceDeclaration, SourceRule } from './css.ts'
 import { classes, walk, type HtmlElement, type Page } from './html.ts'
 import { compileMatcher } from './match.ts'
@@ -45,13 +47,50 @@ const SITE_MEDIA: Record<string, string> = {
   '(hover:hover)': '@can-hover',
 }
 
-export type MediaPlan = { keys: string[]; raw: string[] } | { reason: string }
+export type MediaPlan =
+  | { keys: string[]; added: Record<string, string> }
+  | { reason: string }
+
+/**
+ * A brand media key for a query the site keys do not cover, read from the
+ * query itself: `(max-width: 640px)` is `max-640`, a min and max width range
+ * `641-980`, reduced motion `reduced-motion` and its absence `motion`, a
+ * height `max-height-780`. A feature query is named for its feature:
+ * `@supports (display: grid)` is `supports-display-grid`, which core toggles
+ * under `@supports`.
+ */
+export function mediaName(query: string): string {
+  const parts = query.split(/\s+and\s+/i).map((part) => {
+    const feature = /^\(\s*([\w-]+)\s*:\s*([^)]+?)\s*\)$/.exec(part.trim())
+    if (!feature) return part.replace(/[^\w]+/g, '-')
+    const [, name, value] = feature as unknown as [string, string, string]
+    const px = /^(\d+(?:\.\d+)?)px$/.exec(value)?.[1]
+    if (name === 'prefers-reduced-motion' && value === 'reduce')
+      return 'reduced-motion'
+    if (name === 'prefers-reduced-motion' && value === 'no-preference')
+      return 'motion'
+    if (name === 'max-width' && px) return `max-${px}`
+    if (name === 'min-width' && px) return `min-${px}`
+    if (px) return `${name}-${px}`
+    return `${name}-${value}`.replace(/[^\w-]+/g, '-')
+  })
+  const range = parts.join('-').replace(/^min-(\d+)-max-(\d+)$/, '$1-$2')
+  return range.replace(/-+/g, '-').replace(/^-|-$/g, '').toLowerCase()
+}
 
 /** The sketch keys for a rule's enclosing at-rules, or why it has none. */
 export function mediaKeys(atRules: string[]): MediaPlan {
   const keys: string[] = []
-  const raw: string[] = []
+  const added: Record<string, string> = {}
   for (const prelude of atRules) {
+    const feature = /^@supports\s+(.*)$/i.exec(prelude)?.[1]?.trim()
+    if (feature) {
+      const name =
+        `supports-${feature.replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '')}`.toLowerCase()
+      keys.push(`@${name}`)
+      added[name] = `supports ${feature}`
+      continue
+    }
     const match = /^@media\s+(.*)$/i.exec(prelude)
     if (!match) return { reason: `${prelude.split(/\s/)[0]} has no toned form` }
     const query = match[1]!.trim()
@@ -64,11 +103,12 @@ export function mediaKeys(atRules: string[]): MediaPlan {
     if (!query.includes(',') && site.length && site.every(Boolean))
       keys.push(...(site as string[]))
     else {
-      keys.push(`@media ${query}`)
-      raw.push(query)
+      const name = mediaName(query)
+      keys.push(`@${name}`)
+      added[name] = query
     }
   }
-  return { keys, raw }
+  return { keys, added }
 }
 
 export interface Applied {
@@ -83,13 +123,39 @@ export interface PlannedRule {
   /** Set when the whole rule goes to the structural stylesheet. */
   reason?: string
   media: string[]
-  rawMedia: string[]
+  /** Queries the site keys do not cover, by the brand key they get. */
+  addedMedia: Record<string, string>
   applied: Applied[]
 }
 
 const GLOBAL_REASON: Record<string, string> = {
-  keyframes: '@keyframes is global CSS; a brand declares animations',
+  keyframes: '@keyframes that no imported animation runs',
   'font-face': '@font-face is global CSS; a brand declares fonts',
+}
+
+/**
+ * Whether a script may build the subject of any selector in a list: a class
+ * or tag of its last compound is one a script writes.
+ */
+function builtByScript(
+  selectors: string,
+  built: ReadonlySet<string> | undefined,
+): boolean {
+  if (!built?.size) return false
+  const bare = selectors.replace(/\([^()]*\)|\[[^\]]*\]|::?[\w-]+/g, '')
+  return bare.split(',').some((selector) => {
+    const subject =
+      selector
+        .trim()
+        .split(/\s*[\s>+~]\s*/)
+        .at(-1) ?? ''
+    const tag = /^[a-z][\w-]*/i.exec(subject)?.[0]?.toLowerCase()
+    const classes = subject.match(/\.[\w-]+/g) ?? []
+    return (
+      (tag !== undefined && built.has(tag)) ||
+      classes.some((name) => built.has(name))
+    )
+  })
 }
 
 /** Plan every rule against the elements in the sections. */
@@ -102,7 +168,7 @@ export function planRules(
     const planned: PlannedRule = {
       rule,
       media: [],
-      rawMedia: [],
+      addedMedia: {},
       applied: [],
     }
     if (rule.kind !== 'style') {
@@ -117,7 +183,7 @@ export function planRules(
       return planned
     }
     planned.media = media.keys
-    planned.rawMedia = media.raw
+    planned.addedMedia = media.added
     for (const selector of parseSelectorList(rule.selector)) {
       const plan = planSelector(selector, dynamic)
       if (plan.structural) {
@@ -133,25 +199,31 @@ export function planRules(
       })
     }
     if (planned.applied.every((applied) => !applied.elements.size))
-      planned.reason =
-        'matches no element in the sections (built by a script, outside the sections, or unused)'
+      planned.reason = builtByScript(rule.selector, dynamic.built)
+        ? 'matches no element in the markup; a script builds it'
+        : 'matches no element in the markup, and no script builds it: unused'
     return planned
   })
 }
 
-/** Why a declaration goes to the structural stylesheet, if it does. */
+/**
+ * Why a declaration goes to the structural stylesheet, if it does. An
+ * `!important` one folds into its part like any other, above every normal
+ * declaration (and an important inline style above it): toned has no
+ * importance, so the cascade is settled here.
+ */
 export const structuralReason = (
-  declaration: SourceDeclaration,
+  _declaration: SourceDeclaration,
   planned: PlannedRule | undefined,
-) =>
-  planned?.reason ??
-  (declaration.important ? '!important has no toned form' : undefined)
+) => planned?.reason
 
 export type Rules = { [key: string]: string | Rules }
 
 export interface SketchSection {
   name: string
   root: HtmlElement
+  /** Set for the document section: the only elements it renders. */
+  only?: ReadonlySet<HtmlElement>
   /** The part each styled element spreads. */
   partOf: Map<HtmlElement, string>
   styles: Record<string, Rules>
@@ -165,8 +237,8 @@ export interface SketchSection {
   >
   states: Record<string, string>
   contexts: Record<string, ContextPlan>
-  /** Media queries with no site key, written as raw `'@media …'` keys. */
-  rawMedia: string[]
+  /** Media queries with no site key, by the brand key the sketch uses. */
+  media: Record<string, string>
 }
 
 export interface StructureResult {
@@ -180,7 +252,8 @@ export interface StructureResult {
 type Contribution = {
   declaration: SourceDeclaration
   path: string[]
-  /** inline, ids, classes, types. */
+  /** Importance and origin (0 normal, 1 inline, 2 important, 3 important
+   * inline), then ids, classes, types. */
   weight: [number, number, number, number]
   selector: string
 }
@@ -204,12 +277,49 @@ const propertyKey = (property: string) =>
 
 const isPseudoKey = (key: string) => key.startsWith('::')
 
+const LONGHANDS_OF: Record<string, readonly string[]> = SHORTHANDS
+
+/** The properties a field sets: itself and, for a shorthand, its longhands. */
+const fieldsOf = (key: string): string[] => [
+  key,
+  ...(LONGHANDS_OF[key] ?? []).flatMap(fieldsOf),
+]
+
+const overlaps = (a: string, b: string) => {
+  const fields = new Set(fieldsOf(a))
+  return fieldsOf(b).some((field) => fields.has(field))
+}
+
+/** Every field a branch writes without importance, at any depth. */
+const normalFieldsIn = (
+  rules: Rules,
+  important: WeakMap<Rules, Set<string>>,
+): string[] =>
+  Object.entries(rules).flatMap(([key, value]) =>
+    typeof value === 'object'
+      ? normalFieldsIn(value, important)
+      : important.get(rules)?.has(key)
+        ? []
+        : [key],
+  )
+
+/**
+ * Fold contributions into a part's nested rules, by weight. Toned lets the
+ * later of two blocks that both apply win; the cascade lets an `!important`
+ * value win wherever it is written. So a branch holding an important value
+ * moves after each sibling branch that writes an overlapping property
+ * without importance, and
+ * the move is noted, since the branch's other values move with it.
+ */
 function fold(
   contributions: Contribution[],
   valueOf: (declaration: SourceDeclaration) => string,
+  note: (text: string) => void = () => {},
 ): Rules {
   const out: Rules = {}
-  for (const contribution of [...contributions].sort(byWeight)) {
+  const important = new WeakMap<Rules, Set<string>>()
+  const sorted = [...contributions].sort(byWeight)
+  for (const contribution of sorted) {
     let node = out
     for (const key of contribution.path) {
       const next = node[key]
@@ -218,6 +328,33 @@ function fold(
     const key = propertyKey(contribution.declaration.property)
     delete node[key]
     node[key] = valueOf(contribution.declaration)
+    const marked = important.get(node) ?? new Set<string>()
+    if (contribution.declaration.important) marked.add(key)
+    else marked.delete(key)
+    important.set(node, marked)
+  }
+  for (const contribution of sorted) {
+    if (!contribution.declaration.important) continue
+    const field = propertyKey(contribution.declaration.property)
+    let parent = out
+    for (const key of contribution.path) {
+      const branch = parent[key] as Rules
+      const keys = Object.keys(parent)
+      const after = keys.slice(keys.indexOf(key) + 1).filter((other) => {
+        const value = parent[other]
+        return typeof value === 'object'
+          ? normalFieldsIn(value, important).some((f) => overlaps(f, field))
+          : false
+      })
+      if (after.length) {
+        delete parent[key]
+        parent[key] = branch
+        note(
+          `\`${key}\` moved after \`${after.join('`, `')}\` so its !important ${contribution.declaration.property} wins`,
+        )
+      }
+      parent = branch
+    }
   }
   return out
 }
@@ -239,6 +376,8 @@ export function buildSections(
   planned: PlannedRule[],
   inline: Map<HtmlElement, SourceDeclaration[]>,
   valueOf: (declaration: SourceDeclaration) => string,
+  /** Root variables: substituted where the page reads them, never set. */
+  rootDeclarations: ReadonlySet<number> = new Set(),
 ): StructureResult {
   const overrides = new Map<number, Outcome>()
   const notes: string[] = []
@@ -248,14 +387,15 @@ export function buildSections(
     const sketch: SketchSection = {
       name: section.name,
       root: section.element,
+      ...(section.elements && { only: new Set(section.elements) }),
       partOf: new Map(),
       styles: {},
       generated: new Map(),
       states: {},
       contexts: {},
-      rawMedia: [],
+      media: {},
     }
-    const elements = [...walk(section.element)]
+    const elements = section.elements ?? [...walk(section.element)]
     const contributionsOf = new Map<HtmlElement, Contribution[]>()
     const signatureOf = new Map<HtmlElement, string>()
 
@@ -276,8 +416,7 @@ export function buildSections(
                 ...new Set([...(known.states ?? []), ...context.states]),
               ]
           }
-          for (const query of rule.rawMedia)
-            if (!sketch.rawMedia.includes(query)) sketch.rawMedia.push(query)
+          Object.assign(sketch.media, rule.addedMedia)
           const pseudo = plan.pseudoElement
             ? `::${plan.pseudoElement.replace(/^:+/, '')}`
             : undefined
@@ -288,11 +427,11 @@ export function buildSections(
             ...(pseudo ? [pseudo] : []),
           ]
           for (const declaration of rule.rule.declarations) {
-            if (declaration.important) continue
+            if (rootDeclarations.has(declaration.id)) continue
             contributions.push({
               declaration,
               path,
-              weight: [0, ...applied.specificity],
+              weight: [declaration.important ? 2 : 0, ...applied.specificity],
               selector: plan.selector.text,
             })
           }
@@ -305,7 +444,7 @@ export function buildSections(
           contributions.push({
             declaration,
             path: [],
-            weight: [1, 0, 0, 0],
+            weight: [declaration.important ? 3 : 1, 0, 0, 0],
             selector: 'style attribute',
           })
       }
@@ -341,11 +480,15 @@ export function buildSections(
       const signature = signatureOf.get(element)!
       const root = element === section.element
       if (!signature && !root) continue
-      const key = root ? `root ${signature}` : signature
+      const key = root && !section.elements ? `root ${signature}` : signature
       let name = nameOf.get(key)
       if (!name) {
         name = unique(
-          root ? 'Root' : pascal(classes(element)[0] ?? element.tag),
+          section.elements
+            ? pascal(element.tag)
+            : root
+              ? 'Root'
+              : pascal(classes(element)[0] ?? element.tag),
         )
         nameOf.set(key, name)
         sketch.styles[name] = {}
@@ -398,7 +541,7 @@ export function buildSections(
         generated[side] = { part: name, text }
         sketch.generated.set(element, generated)
       }
-      return fold(keep, valueOf)
+      return fold(keep, valueOf, (text) => notes.push(`${part}: ${text}`))
     }
 
     return sketch

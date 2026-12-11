@@ -1,3 +1,4 @@
+import { defineAnimations } from '@toned/core'
 /**
  * The vocabulary: the fewest tokens that cover a page's values within
  * tolerance, and the outcome of each declaration against it.
@@ -11,9 +12,16 @@
  *
  * @module import/vocabulary
  */
-import { DEFAULT_TOLERANCE, deltaE, type Rgba } from '@toned/core/nearest'
-import { STEPS } from '@toned/systems/site'
+import {
+  DEFAULT_TOLERANCE,
+  deltaE,
+  type Rgba,
+  type Tolerance,
+} from '@toned/core/nearest'
+import { defineSiteSystem, NEGATIVE_STEPS, STEPS } from '@toned/systems/site'
+import { expandPadding } from '@toned/systems/site/sketch'
 
+import { ANIMATION_LONGHANDS } from './animations.ts'
 import { splitList } from './css.ts'
 import {
   animationDurations,
@@ -50,7 +58,110 @@ export interface Vocabulary {
   fluid: Record<string, string>
   ease: string
   durations: Record<string, number>
+  /**
+   * Properties with no site token, each with the exact values the brand
+   * allows: `defineSiteSystem`'s `properties`.
+   */
+  properties?: Record<string, string[]>
+  /**
+   * Space steps the shared scale lacks, for lengths no step is within
+   * tolerance of: `defineSiteSystem`'s `steps`. Negative ones are margins.
+   */
+  steps?: number[]
+  /**
+   * Named gradients and images, `defineSiteSystem`'s `backgrounds`: `bg`
+   * names a `background` shorthand, `bgImage` a `background-image`.
+   */
+  backgrounds?: Record<string, string>
+  /**
+   * Named transitions no site group fits, each layer exact:
+   * `defineSiteSystem`'s `transitions`.
+   */
+  transitions?: Record<string, BrandTransitionLayer[]>
+  /** Border rules beyond the 1px solid hairline: `defineSiteSystem`'s `rules`. */
+  rules?: Record<string, string>
+  /**
+   * Exact lengths no step can say (`100svh`, `72%`, `calc(…)`), as written:
+   * `defineSiteSystem`'s `sizes`, static values of every space token.
+   */
+  sizes?: string[]
+  /**
+   * Values a script drives, by the site token they extend
+   * (`opacity: ['calc(1 - var(--p) * 1.6)']`): `defineSiteSystem`'s `values`.
+   */
+  values?: Record<string, string[]>
+  /** How far a value may sit from its token; zero keeps every value exact. */
+  tolerance?: Tolerance
 }
+
+/** One layer of a brand transition, as `defineSiteSystem` takes it. */
+export interface BrandTransitionLayer {
+  property: string
+  duration: number
+  easing?: string
+  delay?: number | string
+}
+
+/** A transition's layers, the easing kept only where it is not the brand ease. */
+const brandLayers = (value: string, ease: string): BrandTransitionLayer[] =>
+  measureTransition(value).map((layer) => {
+    const easing = layer.easing ?? 'ease'
+    return {
+      property: layer.property,
+      duration: layer.duration ?? 0,
+      ...(squash(easing) === squash(ease) ? {} : { easing }),
+      ...(layer.delay ? { delay: layer.delay } : {}),
+    }
+  })
+
+/** The site group a transition is, when one duration, no delay and the brand ease fit. */
+const siteGroup = (layers: BrandTransitionLayer[]): string | undefined => {
+  const set = layers
+    .map((layer) => layer.property)
+    .sort()
+    .join(',')
+  const group = Object.keys(TRANSITIONS).find((key) => TRANSITIONS[key] === set)
+  return group &&
+    new Set(layers.map((layer) => layer.duration)).size === 1 &&
+    layers.every((layer) => !layer.delay && !layer.easing)
+    ? group
+    : undefined
+}
+
+const sameLayers = (a: BrandTransitionLayer[], b: BrandTransitionLayer[]) =>
+  JSON.stringify(a) === JSON.stringify(b)
+
+/** The site system with an empty brand: its token names and shared values. */
+const PROBE = defineSiteSystem({
+  id: 'probe',
+  colors: [],
+  fonts: [],
+  type: {},
+  radii: {},
+  shadows: {},
+  materials: {},
+  widths: {},
+  fluid: {},
+  grids: {},
+  ease: 'ease',
+  durations: { base: 0 },
+  animations: defineAnimations({}),
+})
+
+/** The site system's token names: a brand may not declare these as properties. */
+const SITE_TOKENS: ReadonlySet<string> = new Set(Object.keys(PROBE.tokens))
+
+/** The literal values a site token enumerates, as CSS writes them. */
+const siteValues = (name: string): string[] =>
+  (
+    (
+      PROBE.tokens as unknown as Record<string, { values?: readonly unknown[] }>
+    )[name]?.values ?? []
+  ).flatMap((value) =>
+    typeof value === 'string' || typeof value === 'number'
+      ? [String(value)]
+      : [],
+  )
 
 /** One declaration's value, after root variables are substituted. */
 export interface Use {
@@ -83,14 +194,84 @@ const PAINT: Record<string, string> = {
   backgroundColor: 'bgColor',
   background: 'bgColor',
   borderColor: 'borderColor',
+  borderTopColor: 'borderTopColor',
+  borderBottomColor: 'borderBottomColor',
   fill: 'svgFill',
   stroke: 'svgStroke',
 }
+/** The site's background tokens, by the property a page wrote. */
+const BACKGROUNDS: Record<string, string> = {
+  background: 'bg',
+  backgroundImage: 'bgImage',
+}
+const isImage = (value: string) => /gradient\(|url\(/.test(value)
+/**
+ * The site token a whole value a script drives extends, by property. Lengths
+ * become sizes and transitions brand transitions instead.
+ */
+const DRIVEN = (property: string): string | undefined =>
+  property === 'background'
+    ? 'bg'
+    : (PAINT[property] ??
+      (
+        {
+          opacity: 'opacity',
+          borderRadius: 'radius',
+          animationDelay: 'delay',
+          animationDuration: 'duration',
+        } as Record<string, string>
+      )[property] ??
+      (KEYWORDS[property] && !MULTI_FIELD.has(property) ? property : undefined))
+/** Times the page writes as CSS: each is a literal value of its motion token. */
+const TIMES = new Set(['animationDelay', 'animationDuration'])
+/** Keyword tokens that set more than one field: a literal would set them all. */
+const MULTI_FIELD = new Set(['flexDirection', 'listStyle'])
+/** CSS colours every paint takes; SVG paints also take `none`. */
+const COLOR_KEYWORDS = new Set(['transparent', 'currentColor', 'inherit'])
+const SVG_PAINTS = new Set(['fill', 'stroke'])
+
 const BORDERS: Record<string, string> = {
   border: 'borderWidth',
   borderTop: 'borderTopWidth',
   borderBottom: 'borderBottomWidth',
 }
+/** The colour token each border shorthand sets beside its rule. */
+const BORDER_COLORS: Record<string, string> = {
+  border: 'borderColor',
+  borderTop: 'borderTopColor',
+  borderBottom: 'borderBottomColor',
+}
+/** A two-value space property and the site props for its two sides. */
+const PAIRS: Record<string, [string, string]> = {
+  gap: ['rowGap', 'columnGap'],
+  paddingBlock: ['paddingTop', 'paddingBottom'],
+  paddingInline: ['paddingLeft', 'paddingRight'],
+}
+/** A border shorthand's width and style, and its colour as written. */
+const borderParts = (value: string) => {
+  const parts = words(value)
+  return {
+    width: parts.find((part) => toPx(part) !== undefined),
+    style: parts.find((part) => /^(solid|dashed|dotted|double)$/.test(part)),
+    color: parts.find(
+      (part) => COLOR_KEYWORDS.has(part) || measureColor(part) !== undefined,
+    ),
+  }
+}
+/** Border width longhands: a width alone keeps the style the part has. */
+const WIDTHS = new Set(['borderWidth', 'borderTopWidth', 'borderBottomWidth'])
+/** A width-only border rule's site name and width, or none. */
+const widthRule = (value: string) => {
+  const px = words(value).length === 1 ? toPx(value) : undefined
+  return px === undefined
+    ? undefined
+    : { name: `width-px${measuredName(px)}`, width: value.trim() }
+}
+/** A border rule's site name: `thin` is 1px solid; others are brand rules. */
+const ruleName = (px: number, style: string) =>
+  px === 1 && style === 'solid'
+    ? 'thin'
+    : `${style === 'solid' ? '' : `${style}-`}px${measuredName(px)}`
 const SPACE: Record<string, string> = {
   padding: 'padding',
   paddingInline: 'paddingX',
@@ -109,6 +290,16 @@ const SPACE: Record<string, string> = {
   maxWidth: 'maxWidth',
   maxHeight: 'maxHeight',
 }
+/** Margin properties and the site prop each sets. */
+const MARGIN: Record<string, string> = {
+  margin: 'margin',
+  marginInline: 'marginX',
+  marginBlock: 'marginY',
+  marginTop: 'marginTop',
+  marginBottom: 'marginBottom',
+  marginLeft: 'marginLeft',
+  marginRight: 'marginRight',
+}
 const OFFSETS = new Set(['top', 'left', 'right', 'bottom'])
 const TYPE_PROPS = new Set([
   'fontSize',
@@ -120,74 +311,38 @@ const TYPE_PROPS = new Set([
 
 /** Site keyword props: property to the values the system enumerates. */
 const KEYWORDS: Record<string, readonly string[]> = {
-  display: [
-    'block',
-    'inline',
-    'inline-block',
-    'flex',
-    'inline-flex',
-    'grid',
-    'none',
-  ],
-  position: ['static', 'relative', 'absolute', 'fixed', 'sticky'],
-  overflow: ['hidden', 'auto', 'visible', 'scroll'],
-  overflowX: ['hidden', 'auto', 'visible', 'scroll', 'clip'],
-  overflowY: ['hidden', 'auto', 'visible', 'scroll'],
+  ...Object.fromEntries(
+    [
+      'display',
+      'position',
+      'overflow',
+      'overflowX',
+      'overflowY',
+      'flexWrap',
+      'flexGrow',
+      'flexShrink',
+      'flex',
+      'justifyContent',
+      'justifyItems',
+      'justifySelf',
+      'alignContent',
+      'alignItems',
+      'alignSelf',
+      'placeItems',
+      'placeSelf',
+      'zIndex',
+      'cursor',
+      'pointerEvents',
+      'objectFit',
+      'textAlign',
+      'listStyle',
+      'fontStyle',
+    ].map((name) => [name, siteValues(name)]),
+  ),
   flexDirection: ['column', 'column-reverse', 'row', 'row-reverse'],
-  flexWrap: ['wrap', 'wrap-reverse', 'nowrap'],
-  flexGrow: ['0', '1'],
-  flexShrink: ['0', '1'],
-  flex: ['1', 'none'],
-  justifyContent: [
-    'normal',
-    'flex-start',
-    'flex-end',
-    'center',
-    'space-between',
-    'space-around',
-    'space-evenly',
-    'stretch',
-  ],
-  justifyItems: ['flex-start', 'flex-end', 'center', 'stretch'],
-  justifySelf: ['auto', 'flex-start', 'flex-end', 'center', 'stretch'],
-  alignContent: [
-    'normal',
-    'flex-start',
-    'flex-end',
-    'center',
-    'space-between',
-    'space-around',
-    'space-evenly',
-    'baseline',
-    'stretch',
-  ],
-  alignItems: ['flex-start', 'flex-end', 'center', 'baseline', 'stretch'],
-  alignSelf: [
-    'auto',
-    'flex-start',
-    'flex-end',
-    'center',
-    'baseline',
-    'stretch',
-  ],
-  placeItems: ['start', 'end', 'center', 'baseline', 'stretch'],
-  placeSelf: ['auto', 'start', 'end', 'center', 'stretch'],
-  zIndex: ['0', '1', '2', '3', '4', '5', '6', '10', '20', '30', '40', '50'],
-  cursor: [
-    'auto',
-    'default',
-    'pointer',
-    'text',
-    'not-allowed',
-    'grab',
-    'grabbing',
-  ],
-  pointerEvents: ['auto', 'none'],
-  objectFit: ['cover', 'contain', 'fill', 'none'],
-  textAlign: ['left', 'center', 'right'],
-  fontStyle: ['italic'],
-  listStyle: ['none'],
 }
+const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/
+
 /** Keyword props whose site token takes any string. */
 const FREE = new Set(['aspectRatio', 'objectPosition'])
 const WEIGHTS: Record<string, string> = {
@@ -304,10 +459,14 @@ const roleKey = (tuple: Partial<TypeRole>) => {
   ].join('|')
 }
 
+/** A measured value as a name: whole when it is, else to two decimals. */
+const measuredName = (n: number) => String(Math.round(n * 100) / 100)
+
 /** Build the vocabulary that covers these uses. */
 export function buildVocabulary(
   uses: Use[],
   rootVars: ReadonlyMap<string, string>,
+  tolerance: Tolerance = T,
 ): Vocabulary {
   const live = uses.filter((use) => !use.runtime?.length)
   const seedsOf = (test: (value: string) => boolean) =>
@@ -328,7 +487,7 @@ export function buildVocabulary(
   const colorClusters = cluster(
     tally(colorUses),
     opaque,
-    (a, b) => deltaE(a, b) <= T.color,
+    (a, b) => deltaE(a, b) <= tolerance.color,
     seedsOf((value) => {
       const color = measureColor(value)
       return !!color && color.a === 1
@@ -355,8 +514,8 @@ export function buildVocabulary(
     tally(clampUses),
     measureClamp,
     (a, b) =>
-      Math.abs(a.min - b.min) <= T.length &&
-      Math.abs(a.max - b.max) <= T.length,
+      Math.abs(a.min - b.min) <= tolerance.length &&
+      Math.abs(a.max - b.max) <= tolerance.length,
     seedsOf((value) => !!measureClamp(value)),
   )
   const fluid: Record<string, string> = {}
@@ -368,33 +527,35 @@ export function buildVocabulary(
   const widthUses = live.flatMap((use) => {
     if (use.property !== 'maxWidth') return []
     const px = toPx(use.value)
-    return px !== undefined && px > STEPS.at(-1)! * 4 + T.length
+    return px !== undefined && px > STEPS.at(-1)! * 4 + tolerance.length
       ? [use.value]
       : []
   })
   const widthClusters = cluster(
     tally(widthUses),
     toPx,
-    (a, b) => Math.abs(a - b) <= T.length,
-    seedsOf((value) => (toPx(value) ?? 0) > STEPS.at(-1)! * 4 + T.length),
+    (a, b) => Math.abs(a - b) <= tolerance.length,
+    seedsOf(
+      (value) => (toPx(value) ?? 0) > STEPS.at(-1)! * 4 + tolerance.length,
+    ),
   )
   const widths: Record<string, string> = {}
   for (const c of widthClusters)
-    widths[c.name ?? `w${Math.round(c.measured)}`] = c.seed
+    widths[c.name ?? `w${measuredName(c.measured)}`] = c.seed
 
   // Radii.
   const radiusUses = live.flatMap((use) =>
-    use.property === 'borderRadius' && words(use.value).length === 1
-      ? [use.value]
+    use.property === 'borderRadius' && !use.value.includes('/')
+      ? words(use.value).filter((word) => toPx(word) !== 0)
       : [],
   )
   const radii: Record<string, string> = {}
   for (const c of cluster(
     tally(radiusUses.filter((raw) => !isFull(raw))),
     toPx,
-    (a, b) => Math.abs(a - b) <= T.length,
+    (a, b) => Math.abs(a - b) <= tolerance.length,
   ))
-    if (c.measured > 0) radii[`r${Math.round(c.measured)}`] = c.seed
+    if (c.measured > 0) radii[`r${measuredName(c.measured)}`] = c.seed
 
   // Shadows.
   const shadowUses = live.flatMap((use) =>
@@ -402,7 +563,9 @@ export function buildVocabulary(
   )
   const shadows: Record<string, string> = {}
   let shadowIndex = 0
-  for (const c of cluster(tally(shadowUses), measureShadow, sameShadow))
+  for (const c of cluster(tally(shadowUses), measureShadow, (a, b) =>
+    sameShadow(a, b, tolerance),
+  ))
     shadows[`shadow-${++shadowIndex}`] = c.seed
 
   // Materials.
@@ -416,6 +579,18 @@ export function buildVocabulary(
     ),
   ))
     materials[`material-${++materialIndex}`] = raw
+
+  // Backgrounds: every gradient or image, exactly as written.
+  const backgrounds: Record<string, string> = {}
+  let backgroundIndex = 0
+  for (const [raw] of tally(
+    uses.flatMap((use) =>
+      BACKGROUNDS[use.property] && isImage(use.value)
+        ? [squash(use.value)]
+        : [],
+    ),
+  ))
+    backgrounds[`bg-${++backgroundIndex}`] = raw
 
   // Durations: the most used is `base`.
   const durationUses = live.flatMap((use) => {
@@ -436,9 +611,10 @@ export function buildVocabulary(
   for (const [index, c] of cluster(
     tally(durationUses),
     toMs,
-    (a, b) => Math.abs(a - b) <= T.duration,
+    (a, b) => Math.abs(a - b) <= tolerance.duration,
   ).entries())
-    durations[index === 0 ? 'base' : `d${Math.round(c.measured)}`] = c.measured
+    durations[index === 0 ? 'base' : `d${measuredName(c.measured)}`] =
+      c.measured
   if (!('base' in durations)) durations.base = 300
 
   // Ease: the root's, else the most used cubic-bezier.
@@ -453,6 +629,39 @@ export function buildVocabulary(
   )
   const rootEase = [...rootVars].find(([name]) => /ease/.test(name))?.[1]
   const ease = rootEase ?? tally(easings)[0]?.[0] ?? 'ease'
+
+  // Border rules beyond the hairline, named by width and style.
+  const rules: Record<string, string> = {}
+  for (const use of live) {
+    const alone = WIDTHS.has(use.property) && widthRule(use.value)
+    if (alone) rules[alone.name] = alone.width
+    if (!BORDERS[use.property]) continue
+    const { width, style } = borderParts(use.value)
+    const px = toPx(width ?? '')
+    if (px === undefined || px === 0 || !style) continue
+    const name = ruleName(px, style)
+    if (name !== 'thin') rules[name] = `${width} ${style}`
+  }
+
+  // Transitions no site group fits, named by their properties.
+  const transitions: Record<string, BrandTransitionLayer[]> = {}
+  for (const [raw] of tally(
+    uses.flatMap((use) =>
+      use.property === 'transition' && squash(use.value) !== 'none'
+        ? [squash(use.value)]
+        : [],
+    ),
+  )) {
+    const layers = brandLayers(raw, ease)
+    if (siteGroup(layers)) continue
+    if (Object.values(transitions).some((own) => sameLayers(own, layers)))
+      continue
+    const base = layers.map((layer) => layer.property).join('-')
+    let name = base
+    for (let n = 2; name in TRANSITIONS || name in transitions; n++)
+      name = `${base}-${n}`
+    transitions[name] = layers
+  }
 
   // Fonts and type roles.
   const fonts: Record<string, string> = {}
@@ -490,7 +699,58 @@ export function buildVocabulary(
     }
   }
 
+  // Values a site token lacks, whole, by the token they extend: values a
+  // script drives, keywords the site does not list, elliptical radii.
+  const values: Record<string, string[]> = {}
+  for (const use of uses) {
+    const name = DRIVEN(use.property)
+    const value = squash(use.value)
+    if (!name || (BACKGROUNDS[use.property] && isImage(value))) continue
+    const lacking = use.runtime?.length
+      ? true
+      : KEYWORDS[use.property]
+        ? !KEYWORDS[use.property]!.includes(value) &&
+          !CSS_WIDE.test(value) &&
+          !(use.property === 'zIndex' && /^-?\d+$/.test(value))
+        : use.property === 'borderRadius'
+          ? value.includes('/')
+          : TIMES.has(use.property)
+    if (lacking && !(values[name] ??= []).includes(value))
+      values[name].push(value)
+  }
+
+  // Steps: lengths no step of the shared scale is within tolerance of;
+  // sizes: lengths no step can say, kept as written.
+  const steps = new Set<number>()
+  const sizes = new Set<string>()
+  for (const use of uses)
+    for (const part of spaceParts(use.property, use.value)) {
+      const px = toPx(part)
+      if (measureClamp(part)) continue
+      if (px === undefined) {
+        if (part !== '100%' && isSize(part)) sizes.add(part)
+        continue
+      }
+      if (
+        use.property === 'maxWidth' &&
+        px > STEPS.at(-1)! * 4 + tolerance.length
+      )
+        continue
+      const scale = px < 0 ? NEGATIVE_STEPS : STEPS
+      const near = scale.some(
+        (step) => Math.abs(step * 4 - px) <= tolerance.length,
+      )
+      if (!near) steps.add(px / 4)
+    }
+
   return {
+    ...(steps.size ? { steps: [...steps].sort((a, b) => a - b) } : {}),
+    ...(sizes.size ? { sizes: [...sizes].sort() } : {}),
+    ...(Object.keys(values).length ? { values } : {}),
+    ...(tolerance === T ? {} : { tolerance }),
+    ...(backgroundIndex ? { backgrounds } : {}),
+    ...(Object.keys(transitions).length ? { transitions } : {}),
+    ...(Object.keys(rules).length ? { rules } : {}),
     colors,
     alphas,
     fonts,
@@ -510,7 +770,7 @@ const isFull = (raw: string) => {
   return raw.trim() === '50%' || (px !== undefined && px >= 999)
 }
 
-const sameLayer = (a: ShadowLayer, b: ShadowLayer) =>
+const sameLayer = (a: ShadowLayer, b: ShadowLayer, T: Tolerance) =>
   a.inset === b.inset &&
   a.lengths.length === b.lengths.length &&
   a.lengths.every((n, i) => Math.abs(n - b.lengths[i]!) <= T.length) &&
@@ -519,8 +779,8 @@ const sameLayer = (a: ShadowLayer, b: ShadowLayer) =>
     : deltaE(a.color, b.color) <= T.color &&
       Math.abs(a.color.a - b.color.a) <= 0.05)
 
-const sameShadow = (a: ShadowLayer[], b: ShadowLayer[]) =>
-  a.length === b.length && a.every((layer, i) => sameLayer(layer, b[i]!))
+const sameShadow = (a: ShadowLayer[], b: ShadowLayer[], T: Tolerance) =>
+  a.length === b.length && a.every((layer, i) => sameLayer(layer, b[i]!, T))
 
 type Hit = { token: string; distance: number; unit: 'ΔE' | 'px' | 'ms' }
 
@@ -564,9 +824,9 @@ const nearestSpace = (vocab: Vocabulary, raw: string): Hit | undefined => {
     return best
   }
   const px = toPx(value)
-  if (px === undefined) return undefined
+  if (px === undefined) return sizeHit(vocab, value)
   let best: Hit | undefined
-  for (const step of STEPS) {
+  for (const step of [...STEPS, ...(vocab.steps ?? []).filter((n) => n >= 0)]) {
     const distance = Math.abs(step * 4 - px)
     if (!best || distance < best.distance)
       best = { token: String(step), distance, unit: 'px' }
@@ -597,9 +857,56 @@ const describe = (hit: Hit | undefined) =>
     ? `; nearest ${hit.token} at ${hit.distance}${hit.unit === 'ΔE' ? ' ΔE' : hit.unit}`
     : ''
 
-const within = (hit: Hit) =>
+/** A margin: a space step, or below zero the negative of one. */
+const nearestOffset = (vocab: Vocabulary, raw: string): Hit | undefined => {
+  const value = raw.trim()
+  if (value === '100%') return undefined
+  if (!value.startsWith('-')) return nearestSpace(vocab, value)
+  const px = toPx(value.slice(1))
+  if (px === undefined) return sizeHit(vocab, value)
+  let best: Hit | undefined
+  for (const step of [
+    ...NEGATIVE_STEPS,
+    ...(vocab.steps ?? []).filter((n) => n < 0),
+  ]) {
+    const distance = Math.abs(step * 4 + px)
+    if (!best || distance < best.distance)
+      best = { token: String(step), distance, unit: 'px' }
+  }
+  return best
+}
+
+const withinOf = (T: Tolerance) => (hit: Hit) =>
   hit.distance <=
   (hit.unit === 'ΔE' ? T.color : hit.unit === 'ms' ? T.duration : T.length)
+
+/** A length only the page's geometry can say: relative units and expressions. */
+const isSize = (part: string) =>
+  /^-?\d*\.?\d+(%|[sdl]?v(h|w|min|max|i|b)|ch|em|ex|lh)$/.test(part) ||
+  /^-?(calc|min|max|clamp|var)\(/.test(part)
+
+/** Intrinsic sizes every size prop takes; a max size also takes none. */
+const INTRINSIC = new Set(['max-content', 'min-content', 'fit-content'])
+const SIZE_PROPS = new Set([
+  'width',
+  'height',
+  'minWidth',
+  'minHeight',
+  'maxWidth',
+  'maxHeight',
+])
+
+/** A brand size, matched exactly as written. */
+const sizeHit = (vocab: Vocabulary, part: string): Hit | undefined =>
+  vocab.sizes?.includes(part)
+    ? { token: part, distance: 0, unit: 'px' }
+    : undefined
+
+/** The lengths a space, margin or offset declaration sets, side by side. */
+const spaceParts = (property: string, value: string): string[] =>
+  SPACE[property] || MARGIN[property] || OFFSETS.has(property)
+    ? words(value).filter((part) => part !== '0')
+    : []
 
 /** The outcome of one declaration against a vocabulary. */
 export function classify(
@@ -609,6 +916,8 @@ export function classify(
 ): Outcome {
   const { property } = use
   const value = squash(use.value)
+  const T = vocab.tolerance ?? DEFAULT_TOLERANCE
+  const within = withinOf(T)
   const token = (prop: string, hit: Hit | { token: string }): Outcome => ({
     kind: 'token',
     prop,
@@ -620,13 +929,52 @@ export function classify(
     reason: `${what} ${value} is outside tolerance${describe(hit)}`,
   })
 
-  if (use.runtime?.length)
-    return {
-      kind: 'raw',
-      reason: `reads a runtime variable (${use.runtime.join(', ')})`,
-    }
-  if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value))
+  if (vocab.properties?.[property]?.includes(value))
+    return token(property, { token: value })
+  const extended = DRIVEN(property)
+  if (extended && vocab.values?.[extended]?.includes(value))
+    return token(extended, { token: value })
+  if (property === 'animationRange') return token('range', { token: value })
+  if (use.runtime?.length) {
+    const lengths =
+      SPACE[property] ||
+      MARGIN[property] ||
+      OFFSETS.has(property) ||
+      property === 'inset'
+    const image = BACKGROUNDS[property] && isImage(value)
+    if (!lengths && !image && !FREE.has(property) && property !== 'transition')
+      return {
+        kind: 'raw',
+        reason: `reads a runtime variable (${use.runtime.join(', ')})`,
+      }
+  }
+  if (value === 'inherit') {
+    if (PAINT[property]) return token(PAINT[property]!, { token: value })
+    if (property === 'borderRadius') return token('radius', { token: value })
+    if (property === 'font') return token('typeRole', { token: value })
+  }
+  if (CSS_WIDE.test(value))
     return { kind: 'raw', reason: `CSS-wide keyword ${value} has no token` }
+
+  const background = BACKGROUNDS[property] && isImage(value)
+  if (background) {
+    const name = Object.keys(vocab.backgrounds ?? {}).find(
+      (key) => vocab.backgrounds![key] === value,
+    )
+    if (name) return token(BACKGROUNDS[property]!, { token: name })
+  }
+  if (BACKGROUNDS[property] && value === 'none')
+    return token(BACKGROUNDS[property]!, { token: 'none' })
+  if (
+    PAINT[property] &&
+    (COLOR_KEYWORDS.has(value) ||
+      (value === 'none' && SVG_PAINTS.has(property)))
+  )
+    return token(PAINT[property]!, { token: value })
+
+  // An SVG paint server (`url(#grad)`) is markup's, so the brand declares it.
+  if (SVG_PAINTS.has(property) && value.startsWith('url('))
+    return { kind: 'raw', reason: `no site token for ${property}` }
 
   if (PAINT[property]) {
     const hit = nearestColor(vocab, value)
@@ -646,36 +994,78 @@ export function classify(
     return within(hit) ? token(PAINT[property]!, hit) : drift('colour', hit)
   }
 
+  if (WIDTHS.has(property)) {
+    const alone = widthRule(value)
+    return alone && vocab.rules?.[alone.name]
+      ? token(property, { token: alone.name })
+      : { kind: 'raw', reason: `border width ${value} is not a brand rule` }
+  }
+
   if (BORDERS[property]) {
-    const parts = words(value)
     if (value === 'none' || value === '0')
       return token(BORDERS[property]!, { token: 'none' })
-    const width = parts.find((part) => toPx(part) !== undefined)
-    const style = parts.find((part) =>
-      /^(solid|dashed|dotted|double|none)$/.test(part),
-    )
-    const color = parts.find((part) => measureColor(part))
-    if (toPx(width ?? '') !== 1 || style !== 'solid' || !color)
+    const { width, style, color = 'currentColor' } = borderParts(value)
+    const px = toPx(width ?? '1px')
+    if (px === undefined || !style)
       return {
         kind: 'raw',
-        reason: 'only a 1px solid rule in a brand colour has a token',
+        reason: `border ${value} is not a width and a style`,
       }
-    const hit = nearestColor(vocab, color)!
-    return within(hit)
-      ? token(BORDERS[property]!, { token: `thin + borderColor ${hit.token}` })
-      : drift('border colour', hit)
+    const rule = ruleName(px, style)
+    if (rule !== 'thin' && !vocab.rules?.[rule])
+      return { kind: 'raw', reason: `border rule ${rule} is not a brand rule` }
+    const paint = COLOR_KEYWORDS.has(color)
+      ? { token: color, distance: 0, unit: 'ΔE' as const }
+      : nearestColor(vocab, color)
+    if (!paint)
+      return { kind: 'raw', reason: `border colour ${color} is not measurable` }
+    if (!within(paint)) return drift('border colour', paint)
+    return token(`${BORDERS[property]} + ${BORDER_COLORS[property]}`, {
+      token: `${rule} ${paint.token}`,
+    })
   }
 
   if (SPACE[property]) {
+    if (
+      SIZE_PROPS.has(property) &&
+      (INTRINSIC.has(value) || (value === 'none' && property.startsWith('max')))
+    )
+      return token(SPACE[property]!, { token: value })
     if (property === 'maxWidth') {
       const hit = nearestOf(vocab.widths, toPx, value)
       if (hit && within(hit)) return token('contentWidth', hit)
     }
     const parts = words(value)
-    if (
-      parts.length > 2 ||
-      (parts.length === 2 && !property.startsWith('padding'))
-    )
+    if (property === 'padding' && parts.length > 1) {
+      const sides = Object.entries(expandPadding(value))
+      const hits = sides.map(([, side]) => nearestSpace(vocab, side))
+      const lost = sides.find((_, index) => !hits[index])
+      if (lost)
+        return {
+          kind: 'raw',
+          reason: `${lost[1]} is not a step, a fluid clamp, auto or 100%`,
+        }
+      const off = hits.find((hit) => !within(hit!))
+      if (off) return drift('length', off)
+      return token(sides.map(([side]) => SPACE[side]!).join(' + '), {
+        token: hits.map((hit) => hit!.token).join(' '),
+      })
+    }
+    const pair = PAIRS[property]
+    if (pair && parts.length === 2) {
+      const hits = parts.map((part) => nearestSpace(vocab, part))
+      if (hits.some((hit) => !hit))
+        return {
+          kind: 'raw',
+          reason: `${value} is not a step, a fluid clamp, auto or 100%`,
+        }
+      const off = hits.find((hit) => !within(hit!))
+      if (off) return drift('length', off)
+      return token(pair.join(' + '), {
+        token: hits.map((hit) => hit!.token).join(' '),
+      })
+    }
+    if (parts.length > 1)
       return {
         kind: 'raw',
         reason: `${parts.length}-value ${property} has no token`,
@@ -691,42 +1081,67 @@ export function classify(
         'length',
         hits.find((hit) => !within(hit!)),
       )
-    if (parts.length === 2)
-      return token('paddingY + paddingX', {
-        token: `${hits[0]!.token} ${hits[1]!.token}`,
-      })
     return token(SPACE[property]!, hits[0]!)
   }
 
   if (OFFSETS.has(property) || property === 'inset') {
-    if (property === 'inset' && /^(0|auto)$/.test(value))
-      return token('inset', { token: value })
-    if (property === 'inset')
-      return { kind: 'raw', reason: `inset ${value} is not 0 or auto` }
-    const hit = nearestSpace(vocab, value)
+    if (property === 'inset') return token('inset', { token: value })
+    const hit = nearestOffset(vocab, value)
     if (hit && within(hit) && hit.token !== '100%') return token(property, hit)
     return toPx(value) !== undefined
       ? drift('offset', hit)
       : token(property, { token: value })
   }
 
-  if (property === 'margin' || property.startsWith('margin')) {
-    if (
-      /^(0 auto|auto)$/.test(value) ||
-      (/^margin(Left|Right|Inline)$/.test(property) && value === 'auto')
-    )
-      return token('marginX', { token: 'auto' })
-    return {
-      kind: 'raw',
-      reason: 'the site system spaces with gap, not margin',
-    }
+  if (MARGIN[property]) {
+    const sides =
+      property === 'margin'
+        ? Object.entries(expandPadding(value)).map(
+            ([side, part]) =>
+              [MARGIN[side.replace('padding', 'margin')]!, part] as const,
+          )
+        : words(value).length === 1
+          ? [[MARGIN[property]!, value] as const]
+          : []
+    if (!sides.length)
+      return { kind: 'raw', reason: `${property} ${value} has no token` }
+    const hits = sides.map(([, part]) => nearestOffset(vocab, part))
+    const lost = sides.find((_, index) => !hits[index])
+    if (lost)
+      return {
+        kind: 'raw',
+        reason: `margin ${lost[1]} is not a step, a negative step, a fluid clamp or auto`,
+      }
+    const off = hits.find((hit) => !within(hit!))
+    if (off) return drift('margin', off)
+    return token(sides.map(([side]) => side).join(' + '), {
+      token: hits.map((hit) => hit!.token).join(' '),
+    })
   }
 
   if (property === 'borderRadius') {
     if (isFull(value)) return token('radius', { token: 'full' })
     if (toPx(value) === 0) return token('radius', { token: 'none' })
-    if (words(value).length > 1)
-      return { kind: 'raw', reason: 'per-corner radius has no token' }
+    if (value.includes('/'))
+      return { kind: 'raw', reason: 'an elliptical radius has no token' }
+    if (words(value).length > 1) {
+      const [a, b = a, c = a, d = b] = words(value) as [string, ...string[]]
+      const corners = [a, b, c, d].map((corner) =>
+        isFull(corner)
+          ? { token: 'full', distance: 0, unit: 'px' as const }
+          : toPx(corner) === 0
+            ? { token: 'none', distance: 0, unit: 'px' as const }
+            : nearestOf(vocab.radii, toPx, corner),
+      )
+      if (corners.some((hit) => !hit))
+        return { kind: 'raw', reason: `radius ${value} is not measurable` }
+      const off = corners.find((hit) => !within(hit!))
+      if (off) return drift('radius', off)
+      return token(
+        'radiusTopLeft + radiusTopRight + radiusBottomRight + radiusBottomLeft',
+        { token: corners.map((hit) => hit!.token).join(' ') },
+      )
+    }
     const hit = nearestOf(vocab.radii, toPx, value)
     return hit && within(hit) ? token('radius', hit) : drift('radius', hit)
   }
@@ -737,7 +1152,7 @@ export function classify(
     if (!layers) return { kind: 'raw', reason: 'shadow is not measurable' }
     const name = Object.keys(vocab.shadows).find((key) => {
       const own = measureShadow(vocab.shadows[key]!)
-      return own && sameShadow(own, layers)
+      return own && sameShadow(own, layers, T)
     })
     return name
       ? token('elevation', { token: name })
@@ -745,6 +1160,7 @@ export function classify(
   }
 
   if (/^(Webkit)?[bB]ackdropFilter$/.test(property)) {
+    if (value === 'none') return token('material', { token: 'none' })
     const name = Object.keys(vocab.materials).find(
       (key) => vocab.materials[key] === value,
     )
@@ -770,7 +1186,16 @@ export function classify(
         }
   }
 
+  if (property === 'transition' && value === 'none')
+    return token('transition', { token: 'none' })
   if (property === 'transition') {
+    const own = brandLayers(value, vocab.ease)
+    const named = siteGroup(own)
+      ? undefined
+      : Object.keys(vocab.transitions ?? {}).find((key) =>
+          sameLayers(vocab.transitions![key]!, own),
+        )
+    if (named) return token('transition', { token: named })
     const layers = measureTransition(value)
     const set = layers
       .map((layer) => layer.property)
@@ -817,7 +1242,8 @@ export function classify(
       return KEYWORDS[property].includes(value)
         ? token('flexLayout', { token: value })
         : { kind: 'raw', reason: `${value} is not a flex direction token` }
-    return KEYWORDS[property].includes(value)
+    return KEYWORDS[property].includes(value) ||
+      (property === 'zIndex' && /^-?\d+$/.test(value))
       ? token(property, { token: value })
       : {
           kind: 'raw',
@@ -830,7 +1256,48 @@ export function classify(
       kind: 'raw',
       reason: 'a custom property the page sets on this element',
     }
+  if (ANIMATION_LONGHANDS.has(property))
+    return {
+      kind: 'raw',
+      reason: 'an animation longhand, read with the animation it shapes',
+    }
+  if (SITE_TOKENS.has(property))
+    return {
+      kind: 'raw',
+      reason: `${property} is a site token and ${value} is not one of its values`,
+    }
   return { kind: 'raw', reason: `no site token for ${property}` }
+}
+
+/**
+ * The properties no site token covers, with the values the page gives them:
+ * what the brand declares so that each such value is a token. A value that
+ * reads a runtime variable counts: the brand declares the variable too.
+ */
+export function declaredProperties(
+  uses: Use[],
+  vocab: Vocabulary,
+  roles: ReadonlyMap<number, string | undefined>,
+): Record<string, string[]> {
+  const found = new Map<string, Set<string>>()
+  for (const use of uses) {
+    if (use.property.startsWith('--')) continue
+    const { runtime: _, ...plain } = use
+    const outcome = classify(plain, { ...vocab, properties: {} }, roles)
+    if (
+      outcome.kind !== 'raw' ||
+      outcome.reason !== `no site token for ${use.property}`
+    )
+      continue
+    let values = found.get(use.property)
+    if (!values) found.set(use.property, (values = new Set()))
+    values.add(squash(use.value))
+  }
+  return Object.fromEntries(
+    [...found]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([property, values]) => [property, [...values]]),
+  )
 }
 
 /** The type role each rule's font tuple names, for `classify`. */

@@ -122,13 +122,63 @@ const squash = (value: string) => value.replace(/\s+/g, ' ').trim()
 const tokenValue = (name: string) =>
   /^\d+(\.\d+)?$/.test(name) ? Number(name) : name
 
+/** Space-separated values, keeping a function's own spaces: `0 clamp(1rem, 2vw, 2rem)`. */
+function topLevelWords(value: string): string[] {
+  const out: string[] = []
+  let depth = 0
+  let word = ''
+  for (const char of squash(value)) {
+    if (char === '(') depth++
+    else if (char === ')') depth--
+    if (char === ' ' && depth === 0) {
+      out.push(word)
+      word = ''
+    } else word += char
+  }
+  return [...out, word]
+}
+
+/**
+ * A 2-, 3- or 4-value `padding` as the fewest sides and pairs that say the
+ * same thing: equal top and bottom become `paddingBlock`, equal sides
+ * `paddingInline`, all four equal one `padding`.
+ */
+export function expandPadding(value: string): Record<string, string> {
+  const parts = topLevelWords(value)
+  if (parts.length < 2 || parts.length > 4) return { padding: value }
+  const [top, right = top, bottom = top, left = right] = parts as [
+    string,
+    ...string[],
+  ]
+  if (top === bottom && right === left)
+    return top === right
+      ? { padding: top }
+      : { paddingBlock: top, paddingInline: right }
+  const vertical =
+    top === bottom
+      ? { paddingBlock: top }
+      : { paddingTop: top, paddingBottom: bottom }
+  const horizontal =
+    right === left
+      ? { paddingInline: right }
+      : { paddingRight: right, paddingLeft: left }
+  return { ...vertical, ...horizontal }
+}
+
+const expand = (css: Readonly<Record<string, string | number>>) =>
+  Object.entries(css).flatMap(([property, value]) =>
+    property === 'padding' && typeof value === 'string'
+      ? Object.entries(expandPadding(value))
+      : [[property, value] as const],
+  )
+
 export function sketchToTokens(
   palette: SitePalette,
   css: Readonly<Record<string, string | number>>,
   options: { tolerance?: Partial<Tolerance> } = {},
 ): SketchTokens {
   const out: SketchTokens = { style: {}, unresolved: {}, drift: [] }
-  for (const [property, value] of Object.entries(css)) {
+  for (const [property, value] of expand(css)) {
     const raw = String(value)
     const target = TARGETS[property]
     if (!target) {
@@ -175,3 +225,13 @@ export function sketchToTokens(
   }
   return out
 }
+
+export {
+  contextClass,
+  isCondition,
+  sketchCss,
+  type SketchConditions,
+  type SketchContext,
+  type SketchParts,
+  type SketchRules,
+} from './sketch-css.ts'

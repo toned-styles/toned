@@ -7,7 +7,7 @@ import {
 } from '../system/states.ts'
 import type { TokenSystem } from '../types/index.ts'
 import type { AnyDeclaration } from '../types/system.ts'
-import { isMediaCondition } from '../utils/media-query.ts'
+import { conditionRule, isMediaCondition } from '../utils/media-query.ts'
 import type { ResolvedProps } from './index.ts'
 import { serializeTailwindParameter, type TailwindBackend } from './tailwind.ts'
 
@@ -133,7 +133,7 @@ export function compileTailwindPlan(
         throw new Error(
           'Toned Tailwind build: media thresholds must be fixed at build time',
         )
-      css += `@media ${condition}{${selector}{${on}}}`
+      css += `${conditionRule(condition)}{${selector}{${on}}}`
     } else if (fact.kind === 'container') {
       const value =
         fact.step === undefined

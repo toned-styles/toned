@@ -111,7 +111,8 @@ export function measureShadow(raw: string): ShadowLayer[] | undefined {
 export type TransitionLayer = {
   property: string
   duration?: number
-  delay?: number
+  /** ms, or an expression a script drives (`calc(.3s + var(--i) * .055s)`). */
+  delay?: number | string
   easing?: string
 }
 
@@ -123,9 +124,16 @@ export function measureTransition(raw: string): TransitionLayer[] {
     const out: TransitionLayer = { property: 'all' }
     const times: number[] = []
     let named = false
+    let delay: string | undefined
     for (const word of words(layer)) {
       const ms = toMs(word)
       if (ms !== undefined) times.push(ms)
+      else if (
+        times.length &&
+        (/^(calc|min|max|clamp)\(/.test(word) ||
+          (word.startsWith('var(') && out.easing))
+      )
+        delay = word
       else if (EASING.test(word) || named) out.easing = word
       else {
         out.property = word
@@ -133,7 +141,7 @@ export function measureTransition(raw: string): TransitionLayer[] {
       }
     }
     out.duration = times[0]
-    out.delay = times[1]
+    out.delay = delay ?? times[1]
     return out
   })
 }

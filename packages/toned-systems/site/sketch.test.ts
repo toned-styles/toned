@@ -66,6 +66,28 @@ describe('sketchToTokens', () => {
     )
   })
 
+  it('splits a 2-, 3- or 4-value padding into the sides and pairs it can name', () => {
+    expect(sketchToTokens(palette, { padding: '4px 16px' }).style).toEqual({
+      paddingY: 1,
+      paddingX: 4,
+    })
+    expect(sketchToTokens(palette, { padding: '0 0 64px' }).style).toEqual({
+      paddingTop: 0,
+      paddingX: 0,
+      paddingBottom: 16,
+    })
+    expect(
+      sketchToTokens(palette, { padding: '10px 14px 10px 10px' }).style,
+    ).toEqual({
+      paddingY: 2.5,
+      paddingRight: 3,
+      paddingLeft: 2.5,
+    })
+    expect(
+      sketchToTokens(palette, { padding: '8px 8px 8px 8px' }).style,
+    ).toEqual({ padding: 2 })
+  })
+
   it('keeps a value outside tolerance, or with no token, raw and reports it', () => {
     const out = sketchToTokens(palette, {
       color: '#2d6cdf',

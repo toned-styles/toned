@@ -59,21 +59,65 @@ const setup = (sheet: string, page = html) => {
   return { read, planned, result, dynamic }
 }
 
-test('media keys name the site queries and keep the rest raw', () => {
+test('media keys name the site queries and name the rest for the brand', () => {
   expect(mediaKeys(['@media (min-width: 48rem)'])).toEqual({
     keys: ['@md'],
-    raw: [],
+    added: {},
   })
   expect(mediaKeys(['@media screen and (min-width:1024px)'])).toEqual({
     keys: ['@lg'],
-    raw: [],
+    added: {},
   })
   expect(mediaKeys(['@media (max-width: 600px)'])).toEqual({
-    keys: ['@media (max-width: 600px)'],
-    raw: ['(max-width: 600px)'],
+    keys: ['@max-600'],
+    added: { 'max-600': '(max-width: 600px)' },
   })
+  expect(
+    mediaKeys(['@media (min-width: 641px) and (max-width: 980px)']),
+  ).toEqual({
+    keys: ['@641-980'],
+    added: { '641-980': '(min-width: 641px) and (max-width: 980px)' },
+  })
+  expect(
+    mediaKeys([
+      '@media (prefers-reduced-motion: reduce) and (max-width: 760px)',
+    ]),
+  ).toEqual({
+    keys: ['@reduced-motion-max-760'],
+    added: {
+      'reduced-motion-max-760':
+        '(prefers-reduced-motion: reduce) and (max-width: 760px)',
+    },
+  })
+  expect(
+    mediaKeys(['@media (max-width: 640px) and (max-height: 780px)']),
+  ).toEqual({
+    keys: ['@max-640-max-height-780'],
+    added: {
+      'max-640-max-height-780': '(max-width: 640px) and (max-height: 780px)',
+    },
+  })
+  // A feature query is a named condition too (core toggles it under
+  // @supports), and nests with the media queries inside it.
   expect(mediaKeys(['@supports (display: grid)'])).toEqual({
-    reason: '@supports has no toned form',
+    keys: ['@supports-display-grid'],
+    added: { 'supports-display-grid': 'supports (display: grid)' },
+  })
+  expect(
+    mediaKeys([
+      '@supports (animation-timeline: scroll())',
+      '@media (prefers-reduced-motion: no-preference)',
+    ]),
+  ).toEqual({
+    keys: ['@supports-animation-timeline-scroll', '@motion'],
+    added: {
+      'supports-animation-timeline-scroll':
+        'supports (animation-timeline: scroll())',
+      motion: '(prefers-reduced-motion: no-preference)',
+    },
+  })
+  expect(mediaKeys(['@layer base'])).toEqual({
+    reason: '@layer has no toned form',
   })
 })
 
@@ -90,10 +134,11 @@ test('rules with no toned form or no element are structural, with a reason', () 
   expect(
     planned.find((rule) => rule.rule.selector === '.hero')?.reason,
   ).toBeUndefined()
-  expect(
-    planned.find((rule) => rule.rule.atRules[0]?.startsWith('@supports'))
-      ?.reason,
-  ).toBe('@supports has no toned form')
+  const supported = planned.find((rule) =>
+    rule.rule.atRules[0]?.startsWith('@supports'),
+  )
+  expect(supported?.reason).toBeUndefined()
+  expect(supported?.media).toEqual(['@supports-display-grid'])
 })
 
 test('a section folds into parts with media, context, state and pseudo keys', () => {
@@ -101,7 +146,7 @@ test('a section folds into parts with media, context, state and pseudo keys', ()
   const [hero] = result.sections
   expect(hero!.name).toBe('hero')
   expect(hero!.styles).toEqual({
-    Root: { padding: '16px' },
+    Root: { padding: '16px', '@supports-display-grid': { display: 'grid' } },
     Title: { color: '#111', '@within js': { opacity: '0' } },
     Btn: {
       color: 'red',
@@ -154,4 +199,91 @@ test('structural selectors read state attributes and anchor to the import', () =
     '.title:where([data-toned-import], [data-toned-import] *) + .btn[data-open]::after',
   )
   expect(structuralSelector(b!, dynamic)).toBe('[data-js] .x:has(.y)')
+})
+
+test('a rule that matches nothing says whether a script builds its subject or nothing uses it', () => {
+  const sheet = `
+.toast .msg { color: red }
+model-viewer { display: block }
+.chip.on { color: blue }
+.gone { color: red }
+`
+  const page = `<!doctype html><html><body>
+<section class="hero"><h1>Hi</h1></section>
+<script>
+const t = document.createElement('div'); t.className = 'toast'
+t.innerHTML = \`<span class="msg x">\${text}</span>\`
+document.body.append(document.createElement('model-viewer'))
+const c = document.createElement('i'); c.className = 'chip'; c.classList.toggle('on')
+</script>
+</body></html>`
+  const { planned } = setup(sheet, page)
+  const reasons = Object.fromEntries(
+    planned.map((rule) => [rule.rule.selector, rule.reason]),
+  )
+  const built = 'matches no element in the markup; a script builds it'
+  expect(reasons['.toast .msg']).toBe(built)
+  expect(reasons['model-viewer']).toBe(built)
+  expect(reasons['.chip.on']).toBe(built)
+  expect(reasons['.gone']).toBe(
+    'matches no element in the markup, and no script builds it: unused',
+  )
+})
+
+test('an !important declaration takes part in the cascade above every normal one, inline styles too', () => {
+  const { result, planned } = setup(`
+.btn { color: red !important }
+.hero .btn { color: green }
+.btn:hover { color: blue }
+.hero > :nth-child(2) { opacity: .5 !important }
+.hero > * { opacity: 1 }
+`)
+  expect(
+    planned.find((rule) => rule.rule.selector === '.btn')?.reason,
+  ).toBeUndefined()
+  const { styles } = result.sections[0]!
+  expect(styles.Btn).toEqual({
+    color: 'red',
+    ':hover': { color: 'blue' },
+    opacity: '1',
+    ':nth-child(2)': { opacity: '.5' },
+  })
+  expect(styles.Badge).toEqual({
+    color: 'green',
+    opacity: '1',
+    ':nth-child(2)': { opacity: '.5' },
+  })
+  expect(result.notes.join('\n')).toMatch(
+    /Btn: `.btn:hover` color is overridden in the source by `.btn`/,
+  )
+})
+
+test('a branch holding an !important value comes after every sibling branch that writes the same property', () => {
+  const { result } = setup(`
+.btn:hover { padding: 1px }
+.js .btn { color: green; transition: color .2s }
+.btn:hover { color: blue !important; transition-delay: .1s !important }
+`)
+  const btn = result.sections[0]!.styles.Btn!
+  expect(Object.keys(btn)).toEqual(['@within js', ':hover'])
+  expect(btn[':hover']).toEqual({
+    padding: '1px',
+    color: 'blue',
+    transitionDelay: '.1s',
+  })
+  expect(result.notes.join('\n')).toMatch(
+    /Btn: `:hover` moved after `@within js` so its !important color wins/,
+  )
+})
+
+test('branches that each hold an !important value keep their order', () => {
+  const { result } = setup(`
+.hero > :nth-child(2) { opacity: .5 !important }
+.hero > :nth-child(3) { opacity: .6 !important }
+`)
+  expect(result.notes.filter((n) => n.includes('moved'))).toEqual([])
+  expect(Object.keys(result.sections[0]!.styles.Title!)).toEqual([
+    ':nth-child(2)',
+    ':nth-child(3)',
+  ])
 })

@@ -59,6 +59,34 @@ describe('named media conditions', () => {
     expect(JSON.stringify(style)).toContain('var(--mp-media-print)')
   })
 
+  it('a supports query is a named condition too, toggled under @supports', () => {
+    const scrolled = defineSystem({
+      id: 'ms',
+      tokens: {
+        gap: defineToken({
+          values: [4, 8],
+          resolve: (gap: number) => ({ gap }),
+        }),
+      },
+      conditions: {
+        media: { scrolled: 'supports (animation-timeline: scroll())' },
+      },
+    })
+    const artifact = buildStyles(scrolled, { sheets: [] })
+    expect(artifact.css).toContain(
+      '@supports (animation-timeline: scroll()) { html { --ms-media-scrolled: ; --ms-media-scrolled-not: initial; } }',
+    )
+    expect(artifact.css).not.toContain('@media supports')
+    const sheet = scrolled.stylesheet({
+      Root: { gap: 4, '@scrolled': { gap: 8 } },
+    })
+    const style = createWebRenderer(scrolled, {
+      tokens: {},
+      manifest: artifact.manifest,
+    }).resolve(sheet).Root.style
+    expect(JSON.stringify(style)).toContain('var(--ms-media-scrolled)')
+  })
+
   it('still refuses a length that is not a fixed threshold', () => {
     expect(() =>
       defineSystem({

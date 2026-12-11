@@ -1,4 +1,5 @@
 import { defineAnimations } from '@toned/core'
+import { buildStyles } from '@toned/core/build'
 import { describe, expect, test } from 'vitest'
 
 import { defineSiteSystem, fluid, glass } from './index.ts'
@@ -19,6 +20,30 @@ const brand = defineSiteSystem({
   grids: { split: '1fr 1fr', lead: 'minmax(0, 5fr) minmax(0, 7fr)' },
   ease: 'cubic-bezier(0.2, 0.7, 0.1, 1)',
   durations: { fast: 160, base: 320, slow: 640 },
+  properties: { translate: ['0 -4px', '-50% 0'], visibility: ['hidden'] },
+  parameters: { '--i': 'number', '--c': ['#46677A', '#8FAABA'] },
+  steps: [0.25, 3.5],
+  transitions: {
+    reveal: [
+      { property: 'opacity', duration: 600 },
+      { property: 'translate', duration: 800, easing: 'ease', delay: 100 },
+    ],
+  },
+  rules: {
+    px2: '2px solid',
+    'dashed-px1.5': '1.5px dashed',
+    'width-px3': '3px',
+  },
+  sizes: ['100svh', '72%', 'calc(100% - 34px)'],
+  variables: ['--p', '--deep'],
+  values: {
+    opacity: ['calc(1 - var(--p) * 1.6)'],
+    textColor: ['var(--deep, var(--color-ink))'],
+    paddingX: ['max(24px, 50vw - 640px)'],
+  },
+  backgrounds: {
+    glow: 'radial-gradient(closest-side, #fff, transparent)',
+  },
   animations: defineAnimations({
     fade: {
       keyframes: { from: { opacity: '0' }, to: { opacity: '1' } },
@@ -29,6 +54,22 @@ const brand = defineSiteSystem({
     },
   }),
 })
+
+/** The least a brand declares, for tests that add one field to it. */
+const bare = {
+  colors: [],
+  fonts: [],
+  type: {},
+  radii: {},
+  shadows: {},
+  materials: {},
+  widths: {},
+  fluid: {},
+  grids: {},
+  ease: 'ease',
+  durations: { base: 320 },
+  animations: defineAnimations({}),
+} as const
 
 const run = (input: Record<string, unknown>) =>
   brand.exec({ tokens: {}, useClassName: false, platform: 'web' }, input)
@@ -116,6 +157,7 @@ describe('defineSiteSystem', () => {
       transitionProperty: 'color, background-color, border-color',
       transitionDuration: '320ms',
       transitionTimingFunction: 'cubic-bezier(0.2, 0.7, 0.1, 1)',
+      transitionDelay: '0ms',
     })
     expect(run({ transition: 'transform/slow' })['transitionDuration']).toBe(
       '640ms',
@@ -164,12 +206,16 @@ describe('defineSiteSystem', () => {
     expect(run({ layer: 'own' })).toEqual({ willChange: 'transform' })
   })
 
-  test('declares the brand colours and fonts as external variables', () => {
+  test('declares the brand colours, fonts, variables and parameters as external variables', () => {
     const vars =
       (brand.config as { externalCssVariables?: readonly string[] } | undefined)
         ?.externalCssVariables ?? []
     expect([...vars].sort()).toEqual(
       [
+        '--c',
+        '--i',
+        '--p',
+        '--deep',
         '--color-ink',
         '--color-paper',
         '--color-signal',
@@ -242,6 +288,379 @@ describe('page behaviour', () => {
   })
 })
 
+describe('animation timing', () => {
+  test('a part can time its animation: duration, delay and easing beside it', () => {
+    expect(
+      run({ animation: 'fade', duration: 300, delay: 120, easing: 'ease-in' }),
+    ).toMatchObject({
+      animationDuration: '300ms',
+      animationDelay: '120ms',
+      animationTimingFunction: 'ease-in',
+    })
+  })
+})
+
+describe('declared properties', () => {
+  test('a property the brand declares takes exactly the values it lists', () => {
+    expect(run({ translate: '-50% 0', visibility: 'hidden' })).toMatchObject({
+      translate: '-50% 0',
+      visibility: 'hidden',
+    })
+  })
+
+  test('a declared property may not shadow a site token', () => {
+    expect(() =>
+      defineSiteSystem({
+        id: 'shadow',
+        colors: [],
+        fonts: [],
+        type: {},
+        radii: {},
+        shadows: {},
+        materials: {},
+        widths: {},
+        fluid: {},
+        grids: {},
+        ease: 'ease',
+        durations: { base: 320 },
+        animations: defineAnimations({}),
+        properties: { display: ['contents'] },
+      }),
+    ).toThrow(/display is a site token/)
+  })
+})
+
+describe('paint keywords and backgrounds', () => {
+  test('colours take transparent and currentColor; SVG paints also take none', () => {
+    expect(brand.tokens.svgFill.values).toEqual(
+      expect.arrayContaining(['paper', 'none', 'transparent', 'currentColor']),
+    )
+    expect(run({ svgFill: 'none', svgStroke: 'currentColor' })).toEqual({
+      fill: 'none',
+      stroke: 'currentColor',
+    })
+    expect(brand.tokens.bgColor.values).not.toContain('none')
+    expect(run({ bgColor: 'transparent' })).toEqual({
+      backgroundColor: 'transparent',
+    })
+  })
+
+  test('a brand names its gradients and images; bg sets the shorthand, bgImage the image', () => {
+    expect(brand.tokens.bg.values).toEqual(['none', 'glow'])
+    expect(run({ bg: 'glow' })).toEqual({
+      background: 'radial-gradient(closest-side, #fff, transparent)',
+    })
+    expect(run({ bg: 'none' })).toEqual({ background: 'none' })
+    expect(run({ material: 'none' })).toEqual({
+      backdropFilter: 'none',
+      WebkitBackdropFilter: 'none',
+    })
+    expect(run({ bgImage: 'glow' })).toEqual({
+      backgroundImage: 'radial-gradient(closest-side, #fff, transparent)',
+    })
+  })
+})
+
+describe('brand transitions', () => {
+  test('a named transition sets every layer exactly, the brand ease by default', () => {
+    expect(run({ transition: 'reveal' })).toEqual({
+      transitionProperty: 'opacity, translate',
+      transitionDuration: '600ms, 800ms',
+      transitionTimingFunction: 'cubic-bezier(0.2, 0.7, 0.1, 1), ease',
+      transitionDelay: '0ms, 100ms',
+    })
+  })
+
+  test('none turns transitions off', () => {
+    expect(run({ transition: 'none' })).toEqual({
+      transitionProperty: 'none',
+      transitionDuration: '0s',
+      transitionTimingFunction: 'ease',
+      transitionDelay: '0s',
+    })
+  })
+})
+
+describe('the CSS vocabulary a page reaches for', () => {
+  test('a brand extends any site token with literal values a script drives', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    expect(values.opacity!.values).toContain('calc(1 - var(--p) * 1.6)')
+    expect(values.textColor!.values).toEqual(
+      expect.arrayContaining(['ink', 'var(--deep, var(--color-ink))']),
+    )
+    expect(
+      run({
+        opacity: 'calc(1 - var(--p) * 1.6)',
+        textColor: 'var(--deep, var(--color-ink))',
+        paddingX: 'max(24px, 50vw - 640px)',
+      }),
+    ).toEqual({
+      opacity: 'calc(1 - var(--p) * 1.6)',
+      color: 'var(--deep, var(--color-ink))',
+      paddingLeft: 'max(24px, 50vw - 640px)',
+      paddingRight: 'max(24px, 50vw - 640px)',
+    })
+    expect(run({ textColor: 'ink' })).toEqual({ color: 'var(--color-ink)' })
+    expect(() =>
+      defineSiteSystem({ ...bare, id: 'nope', values: { nope: ['1'] } }),
+    ).toThrow(/nope is not a site token/)
+  })
+
+  test('a transition layer may delay by an expression a script drives', () => {
+    const staggered = defineSiteSystem({
+      ...bare,
+      id: 'stagger',
+      variables: ['--i'],
+      transitions: {
+        stagger: [
+          {
+            property: 'opacity',
+            duration: 600,
+            delay: 'calc(.3s + var(--i) * .055s)',
+          },
+        ],
+      },
+    })
+    expect(
+      staggered.exec(
+        { tokens: {}, useClassName: false, platform: 'web' },
+        { transition: 'stagger' },
+      ).style,
+    ).toMatchObject({ transitionDelay: 'calc(.3s + var(--i) * .055s)' })
+  })
+
+  test('a brand names its exact sizes; they join every space token as static values', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of ['height', 'width', 'paddingTop', 'gap', 'marginTop'])
+      expect(values[name]!.values).toEqual(
+        expect.arrayContaining(['100svh', '72%', 'calc(100% - 34px)']),
+      )
+    expect(
+      run({ height: '100svh', width: '72%', paddingTop: 'calc(100% - 34px)' }),
+    ).toEqual({
+      height: '100svh',
+      width: '72%',
+      paddingTop: 'calc(100% - 34px)',
+    })
+  })
+
+  test('size props take the intrinsic keywords; max sizes take none', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of ['width', 'height', 'minWidth', 'maxWidth'])
+      expect(values[name]!.values).toEqual(
+        expect.arrayContaining(['max-content', 'min-content', 'fit-content']),
+      )
+    expect(values.maxWidth!.values).toContain('none')
+    expect(values.maxHeight!.values).toContain('none')
+    expect(values.width!.values).not.toContain('none')
+    expect(values.paddingTop!.values).not.toContain('max-content')
+    expect(run({ width: 'max-content', maxWidth: 'none' })).toEqual({
+      width: 'max-content',
+      maxWidth: 'none',
+    })
+  })
+
+  test('grid alignment takes start and end; display takes contents', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of [
+      'alignItems',
+      'alignSelf',
+      'justifySelf',
+      'justifyItems',
+      'alignContent',
+    ])
+      expect(values[name]!.values).toEqual(
+        expect.arrayContaining(['start', 'end']),
+      )
+    expect(values.display!.values).toContain('contents')
+    expect(
+      run({
+        alignItems: 'end',
+        alignSelf: 'start',
+        justifySelf: 'end',
+        justifyItems: 'start',
+        alignContent: 'start',
+        display: 'contents',
+      }),
+    ).toEqual({
+      alignItems: 'end',
+      alignSelf: 'start',
+      justifySelf: 'end',
+      justifyItems: 'start',
+      alignContent: 'start',
+      display: 'contents',
+    })
+  })
+
+  test('an offset takes the site steps, below zero too, and the brand sizes', () => {
+    const values = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of ['top', 'left', 'right', 'bottom'])
+      expect(values[name]!.values).toEqual(
+        expect.arrayContaining([-10, 14, 3.5, '72%', 'auto']),
+      )
+    expect(run({ top: -10, left: 14, right: '72%', bottom: 'auto' })).toEqual({
+      top: '-2.5rem',
+      left: '3.5rem',
+      right: '72%',
+      bottom: 'auto',
+    })
+  })
+
+  test('alignment takes the first and last baselines; font style takes normal', () => {
+    for (const name of ['alignItems', 'alignSelf'] as const)
+      expect(brand.tokens[name].values).toEqual(
+        expect.arrayContaining(['first baseline', 'last baseline']),
+      )
+    expect(run({ alignItems: 'first baseline', fontStyle: 'normal' })).toEqual({
+      alignItems: 'first baseline',
+      fontStyle: 'normal',
+    })
+    expect(run({ fontStyle: 'italic' })).toEqual({ fontStyle: 'italic' })
+  })
+
+  test('a layer may sit behind its parent', () => {
+    expect(brand.tokens.zIndex.values).toEqual(expect.arrayContaining([-1, -2]))
+  })
+
+  test('colour, radius and type role may inherit', () => {
+    expect(
+      run({ textColor: 'inherit', radius: 'inherit', typeRole: 'inherit' }),
+    ).toEqual({ color: 'inherit', borderRadius: 'inherit', font: 'inherit' })
+  })
+
+  test('each corner takes its own radius', () => {
+    expect(
+      run({
+        radiusTopLeft: 'none',
+        radiusTopRight: 'sm',
+        radiusBottomRight: 'sm',
+        radiusBottomLeft: 'none',
+      }),
+    ).toEqual({
+      borderTopLeftRadius: '0',
+      borderTopRightRadius: '0.5rem',
+      borderBottomRightRadius: '0.5rem',
+      borderBottomLeftRadius: '0',
+    })
+  })
+
+  test('a brand names its border rules beyond the hairline', () => {
+    expect(brand.tokens.borderWidth.values).toEqual([
+      'thin',
+      'none',
+      'px2',
+      'dashed-px1.5',
+      'width-px3',
+    ])
+    expect(run({ borderWidth: 'width-px3' })).toEqual({
+      borderTopWidth: '3px',
+      borderRightWidth: '3px',
+      borderBottomWidth: '3px',
+      borderLeftWidth: '3px',
+    })
+    expect(run({ borderWidth: 'dashed-px1.5' })).toMatchObject({
+      borderTopWidth: '1.5px',
+      borderStyle: 'dashed',
+    })
+    expect(
+      run({ borderTopColor: 'ink', borderBottomColor: 'currentColor' }),
+    ).toEqual({
+      borderTopColor: 'var(--color-ink)',
+      borderBottomColor: 'currentColor',
+    })
+    expect(run({ borderTopWidth: 'px2' })).toEqual({
+      borderTopWidth: '2px',
+      borderTopStyle: 'solid',
+    })
+  })
+})
+
+describe('steps', () => {
+  test('a brand adds the lengths the shared scale lacks', () => {
+    const tokens = brand.tokens as unknown as Record<
+      string,
+      { values: readonly unknown[] }
+    >
+    for (const name of ['width', 'gap', 'marginTop'])
+      expect(tokens[name]!.values).toEqual(
+        expect.arrayContaining([0.25, 3.5, 4]),
+      )
+    expect(run({ width: 0.25, gap: 3.5, marginTop: 3.5 })).toMatchObject({
+      width: '0.0625rem',
+      gap: '0.875rem',
+      marginTop: '0.875rem',
+    })
+  })
+})
+
+describe('margin', () => {
+  test('a document offsets one element from its flow on the space scale', () => {
+    expect(run({ marginTop: 7, marginBottom: 0 })).toMatchObject({
+      marginTop: '1.75rem',
+      marginBottom: '0rem',
+    })
+    expect(run({ marginLeft: -2 })).toMatchObject({ marginLeft: '-0.5rem' })
+    expect(run({ marginY: 4 })).toMatchObject({
+      marginTop: '1rem',
+      marginBottom: '1rem',
+    })
+    expect(run({ margin: 0 })).toMatchObject({ marginTop: '0rem' })
+  })
+
+  test('marginX still centres', () => {
+    expect(run({ marginX: 'auto' })).toMatchObject({
+      marginLeft: 'auto',
+      marginRight: 'auto',
+    })
+  })
+})
+
+describe('parameters', () => {
+  test('a part sets a custom property the brand declares, typed: any number, or one of the listed values', () => {
+    expect(run({ '--i': 3, '--c': '#8FAABA' })).toMatchObject({
+      '--i': '3',
+      '--c': '#8FAABA',
+    })
+  })
+
+  test('a parameter is a custom property', () => {
+    expect(() =>
+      defineSiteSystem({
+        id: 'param',
+        colors: [],
+        fonts: [],
+        type: {},
+        radii: {},
+        shadows: {},
+        materials: {},
+        widths: {},
+        fluid: {},
+        grids: {},
+        ease: 'ease',
+        durations: { base: 320 },
+        animations: defineAnimations({}),
+        // @ts-expect-error a parameter name starts with --
+        parameters: { i: 'number' },
+      }),
+    ).toThrow(/parameter i is not a custom property/)
+  })
+})
+
 describe('typing', () => {
   test('brand names type-check and unknown names do not', () => {
     brand.stylesheet({
@@ -255,7 +674,12 @@ describe('typing', () => {
         radius: 'full',
         elevation: 'card',
         animation: 'fade',
+        translate: '0 -4px',
       },
+    })
+    brand.stylesheet({
+      // @ts-expect-error -- not a declared translate
+      Root: { translate: '0 -5px' },
     })
     brand.stylesheet({
       // @ts-expect-error -- not a brand colour
@@ -270,5 +694,61 @@ describe('typing', () => {
       Root: { paddingY: 'enormous' },
     })
     expect(true).toBe(true)
+  })
+})
+
+describe('scroll-driven motion', () => {
+  test('a brand names a feature query and plays an animation on the scroll timeline', () => {
+    const scrolled = defineSiteSystem({
+      ...bare,
+      id: 'scroll-site',
+      media: {
+        scrolled: 'supports (animation-timeline: scroll())',
+        motion: '(prefers-reduced-motion: no-preference)',
+      },
+      animations: defineAnimations({
+        shrink: {
+          keyframes: { to: { transform: 'scale(.93)' } },
+          easing: 'linear',
+          fillMode: 'both',
+          timeline: 'scroll(root)',
+          reducedMotion: 'none',
+        },
+      }),
+    })
+    const sheet = scrolled.stylesheet({
+      Root: {
+        '@scrolled': { '@motion': { animation: 'shrink', range: '0 70svh' } },
+        '@!scrolled': { opacity: 1 },
+      },
+    })
+    expect(sheet).toBeDefined()
+    const { css } = buildStyles(scrolled)
+    expect(css).toContain('@supports (animation-timeline: scroll()) {')
+    expect(css).toContain('animation-timeline:scroll(root);')
+  })
+})
+
+describe('motion literals', () => {
+  test('a delay the page writes as CSS is a static value of the delay token', () => {
+    const timed = defineSiteSystem({
+      ...bare,
+      id: 'delay-site',
+      parameters: { '--d': ['.55s', '.7s'] },
+      values: { delay: ['.12s', 'var(--d)'] },
+      animations: defineAnimations({
+        pop: {
+          keyframes: { from: { opacity: 0 } },
+          duration: 400,
+          reducedMotion: 'none',
+        },
+      }),
+    })
+    timed.stylesheet({ Root: { animation: 'pop', delay: 'var(--d)' } })
+    timed.stylesheet({ Root: { animation: 'pop', delay: '.12s' } })
+    const { css } = buildStyles(timed)
+    // A parameter is the page's own variable: toned does not namespace it.
+    expect(css).toContain('animation-delay:var(--d)')
+    expect(css).toContain('animation-delay:.12s')
   })
 })

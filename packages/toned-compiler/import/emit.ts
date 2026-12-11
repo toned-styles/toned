@@ -207,7 +207,10 @@ export function sectionJsx(
           : `${prop}=${attributeValue(value)}`,
       )
     }
-    const open = `<${node.tag}${props.length ? ` ${props.join(' ')}` : ''}`
+    // The document's <html> and <body> preview as divs: a sketch renders
+    // inside the studio's page, and the site spreads the parts onto its own.
+    const tag = section.only ? 'div' : node.tag
+    const open = `<${tag}${props.length ? ` ${props.join(' ')}` : ''}`
     if (VOID.has(node.tag)) return `${indent}${open} />`
     const generated = section.generated.get(node)
     const inner = `${indent}  `
@@ -223,14 +226,16 @@ export function sectionJsx(
       )
     if (!children.length) return `${indent}${open} />`
     if (children.length === 1 && !children[0]!.trimStart().startsWith('<'))
-      return `${indent}${open}>${children[0]!.trim()}</${node.tag}>`
-    return `${indent}${open}>\n${children.join('\n')}\n${indent}</${node.tag}>`
+      return `${indent}${open}>${children[0]!.trim()}</${tag}>`
+    return `${indent}${open}>\n${children.join('\n')}\n${indent}</${tag}>`
   }
 
   const childLines = (node: HtmlElement, indent: string): string[] => {
     const nodes = node.children.filter(
       (child): child is Exclude<HtmlNode, { type: 'comment' }> =>
-        child.type !== 'comment',
+        child.type !== 'comment' &&
+        (!section.only ||
+          (child.type === 'element' && section.only.has(child))),
     )
     const lines: string[] = []
     nodes.forEach((child, index) => {
@@ -281,6 +286,12 @@ export function sketchSource(
       `export const states = ${literal(section.states)} as const`,
       '',
     )
+  if (Object.keys(section.media).length)
+    head.push(
+      '/** Media queries the brand declares, by the key the styles use. */',
+      `export const media = ${literal(section.media)} as const`,
+      '',
+    )
   if (Object.keys(section.contexts).length)
     head.push(
       '/** Contexts the `@within` keys read. */',
@@ -291,6 +302,9 @@ export function sketchSource(
     ...head,
     'export default defineSketch({',
     `  name: ${quote(section.name)},`,
+    ...(['states', 'media', 'contexts'] as const)
+      .filter((key) => Object.keys(section[key]).length)
+      .map((key) => `  ${key},`),
     `  styles: ${literal(section.styles, '  ')},`,
     '  Page: ({ s }) => (',
     sectionJsx(section, options),
@@ -396,6 +410,10 @@ export function brandSource(
   id: string,
   contexts: Record<string, unknown>,
   states: Record<string, string>,
+  media: Record<string, string> = {},
+  runtime: string[] = [],
+  animations: Record<string, unknown> = {},
+  parameters: Record<string, unknown> = {},
 ): string {
   const durations = { ...vocab.durations }
   if (durations.base === undefined) durations.base = 320
@@ -429,17 +447,32 @@ export function brandSource(
     grids: {},
     ease: vocab.ease || 'ease',
     durations,
+    ...(vocab.properties && Object.keys(vocab.properties).length
+      ? { properties: vocab.properties }
+      : {}),
+    ...(vocab.steps?.length ? { steps: vocab.steps } : {}),
+    ...(vocab.backgrounds ? { backgrounds: vocab.backgrounds } : {}),
+    ...(vocab.transitions ? { transitions: vocab.transitions } : {}),
+    ...(vocab.rules ? { rules: vocab.rules } : {}),
+    ...(vocab.sizes ? { sizes: vocab.sizes } : {}),
+    ...(vocab.values ? { values: vocab.values } : {}),
   }
   const body = literal(brand)
     .slice(0, -2)
     .concat(
-      `\n  animations: defineAnimations({}),${
+      `\n  animations: defineAnimations(${literal(animations, '  ')}),${
+        Object.keys(media).length ? `\n  media: ${literal(media, '  ')},` : ''
+      }${
         Object.keys(states).length
           ? `\n  states: ${literal(states, '  ')},`
           : ''
       }${
         Object.keys(contexts).length
           ? `\n  contexts: ${literal(contexts, '  ')},`
+          : ''
+      }${runtime.length ? `\n  variables: ${literal(runtime, '  ')},` : ''}${
+        Object.keys(parameters).length
+          ? `\n  parameters: ${literal(parameters, '  ')},`
           : ''
       }\n}`,
     )

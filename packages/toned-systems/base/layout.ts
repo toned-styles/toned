@@ -147,6 +147,8 @@ export const justifyItems = defineCssToken('justifyItems', [
   'flex-end',
   'center',
   'stretch',
+  'start',
+  'end',
 ])
 export const justifySelf = defineCssToken('justifySelf', [
   'auto',
@@ -154,6 +156,8 @@ export const justifySelf = defineCssToken('justifySelf', [
   'flex-end',
   'center',
   'stretch',
+  'start',
+  'end',
 ])
 
 export const alignContent = defineCssToken('alignContent', [
@@ -166,6 +170,8 @@ export const alignContent = defineCssToken('alignContent', [
   'space-evenly',
   'baseline',
   'stretch',
+  'start',
+  'end',
 ])
 
 export const alignItems = defineCssToken('alignItems', [
@@ -173,7 +179,11 @@ export const alignItems = defineCssToken('alignItems', [
   'flex-end',
   'center',
   'baseline',
+  'first baseline',
+  'last baseline',
   'stretch',
+  'start',
+  'end',
 ])
 
 export const alignSelf = defineCssToken('alignSelf', [
@@ -182,7 +192,11 @@ export const alignSelf = defineCssToken('alignSelf', [
   'flex-end',
   'center',
   'baseline',
+  'first baseline',
+  'last baseline',
   'stretch',
+  'start',
+  'end',
 ])
 
 export const placeContent = defineCssToken('placeContent', [
@@ -275,6 +289,7 @@ export const display = defineCssToken('display', [
   'inline-flex',
   'grid',
   'none',
+  'contents',
 ])
 export const position = defineCssToken('position', [
   'static',
@@ -301,6 +316,8 @@ export const bottom = defineCssToken('bottom', offsetValues, OffsetUnit)
 // Not base-relative — a stacking index, enumerated for static generation.
 export const zIndex = defineCssToken('zIndex', [
   new Number(),
+  -2,
+  -1,
   0,
   1,
   2,

@@ -24,3 +24,5 @@ export type {
   ThemeReference,
 } from './values.ts'
 export { dp, percent, rgba, themeRef } from './values.ts'
+export type { Shorthand } from './shorthands.ts'
+export { SHORTHANDS } from './shorthands.ts'

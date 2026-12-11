@@ -1,3 +1,4 @@
+import { brandAnimations } from './animations.ts'
 /**
  * `toned import`: an HTML page and its CSS, as toned sketches.
  *
@@ -23,6 +24,7 @@ import {
   type EffectScript,
 } from './emit.ts'
 import { classes, readPage, walk, type HtmlElement } from './html.ts'
+import { brandParameters } from './parameters.ts'
 import {
   mappings,
   reportMarkdown,
@@ -49,6 +51,7 @@ import {
 import {
   buildVocabulary,
   classify,
+  declaredProperties,
   rolesByRule,
   type Outcome,
   type Use,
@@ -67,6 +70,12 @@ export interface ImportOptions {
   system?: { name: string; vocabulary: Vocabulary }
   /** Where sketches import `defineSketch` from. */
   sketchModule?: string
+  /**
+   * Zero tolerance: each distinct colour, length and duration keeps its own
+   * token, and lengths off the shared scale become brand steps. For a port
+   * that must render exactly as the page did; without it, near values merge.
+   */
+  exact?: boolean
 }
 
 export interface ImportResult {
@@ -76,6 +85,7 @@ export interface ImportResult {
 }
 
 const SCRIPT_TYPES = /^(|text\/javascript|application\/javascript|module)$/i
+const EXACT = { color: 0, length: 0, duration: 0 }
 const ROOT_SELECTOR = /^\s*(:root|html)\s*$/
 
 export function importPage(options: ImportOptions): ImportResult {
@@ -176,15 +186,30 @@ export function importPage(options: ImportOptions): ImportResult {
     ...inlineScripts.map((script) => script.text),
     ...external.map((script) => script.text ?? ''),
   ].join('\n')
+  const scriptVars = new Set<string>()
   for (const match of scriptText.matchAll(
     /setProperty\(\s*(['"`])(--[\w-]+)\1/g,
-  ))
+  )) {
     runtimeVars.add(match[2]!)
+    scriptVars.add(match[2]!)
+  }
   for (const name of runtimeVars) rootVars.delete(name)
 
   // 4. Plan every rule against the sections' markup.
-  const scope = page.sections.flatMap((section) => [...walk(section.element)])
-  const planned = planRules(rules, dynamic, scope)
+  const scope = page.sections.flatMap(
+    (section) => section.elements ?? [...walk(section.element)],
+  )
+  const carried = new Set(scope.flatMap((element) => classes(element)))
+  const planned = planRules(
+    rules,
+    {
+      ...dynamic,
+      markupStates: new Set(
+        [...dynamic.stateClasses].filter((name) => carried.has(name)),
+      ),
+    },
+    scope,
+  )
   const plannedOf = new Map<number, PlannedRule>(
     planned.map((rule) => [rule.rule.id, rule]),
   )
@@ -218,18 +243,44 @@ export function importPage(options: ImportOptions): ImportResult {
     buildVocabulary(
       uses.filter((use) => !rootDeclaration.has(use.id)),
       rootVars,
+      options.exact ? EXACT : undefined,
     )
   const roles = rolesByRule(uses, vocab)
+  if (!options.system)
+    vocab.properties = declaredProperties(
+      uses.filter((use) => !rootDeclaration.has(use.id)),
+      vocab,
+      roles,
+    )
   const {
     sections,
     overrides,
     notes: foldNotes,
-  } = buildSections(page, planned, inline, valueOf)
+  } = buildSections(page, planned, inline, valueOf, rootDeclaration)
   notes.push(...foldNotes)
 
+  const motion = brandAnimations({
+    rules,
+    uses: uses.filter((use) => !rootDeclaration.has(use.id)),
+    valueOf,
+    elementsOf: (ruleId) =>
+      new Set(
+        plannedOf
+          .get(ruleId)
+          ?.applied.flatMap((applied) => [...applied.elements]),
+      ),
+  })
+  const parameters = brandParameters(
+    uses.filter((use) => !rootDeclaration.has(use.id)),
+    scriptVars,
+  )
   const outcomes = new Map<number, Outcome>()
-  for (const [id, reason] of structural)
-    outcomes.set(id, { kind: 'structural', reason })
+  for (const [id, reason] of structural) {
+    const carried = motion.outcomes.get(id)
+    // Keyframes the brand declares leave the structural sheet.
+    if (carried) structural.delete(id)
+    outcomes.set(id, carried ?? { kind: 'structural', reason })
+  }
   for (const use of uses) {
     const override = overrides.get(use.id)
     if (override) {
@@ -253,7 +304,12 @@ export function importPage(options: ImportOptions): ImportResult {
       )
       continue
     }
-    outcomes.set(use.id, classify(use, vocab, roles))
+    outcomes.set(
+      use.id,
+      motion.outcomes.get(use.id) ??
+        parameters.outcomes.get(use.id) ??
+        classify(use, vocab, roles),
+    )
   }
   if (outcomes.size !== declarations.length)
     throw new Error(
@@ -314,19 +370,23 @@ export function importPage(options: ImportOptions): ImportResult {
   const files: Record<string, string> = {}
   const dropped: { line: number; reason: string }[] = []
   const sketchModule = options.sketchModule ?? '../define.ts'
-  for (const section of sections)
+  for (const section of sections) {
+    // The document section is written only when a rule styles html or body.
+    if (section.only && !Object.keys(section.styles).length) continue
     files[`${section.name}.sketch.tsx`] = sketchSource(section, {
       sketchModule,
       keptClasses,
       stateClasses: dynamic.stateClasses,
       dropped,
     })
+  }
   for (const item of dropped)
     unrewritten.push({ origin: options.page, ...item })
   files['structural.css'] = structuralCss(rules, structural, dynamic)
   files['effects.ts'] = effectsSource(options.page, effects)
   const states = Object.assign({}, ...sections.map((s) => s.states))
   const contexts = Object.assign({}, ...sections.map((s) => s.contexts))
+  const media = Object.assign({}, ...sections.map((s) => s.media))
   if (!options.system) {
     files['vocabulary.ts'] = vocabularySource(vocab)
     files['brand.ts'] = brandSource(
@@ -334,6 +394,12 @@ export function importPage(options: ImportOptions): ImportResult {
       options.page.replace(/\.html?$/, '').replace(/[^\w-]+/g, '-'),
       contexts,
       states,
+      media,
+      [...new Set(uses.flatMap((use) => use.runtime ?? []))]
+        .filter((name) => !(name in parameters.parameters))
+        .sort(),
+      motion.animations,
+      parameters.parameters,
     )
   }
 
@@ -385,7 +451,7 @@ export function importPage(options: ImportOptions): ImportResult {
     mapping: mappings(records),
     raw: tally(records, 'raw'),
     structural: tally(records, 'structural'),
-    media: [...new Set(sections.flatMap((section) => section.rawMedia))],
+    media: Object.assign({}, ...sections.map((section) => section.media)),
     scripts: { inline: inlineScripts.length, rewritten, unrewritten },
     unreadStylesheets,
     notes,

@@ -60,8 +60,8 @@ export interface Report {
   mapping: Mapping[]
   raw: Tally[]
   structural: Tally[]
-  /** Media queries with no site key: candidates for the brand's `media`. */
-  media: string[]
+  /** Media queries with no site key, by the key the brand declares for them. */
+  media: Record<string, string>
   scripts: {
     inline: number
     rewritten: number
@@ -191,11 +191,13 @@ export function reportMarkdown(report: Report): string {
       report.structural.map((t) => [t.reason, t.count, t.example]),
     ),
     '',
-    '## Media with no site key',
+    '## Media the brand declares',
     '',
-    ...(report.media.length
-      ? report.media.map((query) => `- \`${query}\``)
-      : ['None.']),
+    ...(Object.keys(report.media).length
+      ? Object.entries(report.media).map(
+          ([name, query]) => `- \`@${name}\`: \`${query}\``,
+        )
+      : ['None: every query is a site key.']),
     '',
     '## Scripts',
     '',

@@ -26,10 +26,12 @@ export interface ImportArgs {
   replace: boolean
   root?: string
   sketchModule?: string
+  /** Zero tolerance: every value keeps its own token, for a faithful port. */
+  exact?: boolean
 }
 
 export const IMPORT_USAGE =
-  'toned import <page.html> --system <module|none> --out <dir> [--replace] [--root <dir>] [--sketch-module <path>]'
+  'toned import <page.html> --system <module|none> --out <dir> [--replace] [--root <dir>] [--sketch-module <path>] [--exact]'
 
 export function parseImportArgs(args: string[]): ImportArgs {
   const flags: Record<string, string | true> = {}
@@ -41,7 +43,7 @@ export function parseImportArgs(args: string[]): ImportArgs {
       continue
     }
     const [name, inline] = arg.slice(2).split(/=(.*)/s)
-    if (name === 'replace') flags.replace = true
+    if (name === 'replace' || name === 'exact') flags[name] = true
     else if (['system', 'out', 'root', 'sketch-module'].includes(name!)) {
       const value = inline ?? args[++i]
       if (!value) throw new Error(`--${name} needs a value; ${IMPORT_USAGE}`)
@@ -55,6 +57,7 @@ export function parseImportArgs(args: string[]): ImportArgs {
     system: typeof flags.system === 'string' ? flags.system : 'none',
     out: flags.out,
     replace: flags.replace === true,
+    ...(flags.exact === true ? { exact: true } : {}),
     ...(typeof flags.root === 'string' ? { root: flags.root } : {}),
     ...(typeof flags['sketch-module'] === 'string'
       ? { sketchModule: flags['sketch-module'] }
@@ -95,6 +98,7 @@ export async function runImport(args: ImportArgs): Promise<ImportResult> {
     readAsset,
     ...(system ? { system } : {}),
     ...(args.sketchModule ? { sketchModule: args.sketchModule } : {}),
+    ...(args.exact ? { exact: true } : {}),
   })
   mkdirSync(out, { recursive: true })
   for (const [name, text] of Object.entries(result.files))

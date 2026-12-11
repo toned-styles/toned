@@ -228,6 +228,10 @@ export function validateAnimations(
       fail(
         `animation '${name}' has reducedMotion ${describeMode(definition!.reducedMotion)}; declare ${MODES}`,
       )
+    if (definition!.range !== undefined && definition!.timeline === undefined)
+      fail(
+        `animation '${name}' has a range but no timeline; give it timeline: 'scroll(root)' or 'view()'`,
+      )
     reducedMotionFrame(definition!, definition!.reducedMotion, name)
   }
 }
@@ -368,6 +372,30 @@ export function animationCss(
    *  emitted. */
   overrides = true,
 ): string {
+  const timed: Record<string, AnimationInput> = {}
+  const scrolled: Record<string, AnimationInput> = {}
+  for (const [name, entry] of Object.entries(animations))
+    (isAnimationDefinition(entry) && entry.timeline !== undefined
+      ? scrolled
+      : timed)[name] = entry
+  const gated = keyframesCss(scrolled, overrides)
+  return gated
+    ? `${keyframesCss(timed, overrides)}${SCROLL_TIMELINE_SUPPORTS} {${gated}}`
+    : keyframesCss(timed, overrides)
+}
+
+/**
+ * The feature query an animation on a scroll or view timeline is emitted
+ * under. Without it the browser would run the animation on the document
+ * timeline with no duration, and show the element at its last frame.
+ */
+export const SCROLL_TIMELINE_SUPPORTS =
+  '@supports (animation-timeline: scroll())'
+
+function keyframesCss(
+  animations: Readonly<Record<string, AnimationInput>>,
+  overrides: boolean,
+): string {
   let styles = ''
   let reduced = ''
   let variables = ''
@@ -445,6 +473,8 @@ const ANIMATION_FIELDS = [
   'animationIterationCount',
   'animationDirection',
   'animationFillMode',
+  'animationTimeline',
+  'animationRange',
 ] as const
 
 // Resolved outputs are snapshots, which keep only their own enumerable
@@ -497,7 +527,7 @@ export function nativeFrameStyle(
 
 /**
  * Lowers the animation tokens' CSS fields for native: they are removed, and
- * the animation is returned to play. Under reduced motion a resting mode's
+ * the animation is returned to play, unless it plays on a scroll timeline. Under reduced motion a resting mode's
  * frame is written instead, and nothing is left to play.
  */
 export function lowerNativeAnimation(
@@ -518,6 +548,9 @@ export function lowerNativeAnimation(
     return fail(
       `native plays system animations only; animationName ${JSON.stringify(written)} names none of this system's animations`,
     )
+  // Native has no scroll timelines: the part rests still, as a browser
+  // without them shows it (the keyframes are gated under @supports there).
+  if (definition.timeline !== undefined) return { style: rest }
   const slug = override?.[1]?.slice(name.length + 2)
   const mode =
     (slug &&

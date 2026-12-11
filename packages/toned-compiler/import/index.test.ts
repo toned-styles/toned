@@ -17,6 +17,10 @@ body { margin: 0; font: 16px/1.5 system-ui }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none } }
 @keyframes rise { from { opacity: 0 } to { opacity: 1 } }
 .ghost { color: red }
+.lift { translate: 0 calc(var(--p) * -4px) }
+.note { animation: rise .6s var(--ease) both }
+.lift { --d: 2; padding: 13px }
+.note { animation-delay: calc(var(--d) * 100ms) }
 `
 
 const html = `<!doctype html><html><head>
@@ -25,7 +29,7 @@ const html = `<!doctype html><html><head>
 <style>.note { margin: 0 4px; float: left }</style>
 <script>document.documentElement.classList.add('js')</script>
 </head><body>
-<section class="hero"><h1>Title</h1><a class="btn" href="#" style="margin-top: 8px">Go</a>
+<section class="hero"><h1 class="lift">Title</h1><a class="btn" href="#" style="margin-top: 8px">Go</a>
 <p class="note reveal">n</p></section>
 <nav class="menu"><button onclick="x()">m</button><div class="card"><img src="a.png" alt=""></div></nav>
 <script>
@@ -72,28 +76,32 @@ test('outcomes carry tokens, drift distances and reasons', () => {
     kind: 'token',
     token: 'ink/60',
   })
-  expect(outcome('.menu.open', 'display')).toEqual({
-    kind: 'structural',
-    reason: '!important has no toned form',
-  })
+  // Importance is settled in the cascade the importer folds: a token.
+  expect(outcome('.menu.open', 'display')?.kind).toBe('token')
   expect(outcome('.card:has(img)', 'gap')).toEqual({
     kind: 'structural',
     reason: ':has has no toned form',
   })
   expect(outcome('.ghost', 'color')?.kind).toBe('structural')
-  expect(outcome('from', 'opacity')?.kind).toBe('structural')
+  expect(outcome('from', 'opacity')).toMatchObject({
+    kind: 'token',
+    prop: 'animation',
+  })
   expect(outcome(':root', '--ink')).toMatchObject({
     kind: 'token',
     token: 'ink',
   })
   expect(report.unreadStylesheets).toEqual(['https://fonts.example/css'])
-  expect(report.media).toEqual(['(prefers-reduced-motion: reduce)'])
+  expect(report.media).toEqual({
+    'reduced-motion': '(prefers-reduced-motion: reduce)',
+  })
 })
 
 test('files: a sketch per section, structural CSS, effects and the brand', () => {
   const { files, report } = run()
   expect(Object.keys(files).sort()).toEqual([
     'brand.ts',
+    'document.sketch.tsx',
     'effects.ts',
     'hero.sketch.tsx',
     'menu.sketch.tsx',
@@ -103,19 +111,47 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     'vocabulary.ts',
   ])
   const hero = files['hero.sketch.tsx']!
+  expect(hero).toMatch(
+    /defineSketch\(\{\n  name: 'hero',\n(  states,\n)?  media,\n  contexts,\n/,
+  )
   expect(hero).toContain("'@within js': {")
   expect(hero).toContain(
     "export const contexts = {\n  js: {\n    root: '[data-js]',",
   )
   expect(hero).toContain("padding: 'clamp(1.25rem, 1rem + 1vw, 2.5rem)'")
-  expect(hero).toContain("'@media (prefers-reduced-motion: reduce)': {")
+  expect(hero).toContain("'@reduced-motion': {")
+  expect(hero).toContain("'reduced-motion': '(prefers-reduced-motion: reduce)'")
+  expect(files['brand.ts']).toContain(
+    "  properties: {\n    colorScheme: ['light'],\n    float: ['left'],\n    translate: ['0 calc(var(--p) * -4px)'],\n  },",
+  )
+  expect(files['brand.ts']).toContain(
+    "  values: {\n    delay: ['calc(var(--d) * 100ms)'],\n  },",
+  )
+  expect(files['brand.ts']).toContain("\n  variables: ['--p'],")
+  expect(files['brand.ts']).toContain(
+    "\n  parameters: {\n    '--d': 'number',\n  },",
+  )
+  expect(
+    report.declarations.find((d) => d.property === '--d')?.outcome,
+  ).toEqual({ kind: 'token', prop: '--d', token: '2' })
+  expect(files['brand.ts']).toContain(
+    "  animations: defineAnimations({\n    rise: {\n      keyframes: {\n        from: {\n          opacity: '0',\n        },\n        to: {\n          opacity: '1',\n        },\n      },\n      duration: 600,\n      easing: 'cubic-bezier(.2,.7,.1,1)',\n      fillMode: 'both',\n      reducedMotion: 'keep',\n    },\n  }),",
+  )
+  expect(
+    report.declarations.find((d) => d.property === 'animation')?.outcome,
+  ).toEqual({ kind: 'token', prop: 'animation', token: 'rise' })
+  expect(
+    report.declarations.find((d) => d.property === 'float')?.outcome,
+  ).toEqual({ kind: 'token', prop: 'float', token: 'left' })
+  expect(files['brand.ts']).toContain(
+    "media: {\n    'reduced-motion': '(prefers-reduced-motion: reduce)',",
+  )
   expect(files['menu.sketch.tsx']).toContain('<div className="card">')
-  expect(files['structural.css']).toContain(
-    '.menu[data-open]:where([data-toned-import], [data-toned-import] *) {\n  display: block !important;',
-  )
-  expect(files['structural.css']).toContain(
-    '@keyframes rise {\n  /* @keyframes is global CSS; a brand declares animations (line 14) */\n  from {\n    opacity: 0;\n  }\n\n  /* @keyframes is global CSS; a brand declares animations (line 14) */\n  to {',
-  )
+  expect(files['structural.css']).not.toContain('.menu[data-open]')
+  expect(files['menu.sketch.tsx']).toMatch(/':open': \{\s+display: 'block'/)
+  // The brand declares rise, so the structural sheet does not repeat it.
+  expect(files['brand.ts']).toContain('    rise: {')
+  expect(files['structural.css']).not.toContain('@keyframes rise')
   expect(files['effects.ts']).toContain("menu.toggleAttribute('data-open')")
   expect(files['effects.ts']).toContain(
     "document.documentElement.toggleAttribute('data-js', true)",
@@ -125,4 +161,159 @@ test('files: a sketch per section, structural CSS, effects and the brand', () =>
     'external script, not read',
     'inline handler onclick on <button>',
   ])
+})
+
+test('exact: no token sits any distance from its value, and the brand carries the steps', () => {
+  const { files, report } = importPage({
+    page: 'index.html',
+    html,
+    readAsset: (href) => (href === 'site.css' ? sheet : undefined),
+    exact: true,
+  })
+  const drifted = report.declarations.filter(
+    (d) => d.outcome.kind === 'token' && (d.outcome.distance ?? 0) > 0,
+  )
+  expect(drifted).toEqual([])
+  expect(
+    report.declarations.find(
+      (d) => d.selector === '.btn' && d.property === 'color',
+    )?.outcome,
+  ).toMatchObject({ kind: 'token', prop: 'textColor' })
+  expect(files['brand.ts']).toMatch(/\n  steps: \[[^\]]+\],/)
+})
+
+test('a gradient becomes a named brand background the sketch names', () => {
+  const { files, report } = importPage({
+    page: 'glow.html',
+    html: `<!doctype html><html><head><style>
+.glow { background: radial-gradient(closest-side, #fff, transparent) no-repeat }
+.ring circle { fill: none; stroke: currentColor }
+.ring { transition: opacity .3s ease, translate .5s ease .1s }
+</style></head><body><section class="glow"><svg class="ring"><circle r="4"/></svg></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(files['brand.ts']).toContain(
+    "  backgrounds: {\n    'bg-1': 'radial-gradient(closest-side, #fff, transparent) no-repeat',\n  },",
+  )
+  expect(
+    report.declarations.map((d) =>
+      d.outcome.kind === 'token'
+        ? `${d.outcome.prop}=${d.outcome.token}`
+        : 'raw',
+    ),
+  ).toEqual([
+    'bg=bg-1',
+    'svgFill=none',
+    'svgStroke=currentColor',
+    'transition=opacity-translate',
+  ])
+  expect(files['brand.ts']).toContain(
+    "  transitions: {\n    'opacity-translate': [{\n      property: 'opacity',\n      duration: 300,\n    }, {\n      property: 'translate',\n      duration: 500,\n      delay: 100,\n    }],\n  },",
+  )
+})
+
+test('a border other than 1px solid becomes a brand rule; a viewport height a brand size', () => {
+  const { files, report } = importPage({
+    page: 'rule.html',
+    html: `<!doctype html><html><head><style>
+.card { border: 2px solid #111; border-top: 1.5px dashed #111 }
+.stage { height: 100svh }
+</style></head><body><div class="card"></div><div class="stage"></div></body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(
+    report.declarations.map((d) =>
+      d.outcome.kind === 'token' ? d.outcome.prop : 'raw',
+    ),
+  ).toEqual([
+    'borderWidth + borderColor',
+    'borderTopWidth + borderTopColor',
+    'height',
+  ])
+  expect(files['brand.ts']).toContain("  sizes: ['100svh'],")
+  expect(files['brand.ts']).toContain(
+    "  rules: {\n    px2: '2px solid',\n    'dashed-px1.5': '1.5px dashed',\n  },",
+  )
+})
+
+test('a value a script drives is a brand value of its site token', () => {
+  const { files, report } = importPage({
+    page: 'driven.html',
+    html: `<!doctype html><html><head><style>
+.hero { --p: 0 }
+.copy { opacity: calc(1 - var(--p) * 1.6) }
+</style></head><body><section class="hero"><p class="copy">Hi</p></section></body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(
+    report.declarations
+      .filter((d) => d.property === 'opacity')
+      .map((d) => d.outcome),
+  ).toMatchObject([{ kind: 'token', prop: 'opacity' }])
+  expect(files['brand.ts']).toContain(
+    "  values: {\n    opacity: ['calc(1 - var(--p) * 1.6)'],\n  },",
+  )
+  expect(files['brand.ts']).toContain("'--p': 'number',")
+})
+
+test('a class the markup carries and a script also toggles elsewhere is a part under that state', () => {
+  const { files, report } = importPage({
+    page: 'run.html',
+    html: `<!doctype html><html><head><style>
+.trace .run { opacity: 0 }
+.tabs .prog.run { opacity: 1 }
+.phone.ios { opacity: .5 }
+</style></head><body><section class="feats"><svg class="trace"><path class="run" d="M0 0"/></svg>
+<div class="tabs"><span class="prog"></span></div><div class="phone ios"></div></section>
+<script>
+document.querySelector('.prog').classList.add('run')
+if (document.querySelector('.phone').classList.contains('ios')) go()
+</script></body></html>`,
+    readAsset: () => undefined,
+  })
+  expect(report.declarations.map((d) => d.outcome.kind)).toEqual([
+    'token',
+    'token',
+    'token',
+  ])
+  const sketch = files['feats.sketch.tsx']!
+  expect(sketch).toMatch(/':run': \{\s+opacity: '0'/)
+  expect(sketch).toContain('data-run=""')
+  expect(sketch).toContain('phone ios')
+  expect(files['effects.ts']).toContain("classList.contains('ios')")
+})
+
+test('html and body are the parts of a document sketch; * stays the document', () => {
+  const { files, report } = importPage({
+    page: 'doc.html',
+    html: `<!doctype html><html lang="en"><head><style>
+:root { --ink: #111 }
+* { box-sizing: border-box }
+html { scroll-padding-top: 88px }
+body { margin: 0; opacity: .9 }
+html.menu-open { overflow: hidden }
+.hero { opacity: 1 }
+</style></head><body><section class="hero"></section>
+<script>document.documentElement.classList.toggle('menu-open')</script></body></html>`,
+    readAsset: () => undefined,
+  })
+  const outcome = (selector: string) =>
+    report.declarations
+      .filter((d) => d.selector === selector)
+      .map((d) => d.outcome.kind)
+  expect(outcome('*')).toEqual(['structural'])
+  expect(outcome('body')).not.toContain('structural')
+  expect(outcome('html.menu-open')).toEqual(['token'])
+  const sketch = files['document.sketch.tsx']!
+  expect(sketch).toMatch(/Html: \{/)
+  expect(sketch).toMatch(/Body: \{/)
+  expect(sketch).toMatch(/':menu-open': \{\s+overflow: 'hidden'/)
+  // The studio previews the document as nested divs; the page spreads the
+  // same parts onto <html> and <body>.
+  expect(sketch).toContain('<div {...s.Html}')
+  expect(sketch).toContain('<div {...s.Body}')
+  expect(sketch).not.toContain('hero')
+  // A root variable is substituted where the page reads it, not set on Html.
+  expect(sketch).not.toContain('--ink')
+  expect(files['hero.sketch.tsx']).not.toContain('s.Body')
 })

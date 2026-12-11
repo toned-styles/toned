@@ -15,7 +15,7 @@ el.className = 'x'`
 test('reads the classes and attributes scripts change', () => {
   const dynamic = readDynamic([source])
   expect([...dynamic.stateClasses].sort()).toEqual(
-    ['go', 'in', 'js', 'on', 'scrolled', 'sw', 'was'].sort(),
+    ['go', 'in', 'js', 'on', 'scrolled', 'was'].sort(),
   )
   expect([...dynamic.documentClasses]).toEqual(['js'])
   expect([...dynamic.dynamicAttributes].sort()).toEqual(
@@ -60,4 +60,14 @@ test('a variable holding document.documentElement is the document', () => {
   ])
   expect([...dynamic.documentClasses]).toEqual(['js'])
   expect([...dynamic.documentAttributes]).toEqual(['data-dev'])
+})
+
+test('a class a script only reads is not a state: nothing writes it', () => {
+  const dynamic = readDynamic([
+    `if (p.classList.contains('ios')) go()
+q.classList.toggle('open')
+if (q.classList.contains('open')) shut()`,
+  ])
+  expect([...dynamic.stateClasses]).toEqual(['open'])
+  expect([...(dynamic.built ?? [])]).toEqual(['.open'])
 })

@@ -1,0 +1,236 @@
+import { expect, test } from 'vitest'
+
+import { brandAnimations, parseAnimation } from './animations.ts'
+import { parseStylesheet } from './css.ts'
+import type { Use } from './vocabulary.ts'
+
+const read = (css: string) => {
+  const { rules, declarations } = parseStylesheet(css, {
+    origin: 'style:0',
+    line: 1,
+  })
+  const uses: Use[] = declarations
+    .filter((d) => d.kind === 'style' && !d.important)
+    .map((d) => ({
+      id: d.id,
+      property: d.property.replace(/-(\w)/g, (_, c: string) => c.toUpperCase()),
+      value: d.value,
+      rule: d.ruleId,
+    }))
+  const id = (selector: string) =>
+    declarations.find((d) => d.selector === selector)!.id
+  return {
+    result: brandAnimations({ rules, uses, valueOf: (d) => d.value }),
+    id,
+  }
+}
+
+test('parseAnimation reads the shorthand in any order', () => {
+  expect(
+    parseAnimation('rise .6s cubic-bezier(.2,.7,.1,1) 200ms both'),
+  ).toEqual({
+    name: 'rise',
+    duration: 600,
+    easing: 'cubic-bezier(.2,.7,.1,1)',
+    delay: 200,
+    fillMode: 'both',
+  })
+  expect(parseAnimation('infinite linear spin 2s alternate')).toEqual({
+    name: 'spin',
+    duration: 2000,
+    easing: 'linear',
+    iterations: 'infinite',
+    direction: 'alternate',
+  })
+  expect(parseAnimation('wkd 7s steps(1, end) 3')).toMatchObject({
+    easing: 'steps(1, end)',
+    iterations: 3,
+  })
+  expect(parseAnimation('a 1s, b 2s')).toBeUndefined()
+})
+
+test('keyframes and the animations that run them become brand animations; each use is a token', () => {
+  const { result, id } = read(`
+    @keyframes rise { from { opacity: 0; translate: 0 8px } to { opacity: 1; translate: none } }
+    @keyframes spin { to { rotate: 1turn } }
+    .a { animation: rise .6s ease-out both }
+    .b { animation: rise .9s ease-out .2s both }
+    .c { animation: rise .6s linear }
+    .d { animation: spin 2s linear infinite }
+    .e { animation: gone 1s }
+    .f { animation: none }
+    @media (prefers-reduced-motion: reduce) { .d { animation: none } }
+  `)
+  expect(result.animations).toEqual({
+    rise: {
+      keyframes: {
+        from: { opacity: '0', translate: '0 8px' },
+        to: { opacity: '1', translate: 'none' },
+      },
+      duration: 600,
+      easing: 'ease-out',
+      fillMode: 'both',
+      reducedMotion: 'keep',
+    },
+    'rise-2': {
+      keyframes: {
+        from: { opacity: '0', translate: '0 8px' },
+        to: { opacity: '1', translate: 'none' },
+      },
+      duration: 600,
+      easing: 'linear',
+      reducedMotion: 'keep',
+    },
+    spin: {
+      keyframes: { to: { rotate: '1turn' } },
+      duration: 2000,
+      easing: 'linear',
+      iterations: 'infinite',
+      reducedMotion: 'none',
+    },
+  })
+  expect(result.outcomes.get(id('.a'))).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'rise',
+  })
+  expect(result.outcomes.get(id('.b'))).toEqual({
+    kind: 'token',
+    prop: 'animation + duration + delay',
+    token: 'rise 900 200',
+  })
+  expect(result.outcomes.get(id('.c'))).toMatchObject({ token: 'rise-2' })
+  expect(result.outcomes.get(id('.e'))).toEqual({
+    kind: 'raw',
+    reason: 'no @keyframes gone on the page',
+  })
+  expect(result.outcomes.get(id('.f'))).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'none',
+  })
+})
+
+test('a page that stops every animation under reduced motion gives each one reducedMotion none', () => {
+  const { result } = read(`
+    @keyframes rise { to { opacity: 1 } }
+    .a { animation: rise 1s }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+  `)
+  expect(result.animations.rise?.reducedMotion).toBe('none')
+})
+
+test('animation longhands join the animation that plays on the same elements: a scroll timeline, its fill and easing', () => {
+  const { rules, declarations } = parseStylesheet(
+    `
+    @keyframes zoom { to { scale: .9 } }
+    @keyframes dim { to { opacity: .5 } }
+    @supports (animation-timeline: scroll()) {
+      @media (prefers-reduced-motion: no-preference) {
+        .a, .b, .c, .e { animation-timing-function: linear; animation-fill-mode: both; animation-timeline: scroll(root) }
+        .a { animation-name: zoom }
+        .c { animation: none }
+        .b { animation: dim linear both; animation-timeline: scroll(root) }
+      }
+    }
+    .d { animation: dim 1s linear both }
+  `,
+    { origin: 'style:0', line: 1 },
+  )
+  const uses: Use[] = declarations.map((d) => ({
+    id: d.id,
+    property: d.property.replace(/-(\w)/g, (_, c: string) => c.toUpperCase()),
+    value: d.value,
+    rule: d.ruleId,
+  }))
+  // Each selector stands for the element it matches.
+  const selectorOf = new Map(rules.map((r) => [r.id, r.selector]))
+  const elementsOf = (rule: number) =>
+    new Set((selectorOf.get(rule) ?? '').split(',').map((s) => s.trim()))
+  const result = brandAnimations({
+    rules,
+    uses,
+    valueOf: (d) => d.value,
+    elementsOf,
+  })
+  expect(result.animations).toEqual({
+    zoom: {
+      keyframes: { to: { scale: '.9' } },
+      easing: 'linear',
+      fillMode: 'both',
+      timeline: 'scroll(root)',
+      reducedMotion: 'none',
+    },
+    dim: {
+      keyframes: { to: { opacity: '.5' } },
+      easing: 'linear',
+      fillMode: 'both',
+      timeline: 'scroll(root)',
+      reducedMotion: 'none',
+    },
+    'dim-2': {
+      keyframes: { to: { opacity: '.5' } },
+      duration: 1000,
+      easing: 'linear',
+      fillMode: 'both',
+      reducedMotion: 'keep',
+    },
+  })
+  const outcome = (selector: string, property: string) =>
+    result.outcomes.get(
+      declarations.find(
+        (d) => d.selector === selector && d.property === property,
+      )!.id,
+    )
+  expect(outcome('.a', 'animation-name')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'zoom',
+  })
+  // The grouped longhands are carried by the animation they shape; .b's
+  // shorthand comes later and sets its own, and .c plays none.
+  expect(outcome('.a, .b, .c, .e', 'animation-timeline')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'zoom',
+  })
+  expect(outcome('.b', 'animation-timeline')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'dim',
+  })
+  expect(outcome('.b', 'animation')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'dim',
+  })
+})
+
+test('a keyframe declaration is carried by the brand animations its keyframes become', () => {
+  const { rules, declarations } = parseStylesheet(
+    `
+    @keyframes rise { from { opacity: 0 } to { opacity: 1 } }
+    @keyframes idle { to { rotate: 1turn } }
+    .a { animation: rise .6s both }
+    .b { animation: rise .9s linear both }
+  `,
+    { origin: 'style:0', line: 1 },
+  )
+  const uses: Use[] = declarations
+    .filter((d) => d.kind === 'style')
+    .map((d) => ({
+      id: d.id,
+      property: d.property,
+      value: d.value,
+      rule: d.ruleId,
+    }))
+  const { outcomes } = brandAnimations({ rules, uses, valueOf: (d) => d.value })
+  const frame = (value: string) =>
+    outcomes.get(declarations.find((d) => d.value === value)!.id)
+  expect(frame('0')).toEqual({
+    kind: 'token',
+    prop: 'animation',
+    token: 'rise rise-2',
+  })
+  expect(frame('1turn')).toBeUndefined()
+})

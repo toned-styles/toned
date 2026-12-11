@@ -45,6 +45,11 @@ test('reads stylesheets, scripts, inline styles and sections in document order',
     'sec',
     'sec-2',
     'foot',
+    'document',
+  ])
+  expect(page.sections.at(-1)!.elements!.map((e) => e.tag)).toEqual([
+    'html',
+    'body',
   ])
   const nav = page.sections[1]!.element
   expect(classes(nav)).toEqual(['nav'])
