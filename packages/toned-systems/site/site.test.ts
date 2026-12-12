@@ -1,6 +1,6 @@
 import { defineAnimations } from '@toned/core'
 import { buildStyles } from '@toned/core/build'
-import { createWebRenderer } from '@toned/core/server'
+import { createTokenStyles, createWebRenderer, cssVariableTokens } from '@toned/core/server'
 import { describe, expect, test } from 'vitest'
 
 import { defineSiteSystem, fluid, glass } from './index.ts'
@@ -884,5 +884,28 @@ describe('pseudo elements', () => {
       'var(--color-ink)',
     )
     expect(card.style['opacity']).toBeUndefined()
+  })
+})
+
+describe('declared types', () => {
+  test('a state names the parts it relates to, beside a plain selector', () => {
+    const site = defineSiteSystem({
+      ...bare,
+      id: 'declared-states',
+      states: {
+        checked: { selector: '[aria-checked="true"]', relations: ['ancestor'] },
+        held: '[data-held]',
+      },
+    })
+    expect(site.stylesheet({ Root: { opacity: 1, ':checked': { opacity: 0.5 } } })).toBeDefined()
+  })
+
+  test('a brand with a number parameter makes token styles', () => {
+    const t = createTokenStyles(brand, {
+      tokens: cssVariableTokens(),
+      platform: 'web',
+      useClassName: true,
+    })
+    expect(t).toBeDefined()
   })
 })
