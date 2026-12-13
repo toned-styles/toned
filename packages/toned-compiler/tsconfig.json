@@ -6,6 +6,9 @@
     },
     {
       "path": "../toned-core"
+    },
+    {
+      "path": "../toned-systems"
     }
   ],
   "compilerOptions": {
