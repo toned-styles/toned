@@ -17,7 +17,7 @@ import {
   defineToken,
   type TokenConfig,
 } from '@toned/core'
-import type { ContextDeclaration } from '@toned/core/system'
+import type { ContextDeclaration, StateDeclaration } from '@toned/core/system'
 import type { CSSProperties } from 'react'
 
 import * as layout from '../base/layout.ts'
@@ -91,7 +91,7 @@ type ParameterTokens<P extends DeclaredParameters> = {
     ? TokenConfig<P[K], CSSProperties>
     : P[K] extends { readonly values: infer V extends readonly string[] }
       ? TokenConfig<V, CSSProperties>
-      : TokenConfig<readonly never[], CSSProperties> & { dynamic: 'number' }
+      : TokenConfig<readonly number[], CSSProperties> & { dynamic: 'number' }
 }
 
 /** The `@property` rules for a brand's registered parameters. */
@@ -229,7 +229,7 @@ export type SiteBrand<
     tokens: unknown
   },
   Media extends Record<string, `(${string})` | `supports (${string})`>,
-  States extends Record<string, string>,
+  States extends Record<string, StateDeclaration>,
   Contexts extends Record<string, ContextDeclaration> = {},
   Variables extends readonly `--${string}`[] = [],
   Properties extends DeclaredProperties = {},
@@ -375,7 +375,7 @@ export function defineSiteSystem<
   const Animations extends { animation: any; animations: any; tokens: any },
   const Media extends Record<string, `(${string})` | `supports (${string})`> =
     {},
-  const States extends Record<string, string> = {},
+  const States extends Record<string, StateDeclaration> = {},
   const Contexts extends Record<string, ContextDeclaration> = {},
   const Variables extends readonly `--${string}`[] = [],
   const Properties extends DeclaredProperties = {},
