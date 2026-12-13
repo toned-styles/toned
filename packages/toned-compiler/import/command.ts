@@ -79,15 +79,15 @@ export function parseImportArgs(args: string[]): ImportArgs {
       flags[name!] = value
     } else throw new Error(`unknown flag --${name}; ${IMPORT_USAGE}`)
   }
-  if (!positional.length || typeof flags.out !== 'string')
+  if (!positional.length || typeof flags['out'] !== 'string')
     throw new Error(`expected ${IMPORT_USAGE}`)
   return {
     pages: positional,
-    system: typeof flags.system === 'string' ? flags.system : 'none',
-    out: flags.out,
-    replace: flags.replace === true,
-    ...(flags.exact === true ? { exact: true } : {}),
-    ...(typeof flags.root === 'string' ? { root: flags.root } : {}),
+    system: typeof flags['system'] === 'string' ? flags['system'] : 'none',
+    out: flags['out'],
+    replace: flags['replace'] === true,
+    ...(flags['exact'] === true ? { exact: true } : {}),
+    ...(typeof flags['root'] === 'string' ? { root: flags['root'] } : {}),
     ...(typeof flags['sketch-module'] === 'string'
       ? { sketchModule: flags['sketch-module'] }
       : {}),
@@ -107,12 +107,13 @@ export function importSummary(result: ImportResult | SiteResult): {
     'conflicts' in result.report
       ? Object.values((result as SiteResult).pages)
       : [result.report as Report]
-  const counts = {
+  const counts: Report['counts'] = {
     declarations: 0,
     outcomes: 0,
     token: 0,
     raw: 0,
     structural: 0,
+    carried: 0,
   }
   for (const report of reports)
     for (const key of Object.keys(counts) as (keyof typeof counts)[])

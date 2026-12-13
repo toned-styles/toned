@@ -259,19 +259,21 @@ export function analysePage(input: ImportOptions, ids?: FirstIds) {
   const declarations: SourceDeclaration[] = []
   let firstId = ids?.firstId ?? 0
   let firstRuleId = ids?.firstRuleId ?? 0
-  const sources = [
-    ...page.styles.map((style, index) => ({
+  /** A stylesheet's text; `at` is where a linked sheet sits in the page, its own lines start at 1. */
+  type StyleSource = { line: number; at?: number; origin: string; text: string | undefined }
+  const sources: StyleSource[] = [
+    ...page.styles.map((style, index): StyleSource => ({
       line: style.line,
       origin: `style:${index}`,
-      text: style.text as string | undefined,
+      text: style.text,
     })),
-    ...page.links.map((link) => ({
+    ...page.links.map((link): StyleSource => ({
       line: 1,
       at: link.line,
       origin: link.href,
       text: options.readAsset(link.href),
     })),
-  ].sort((a, b) => ('at' in a ? a.at : a.line) - ('at' in b ? b.at : b.line))
+  ].sort((a, b) => (a.at ?? a.line) - (b.at ?? b.line))
   for (const source of sources) {
     if (source.text === undefined) {
       unreadStylesheets.push(source.origin)

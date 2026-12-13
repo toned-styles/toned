@@ -657,6 +657,7 @@ for (const go of document.querySelectorAll('.card .go:not(.wrap)')) go.focus()
 </script>
 </body></html>`,
     classPrefix: 'hq-',
+    readAsset: () => undefined,
   })
   const markup = Object.entries(files)
     .filter(([name]) => name.endsWith('.tsx'))
@@ -1807,6 +1808,7 @@ document.addEventListener('pick', (e) => { e.target.innerHTML = \`<span>\${e.det
 </script>
 </body></html>`,
     classPrefix: 'hq-',
+    readAsset: () => undefined,
   })
   expect(files['structural.css'] ?? '').not.toContain('cfg')
   const markup = Object.entries(files)
@@ -1832,6 +1834,7 @@ requestAnimationFrame(() => { ni.classList.remove('out'); old.classList.add('out
 </script>
 </body></html>`,
     classPrefix: 'hq-',
+    readAsset: () => undefined,
   })
   expect(files['structural.css'] ?? '').not.toMatch(/card|vis|c-dev/)
   const markup = Object.entries(files)
@@ -1861,6 +1864,7 @@ card.classList.add('sw')
 setTimeout(() => card.classList.remove('sw'), 260)
 </script>
 </body></html>`,
+    readAsset: () => undefined,
   })
   const css = files['structural.css'] ?? ''
   expect(css).not.toMatch(/sw/)

@@ -213,7 +213,7 @@ test('<noscript> markup is styled and written as elements, not a string', () => 
   )
   const scope = [...walk(page.sections[0]!.element)]
   const planned = planRules(rules, dynamic, scope)
-  expect(planned.every((rule) => rule.kind !== 'structural')).toBe(true)
+  expect(planned.every((rule) => rule.reason === undefined)).toBe(true)
   const { sections } = buildSections(page, planned, new Map(), (d) => d.value)
   const source = sketchSource(sections[0]!, {
     sketchModule: '../define.ts',

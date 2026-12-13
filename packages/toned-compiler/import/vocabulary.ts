@@ -749,7 +749,7 @@ export function buildVocabulary(
   ).entries())
     durations[index === 0 ? 'base' : `d${measuredName(c.measured)}`] =
       c.measured
-  if (!('base' in durations)) durations.base = 300
+  if (!('base' in durations)) durations['base'] = 300
 
   // Ease: the root's, else the most used cubic-bezier.
   const easings = live.flatMap((use) =>

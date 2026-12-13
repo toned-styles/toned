@@ -190,7 +190,7 @@ test('later or more specific rules win within a part, and a write the source nev
 .btn { transition: color .2s }
 .btn::after { color: gold }
 `)
-  expect(result.sections[0]!.styles.Btn).toEqual({
+  expect(result.sections[0]!.styles['Btn']).toEqual({
     color: 'green',
     padding: '2px',
     // A longhand stays when its shorthand comes earlier or lighter.
@@ -447,12 +447,12 @@ test('an !important declaration takes part in the cascade above every normal one
   ).toBeUndefined()
   const { styles } = result.sections[0]!
   // The !important red is the color on hover too: the hover write is dead.
-  expect(styles.Btn).toEqual({
+  expect(styles['Btn']).toEqual({
     color: 'red',
     opacity: '1',
     ':nth-child-2': { opacity: '.5' },
   })
-  expect(styles.Badge).toEqual({
+  expect(styles['Badge']).toEqual({
     color: 'green',
     opacity: '1',
     ':nth-child-2': { opacity: '.5' },
@@ -468,7 +468,7 @@ test('a branch holding an !important value comes after every sibling branch that
 .js .btn { color: green; transition: color .2s }
 .btn:hover { color: blue !important; transition-delay: .1s !important }
 `)
-  const btn = result.sections[0]!.styles.Btn!
+  const btn = result.sections[0]!.styles['Btn']!
   expect(Object.keys(btn)).toEqual(['@within js', ':hover'])
   expect(btn[':hover']).toEqual({
     padding: '1px',
@@ -486,7 +486,7 @@ test('branches that each hold an !important value keep their order', () => {
 .hero > :nth-child(3) { opacity: .6 !important }
 `)
   expect(result.notes.filter((n) => n.includes('moved'))).toEqual([])
-  expect(Object.keys(result.sections[0]!.styles.Title!)).toEqual([
+  expect(Object.keys(result.sections[0]!.styles['Title']!)).toEqual([
     ':nth-child-2',
     ':nth-child-3',
   ])
@@ -525,14 +525,14 @@ test('a play state under a universal subject reaches only the elements that anim
   const { planned, result } = setup(sheet, page)
   const [strip] = result.sections
   expect(planned[2]!.reason).toBeUndefined()
-  const within = Object.keys(strip!.styles.Spin!).find((key) =>
+  const within = Object.keys(strip!.styles['Spin']!).find((key) =>
     key.startsWith('@within'),
   )!
-  expect(strip!.styles.Spin![within]).toEqual({ animationPlayState: 'paused' })
-  expect(strip!.styles.Glow![within]).toEqual({
+  expect(strip!.styles['Spin']![within]).toEqual({ animationPlayState: 'paused' })
+  expect(strip!.styles['Glow']![within]).toEqual({
     '::after': { animationPlayState: 'paused' },
   })
-  expect(strip!.styles.B).toBeUndefined()
+  expect(strip!.styles['B']).toBeUndefined()
 })
 
 test('a rule naming its subjects in :is() styles each branch, ranked as written', () => {
@@ -566,7 +566,7 @@ test('a branch holding a write that beats a later sibling moves after it', () =>
 .btn.open { padding: 2px }
 @media (max-width: 980px) { .btn { margin: 0 } .hero .btn { padding: 3px } }
 `)
-  expect(ordered(result.sections[0]!.styles.Btn)).toEqual(
+  expect(ordered(result.sections[0]!.styles['Btn'])).toEqual(
     ordered({
       ':open': { padding: '2px' },
       '@max-980': { margin: '0', padding: '3px' },
@@ -583,7 +583,7 @@ test('a compound that beats a sibling state, while that state beats its branch, 
 .btn.open { padding: 2px }
 @media (max-width: 980px) { .btn, .btn.open { padding: 3px } }
 `)
-  expect(ordered(result.sections[0]!.styles.Btn)).toEqual(
+  expect(ordered(result.sections[0]!.styles['Btn'])).toEqual(
     ordered({
       padding: '1px',
       '@max-980': { padding: '3px' },
@@ -658,7 +658,7 @@ test('a sibling state is provided by the parent holding both, when the markup co
     ':has(> input:checked)',
   )
   const providers = Object.values(section.styles).filter(
-    (part) => part.$context === 'holds-input',
+    (part) => part['$context'] === 'holds-input',
   )
   expect(providers).toHaveLength(1)
 })
@@ -678,7 +678,7 @@ test('a context an ancestor class provides answers from any enclosing provider, 
     `.feats.in .card { opacity: 1 }`,
     `<!doctype html><html><body><section class="feats"><div class="card">a</div></section><script>document.querySelector('.feats').classList.add('in')</script></body></html>`,
   )
-  expect(result.sections[0]!.contexts.feats).toEqual({
+  expect(result.sections[0]!.contexts['feats']).toEqual({
     states: ['in'],
     providers: 'any',
   })

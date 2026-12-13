@@ -8,6 +8,7 @@ import { DEFAULT_ALPHA_STEPS } from '@toned/core'
 import { transformsApart } from '@toned/core/utils'
 
 import type { SourceDeclaration, SourceRule } from './css.ts'
+import type { DocumentLayer } from './document.ts'
 import {
   attr,
   classes,
@@ -1024,10 +1025,10 @@ export function brandSource(
   runtime: string[] = [],
   animations: Record<string, unknown> = {},
   parameters: Record<string, unknown> = {},
-  document: Record<string, unknown> = {},
+  document: DocumentLayer = {},
 ): string {
   const durations = { ...vocab.durations }
-  if (durations.base === undefined) durations.base = 320
+  if (durations['base'] === undefined) durations['base'] = 320
   const materials = Object.fromEntries(
     Object.entries(vocab.materials).map(([name, filter]) => [
       name,
