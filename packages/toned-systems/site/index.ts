@@ -527,12 +527,16 @@ export function defineSiteSystem<
    * A token whose values are the keys of a record the brand declares. Its
    * resolver is typed to take any key: a brand may declare none (`widths:
    * {}`), and a resolver of `never` fits no token system, which reads every
-   * resolver as taking `any`.
+   * resolver as taking `any`. It has no pseudo-element rules, so it drops
+   * `pseudoRules`, whose value parameter would be `never` for the same brand.
    */
   const record = <R extends Record<string, unknown>>(
     values: R,
     resolve: (value: R[keyof R]) => Declarations,
-  ): TokenConfig<readonly (keyof R & string)[], CSSProperties> & {
+  ): Omit<
+    TokenConfig<readonly (keyof R & string)[], CSSProperties>,
+    'resolve' | 'pseudoRules'
+  > & {
     resolve: (key: string) => CSSProperties
   } => ({
     values: keysOf(values),

@@ -1248,18 +1248,20 @@ export function buildSections(
   const sources: Sources = new WeakMap()
   const live = planned.filter((rule) => !rule.reason)
 
+  /** The stand-in root the built section hangs from; no markup carries it. */
+  const builtRoot: HtmlElement = {
+    type: 'element',
+    id: -1,
+    tag: 'template',
+    attrs: [],
+    children: [],
+    line: 0,
+  }
   const builtSection =
     built?.copies.size &&
     ({
       name: 'built',
-      element: {
-        type: 'element',
-        id: -1,
-        tag: 'template',
-        attrs: [],
-        children: [],
-        line: 0,
-      },
+      element: builtRoot,
       elements: [...built.copies.keys()],
       built: true,
     } as const)

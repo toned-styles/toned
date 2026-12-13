@@ -55,7 +55,10 @@ export interface Report {
     /** Declarations a brand definition carries, such as an animation's timing. */
     carried: number
   }
-  vocabulary: Record<keyof Vocabulary, number>
+  /** How many entries each layer every vocabulary has holds; optional layers are not counted. */
+  vocabulary: {
+    [K in keyof Vocabulary as undefined extends Vocabulary[K] ? never : K]: number
+  }
   targets: typeof TARGETS
   structuralRules: number
   sections: { name: string; file: string; parts: number }[]
