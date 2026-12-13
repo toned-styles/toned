@@ -141,7 +141,7 @@ export function sketchCss<const K extends string>(
   const css: string[] = []
   for (const part of Object.keys(styles) as K[]) {
     const cls = `sk-${safe(name)}-${safe(part)}`
-    const provides = styles[part].$context
+    const provides = styles[part]['$context']
     const contexts =
       provides === undefined
         ? []

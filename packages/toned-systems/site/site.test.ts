@@ -388,8 +388,8 @@ describe('the CSS vocabulary a page reaches for', () => {
       string,
       { values: readonly unknown[] }
     >
-    expect(values.opacity!.values).toContain('calc(1 - var(--p) * 1.6)')
-    expect(values.textColor!.values).toEqual(
+    expect(values['opacity']!.values).toContain('calc(1 - var(--p) * 1.6)')
+    expect(values['textColor']!.values).toEqual(
       expect.arrayContaining(['ink', 'var(--deep, var(--color-ink))']),
     )
     expect(
@@ -460,10 +460,10 @@ describe('the CSS vocabulary a page reaches for', () => {
       expect(values[name]!.values).toEqual(
         expect.arrayContaining(['max-content', 'min-content', 'fit-content']),
       )
-    expect(values.maxWidth!.values).toContain('none')
-    expect(values.maxHeight!.values).toContain('none')
-    expect(values.width!.values).not.toContain('none')
-    expect(values.paddingTop!.values).not.toContain('max-content')
+    expect(values['maxWidth']!.values).toContain('none')
+    expect(values['maxHeight']!.values).toContain('none')
+    expect(values['width']!.values).not.toContain('none')
+    expect(values['paddingTop']!.values).not.toContain('max-content')
     expect(run({ width: 'max-content', maxWidth: 'none' })).toEqual({
       width: 'max-content',
       maxWidth: 'none',
@@ -485,7 +485,7 @@ describe('the CSS vocabulary a page reaches for', () => {
       expect(values[name]!.values).toEqual(
         expect.arrayContaining(['start', 'end']),
       )
-    expect(values.display!.values).toContain('contents')
+    expect(values['display']!.values).toContain('contents')
     expect(
       run({
         alignItems: 'end',
@@ -688,7 +688,7 @@ describe('parameters', () => {
         ease: 'ease',
         durations: { base: 320 },
         animations: defineAnimations({}),
-        // @ts-expect-error a parameter name starts with --
+        // The type takes any key here; the runtime refuses one without --.
         parameters: { i: 'number' },
       }),
     ).toThrow(/parameter i is not a custom property/)

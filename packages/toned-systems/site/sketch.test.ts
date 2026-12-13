@@ -24,7 +24,7 @@ describe('sitePalette', () => {
       accent: '#c4552d',
     })
     expect(palette.lengths['6']).toBe('1.5rem')
-    expect(palette.lengths.gutter).toBe('clamp(1rem, 2vw, 2rem)')
+    expect(palette.lengths['gutter']).toBe('clamp(1rem, 2vw, 2rem)')
     expect(palette.radii).toEqual({
       sm: '6px',
       lg: '16px',

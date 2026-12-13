@@ -720,19 +720,23 @@ describe('a sheet whose variant axes each restyle their own part', () => {
         ...Object.fromEntries(
           steps.map((step) => [
             $.a(step),
-            { Root: { ':hover': { gap: step === '0' ? 4 : 12 } } },
+            { Root: { ':hover': { gap: step === '0' ? 4 : 12 } } } as const,
           ]),
         ),
         ...Object.fromEntries(
           steps.map((step) => [
             $.b(step),
-            { Note: { ':hover': { opacity: step === '0' ? 0.5 : 1 } } },
+            {
+              Note: { ':hover': { opacity: step === '0' ? 0.5 : 1 } },
+            } as const,
           ]),
         ),
         ...Object.fromEntries(
           steps.map((step) => [
             $.c(step),
-            { Label: { ':hover': { opacity: step === '0' ? 0.5 : 1 } } },
+            {
+              Label: { ':hover': { opacity: step === '0' ? 0.5 : 1 } },
+            } as const,
           ]),
         ),
       }),

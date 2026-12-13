@@ -41,8 +41,8 @@ test('the server publishes the classes of the parts a script builds, as JSON the
   expect(json).toBeDefined()
   const map = JSON.parse(json!) as Record<string, string>
   expect(Object.keys(map)).toEqual(['fill', 'ext-a'])
-  expect(map.fill).toMatch(/bp--_p[0-9a-z]+/)
-  expect(map.fill).not.toBe(map['ext-a'])
+  expect(map['fill']).toMatch(/bp--_p[0-9a-z]+/)
+  expect(map['fill']).not.toBe(map['ext-a'])
 })
 
 test('a part that would render an inline style cannot be built by a script: the renderer needs the subset manifest', () => {
