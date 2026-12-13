@@ -523,14 +523,21 @@ export function defineSiteSystem<
       alphaSteps,
     })
 
+  /**
+   * A token whose values are the keys of a record the brand declares. Its
+   * resolver is typed to take any key: a brand may declare none (`widths:
+   * {}`), and a resolver of `never` fits no token system, which reads every
+   * resolver as taking `any`.
+   */
   const record = <R extends Record<string, unknown>>(
     values: R,
     resolve: (value: R[keyof R]) => Declarations,
-  ) =>
-    defineToken({
-      values: keysOf(values) as readonly (keyof R & string)[],
-      resolve: (key) => resolve(values[key]) as CSSProperties,
-    })
+  ): TokenConfig<readonly (keyof R & string)[], CSSProperties> & {
+    resolve: (key: string) => CSSProperties
+  } => ({
+    values: keysOf(values),
+    resolve: (key: string) => resolve(values[key as keyof R]) as CSSProperties,
+  })
 
   const durationKeys = keysOf(brand.durations) as (keyof Durations & string)[]
   const transitionValues = [

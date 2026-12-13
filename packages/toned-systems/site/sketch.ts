@@ -154,11 +154,11 @@ export function expandPadding(value: string): Record<string, string> {
     return top === right
       ? { padding: top }
       : { paddingBlock: top, paddingInline: right }
-  const vertical =
+  const vertical: Record<string, string> =
     top === bottom
       ? { paddingBlock: top }
       : { paddingTop: top, paddingBottom: bottom }
-  const horizontal =
+  const horizontal: Record<string, string> =
     right === left
       ? { paddingInline: right }
       : { paddingRight: right, paddingLeft: left }

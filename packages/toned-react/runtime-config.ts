@@ -81,6 +81,8 @@ export type ReactRenderer = Readonly<{
   backend: OutputBackend
   tokens: Tokens
   validate(sheet: object): void
+  /** A resolved web part as the renderer's subset build wrote it. */
+  compilePart?: Config['compilePart']
 }>
 export const VALIDATE_SHEET = Symbol.for('@toned/react/validate-sheet')
 type RendererProps =
