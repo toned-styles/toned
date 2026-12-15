@@ -348,6 +348,26 @@ describe('animations with the same keyframes', async () => {
     expect(css).toContain('@keyframes same-toned_held {from')
   })
 
+  it('keep apart two that a phone plays differently', () => {
+    const wipe = {
+      keyframes: { from: { clipPath: 'inset(0 100% 0 0)' }, to: { clipPath: 'inset(0)' } },
+      duration: 100,
+      reducedMotion: 'none',
+    } as const
+    const apart = defineAnimations({
+      wipe: { ...wipe, native: { keyframes: { from: { opacity: 0 }, to: { opacity: 1 } } } },
+      unveil: { ...wipe, native: { keyframes: { from: { width: '0%' }, to: { width: '100%' } } } },
+    })
+    const system = defineSystem({
+      id: 'apart',
+      tokens: { ...apart.tokens },
+      conditions: { animations: apart.animations },
+    })
+    system.stylesheet({ Root: { animation: 'unveil' } })
+    const { css } = buildStyles(system)
+    expect(css).toContain('animation-name:apart-toned_unveil;')
+  })
+
   it('keep them in a subset that plays only the later name', () => {
     const { css } = buildStyles(shared, { subset: { sheets: [late] } })
     expect(css).toContain('@keyframes same-toned_on {from')

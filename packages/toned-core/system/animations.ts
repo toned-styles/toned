@@ -453,9 +453,11 @@ export function animationCss(
 
 /**
  * The name each animation's keyframes go by: the first animation's with the
- * same keyframes, reduced-motion form, last frame and kind of timeline. Animations that
- * differ only in timing (an importer's `on`, `on-2`, `on-3`) play one
- * `@keyframes`, each with its own duration, delay and easing.
+ * same keyframes, native keyframes, reduced-motion form, last frame and kind of
+ * timeline. Animations that differ only in timing (an importer's `on`, `on-2`,
+ * `on-3`) play one `@keyframes`, each with its own duration, delay and easing;
+ * native finds an animation by that name, so two a phone plays differently
+ * keep their own.
  */
 export function keyframesNames(
   animations: Readonly<Record<string, AnimationInput>>,
@@ -466,6 +468,7 @@ export function keyframesNames(
     if (!isAnimationDefinition(entry)) continue
     const key = JSON.stringify([
       entry.keyframes,
+      entry.native,
       entry.reducedMotion,
       endOffset(entry),
       entry.timeline !== undefined,
