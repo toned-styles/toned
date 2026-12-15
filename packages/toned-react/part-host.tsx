@@ -11,6 +11,8 @@ import {
 import { ContainerSizesStore } from './container-store.ts'
 import { ContainerSizesContext, ContainerStoreContext } from './containers.tsx'
 import { addWith } from './host-props.ts'
+import { DrivenHost } from './hosts/driven-host.tsx'
+import { isDriven } from './hosts/native-animation.ts'
 import { elementProps } from './style-view.ts'
 import { provideWithin, WithinContext } from './within.tsx'
 
@@ -126,6 +128,14 @@ function renderHost({
   // classes, their Animated versions forwardRef objects, and on the web an SVG
   // element takes its paint as CSS like any other.
   const shape = instance.elementKind(part) === 'shape'
+  // A motion driver's element plays the part's animation off the JavaScript
+  // thread; the host it renders still takes Toned's writes through its ref.
+  const driver = instance.config.motion?.driver
+  if (!shape && driver && isDriven(bag) && !stylesByProps(target))
+    return createElement(DrivenHost, {
+      component: driver.element(target) as never,
+      props: bag.with(rest),
+    })
   if (!shape && !stylesByProps(target))
     return createElement(target as never, bag.with(rest))
   if (shape && typeof target === 'string')

@@ -22,12 +22,14 @@ import {
   attachAnimation,
   type MotionClock,
   type NativeAnimation,
+  type NativeMotionDriver,
   type ReducedMotionSource,
 } from '@toned/core/motion'
 
 export type MotionConfig = {
   clock?: MotionClock
   reducedMotion?: boolean | ReducedMotionSource
+  driver?: NativeMotionDriver
 }
 
 /** The CSS timing fields a part's `$dynamic` may set for one instance. */
@@ -97,6 +99,59 @@ const keyOf = (animation: NativeAnimation) =>
     animation.fillMode,
     animation.reducedMotion,
   ].join('|')
+
+/**
+ * The driver that plays `animation` now: the config's, unless the
+ * reduced-motion preference stills a resting animation, whose static frame
+ * Toned's player draws.
+ */
+export function motionDriver(
+  animation: NativeAnimation | undefined,
+  motion: MotionConfig | undefined,
+): NativeMotionDriver | undefined {
+  const driver = motion?.driver
+  if (!driver || !animation) return undefined
+  const preference = motion.reducedMotion
+  const reduced =
+    typeof preference === 'object' ? preference.current() : preference === true
+  return reduced && animation.reducedMotion !== 'keep' ? undefined : driver
+}
+
+/** Each driver's styles by animation and timing: a few per animation, capped. */
+const drivenStyles = new WeakMap<
+  NativeMotionDriver,
+  Map<string, Record<string, unknown>>
+>()
+const STYLES_KEPT = 256
+
+/**
+ * The driver's style for one instance's animation. The same animation and
+ * timing hand back the same object, so a re-render does not start it again.
+ */
+export function drivenStyle(
+  driver: NativeMotionDriver,
+  animation: NativeAnimation,
+  timing: ReturnType<typeof takeTiming>,
+): Record<string, unknown> {
+  const next = retimed(animation, timing)
+  const key = `${keyOf(next)}|${next.paused ? 'paused' : 'running'}`
+  let kept = drivenStyles.get(driver)
+  if (!kept) drivenStyles.set(driver, (kept = new Map()))
+  const known = kept.get(key)
+  if (known) return known
+  const style = driver.style(next)
+  if (kept.size >= STYLES_KEPT) kept.delete(kept.keys().next().value!)
+  kept.set(key, style)
+  return style
+}
+
+/** Part props whose animation a driver plays: rendered with its element. */
+const driven = new WeakSet<object>()
+export const markDriven = <T extends object>(props: T): T => {
+  driven.add(props)
+  return props
+}
+export const isDriven = (props: object): boolean => driven.has(props)
 
 /**
  * Plays `animation` on `host`, or stops what it played when the part no

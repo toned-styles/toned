@@ -6,6 +6,7 @@
 import type { OutputBackend, ResolvedProps } from '../backends/index.ts'
 import type { MotionClock } from '../motion/clock.ts'
 import type { ReducedMotionSource } from '../motion/index.ts'
+import type { NativeMotionDriver } from '../motion/driver.ts'
 import type { NativeHostAdapter } from '../stylesheet/native-host.ts'
 import type { ElementType, Tokens } from './tokens.ts'
 
@@ -32,10 +33,13 @@ export type Config = Readonly<{
    * Where a native part's system animation plays: the frame clock shared with
    * the tree's other motion, and the reduced-motion preference (a boolean, or
    * a source the binding follows). Defaults: the frame clock, motion welcome.
+   * A `driver` plays animations off the JavaScript thread instead of Toned's
+   * player (see NativeMotionDriver).
    */
   motion?: {
     clock?: MotionClock
     reducedMotion?: boolean | ReducedMotionSource
+    driver?: NativeMotionDriver
   }
 
   /** Explicit output adapter; host platform must agree. */

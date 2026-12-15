@@ -11,9 +11,15 @@ import { cleanup, render } from '@testing-library/react'
 import type { Variants } from '@toned/core'
 import { defineAnimations, defineSystem } from '@toned/core'
 import { nativeBackend } from '@toned/core/backends'
-import { createTestClock, type ReducedMotionSource } from '@toned/core/motion'
+import {
+  createTestClock,
+  type NativeAnimation,
+  type NativeMotionDriver,
+  type ReducedMotionSource,
+} from '@toned/core/motion'
 import { createRenderer } from '@toned/core/server'
 import type { NativeHostAdapter } from '@toned/core/stylesheet'
+import { useCallback, useState } from 'react'
 import { afterEach, expect, test } from 'vitest'
 
 import { ConfigProvider, createElements, TonedProvider } from './index.ts'
@@ -311,4 +317,119 @@ test('a TonedProvider host carries the motion clock and reduced-motion preferenc
   expect(clock.pending).toBe(1)
   reduced.set(true)
   expect(clock.pending).toBe(0)
+})
+
+test('a configured motion driver plays the animation off the JavaScript thread', () => {
+  painted.clear()
+  const clock = createTestClock()
+  const handed: NativeAnimation[] = []
+  const styles: unknown[] = []
+  const driven = new Map<unknown, unknown>()
+  const driver: NativeMotionDriver = {
+    element: (target) => {
+      const known = driven.get(target)
+      if (known) return known
+      const Driven = ({ style, ...props }: Record<string, unknown>) => {
+        styles.push(style)
+        return <div {...props} data-driven="" />
+      }
+      driven.set(target, Driven)
+      return Driven
+    },
+    style: (animation) => {
+      handed.push(animation)
+      return { animationName: animation.name, animationDelay: animation.delay }
+    },
+  }
+  const tree = (label: string) => (
+    <ConfigProvider
+      config={{ ...nativeConfig(clock), motion: { clock, driver } }}
+    >
+      <S still={false} paused={false}>
+        <S.Card
+          data-testid="driven"
+          aria-label={label}
+          $dynamic={{ animationDelay: 200 }}
+        />
+      </S>
+    </ConfigProvider>
+  )
+  const view = render(tree('a'))
+  const card = host('driven') as HTMLElement
+  // The driver's element renders the part, with the animation as its style.
+  expect(card.hasAttribute('data-driven')).toBe(true)
+  expect(handed.at(-1)).toMatchObject({ name: 'rise', delay: 200 })
+  expect(styles.at(-1)).toEqual([
+    expect.anything(),
+    { animationName: 'rise', animationDelay: 200 },
+  ])
+  // Toned's player writes no frames and keeps no clock.
+  expect(clock.pending).toBe(0)
+  expect(painted.get(card)?.['opacity']).toBeUndefined()
+  // A re-render hands the driver the same style, so it does not start again.
+  view.rerender(tree('b'))
+  expect((styles.at(-1) as unknown[])[1]).toBe((styles.at(-2) as unknown[])[1])
+})
+
+test('under the reduced-motion preference a driver is not handed a resting animation', () => {
+  const clock = createTestClock()
+  const handed: NativeAnimation[] = []
+  const driver: NativeMotionDriver = {
+    element: (target) => target,
+    style: (animation) => {
+      handed.push(animation)
+      return {}
+    },
+  }
+  render(
+    <ConfigProvider
+      config={{
+        ...nativeConfig(clock),
+        motion: { clock, reducedMotion: true, driver },
+      }}
+    >
+      <S still={false} paused={false}>
+        <S.Card data-testid="still-driven" />
+      </S>
+    </ConfigProvider>,
+  )
+  expect(handed).toEqual([])
+})
+
+test('the ref of each render reaches the host when the animated component keeps its first ref', () => {
+  const clock = createTestClock()
+  const driven = new Map<unknown, unknown>()
+  const driver: NativeMotionDriver = {
+    element: (target) => {
+      const known = driven.get(target)
+      if (known) return known
+      // An animated component: it attaches the first ref it is given and keeps it.
+      const Once = (props: Record<string, unknown>) => {
+        const { ref, style: _style, ...rest } = props
+        const [kept] = useState(() => ref as (node: unknown) => void)
+        const attach = useCallback((node: unknown) => kept(node), [kept])
+        return <div {...rest} ref={attach} />
+      }
+      driven.set(target, Once)
+      return Once
+    },
+    style: () => ({}),
+  }
+  const config = { ...nativeConfig(clock), motion: { clock, driver } }
+  const seen: string[] = []
+  const tree = (label: string) => (
+    <ConfigProvider config={config}>
+      <S still={false} paused={false}>
+        <S.Card
+          data-testid="once"
+          ref={(node: unknown) => {
+            if (node) seen.push(label)
+          }}
+        />
+      </S>
+    </ConfigProvider>
+  )
+  const view = render(tree('a'))
+  view.rerender(tree('b'))
+  expect(seen).toEqual(['a', 'b'])
 })
