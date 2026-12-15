@@ -83,7 +83,7 @@ export function Panel({ theme, title }: {
         <code {...s.code}>themes</code> against it. A theme that lacks a field
         does not compile.
       </p>
-      <CodeBlock title="system.ts">{`import { defineSystem, defineTokenFor } from '@toned/core'
+      <CodeBlock title="system.ts">{`import { defineSystem, defineTokenFor, type WebInlineStyle } from '@toned/core'
 
 // What every theme supplies. Each field is a CSS value.
 export type Theme = {
@@ -94,7 +94,8 @@ export type Theme = {
   padding: string
 }
 
-const token = defineTokenFor<Theme>()
+// Resolvers return web styles, so a length can be a CSS string.
+const token = defineTokenFor<Theme, WebInlineStyle>()
 
 export const ui = defineSystem({
   id: 'app',
