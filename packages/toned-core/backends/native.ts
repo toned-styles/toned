@@ -1,5 +1,9 @@
 import type { OutputBackend, ResolvedProps } from './index.ts'
-import { parseBoxShadow, parseTransform, validateShadowLayers } from './native-css.ts'
+import {
+  parseBoxShadow,
+  parseTransform,
+  validateShadowLayers,
+} from './native-css.ts'
 
 // The shipped native profile is deliberately finite. A host can provide a
 // wider adapter once its property/reset behavior has conformance coverage.
@@ -43,7 +47,8 @@ export const nativeBackend: OutputBackend = Object.freeze({
  */
 function readCssText(style: Record<string, unknown>): Record<string, unknown> {
   const { transform, boxShadow } = style
-  if (typeof transform !== 'string' && typeof boxShadow !== 'string') return style
+  if (typeof transform !== 'string' && typeof boxShadow !== 'string')
+    return style
   const read = { ...style }
   if (typeof transform === 'string') {
     validateValue('transform text', transform)
@@ -116,7 +121,8 @@ function validateValue(field: string, value: unknown): void {
     )
   if (field === 'boxShadow') {
     validateShadowLayers(value)
-    for (const layer of value as object[]) validateValue('boxShadow layer', layer)
+    for (const layer of value as object[])
+      validateValue('boxShadow layer', layer)
   } else if (field === 'transform') {
     if (!Array.isArray(value))
       throw new Error('Toned native backend: transform requires an array')
