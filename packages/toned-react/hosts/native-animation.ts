@@ -10,8 +10,12 @@
  * host and could not see Toned's committed style.
  *
  * A ref re-runs on each render, so a host's player is kept across a ref
- * handoff that leaves the animation and its timing alone; a change of either
- * starts the new one, and the final detachment disposes it after the commit.
+ * handoff that leaves the animation alone; a change of the animation starts
+ * the new one, and the final detachment disposes it after the commit. One
+ * instance's `$dynamic` timing is read when its player starts: a later change
+ * to it (a list item's stagger delay, which follows its place in a list that
+ * reorders) plays on, and does not send a part already drawn back to its
+ * first frame.
  */
 import {
   type AnimationController,
@@ -114,7 +118,8 @@ export function playPartAnimation(
     return () => {}
   }
   const next = retimed(animation, timing)
-  const key = keyOf(next)
+  // The animation as the stylesheet names it, without this instance's timing.
+  const key = keyOf(animation)
   let playing = current
   if (!playing || playing.key !== key) {
     current?.controller.dispose()

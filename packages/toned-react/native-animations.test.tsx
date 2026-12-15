@@ -171,6 +171,47 @@ test('$dynamic animation timing retimes one instance on native', () => {
   expect(painted.get(late)).not.toHaveProperty('animationDelay')
 })
 
+test('a new $dynamic delay on a part that already played does not play it again', () => {
+  painted.clear()
+  const clock = createTestClock()
+  const config = nativeConfig(clock)
+  // A list item's stagger delay follows its place, which moves when the list reorders.
+  const tree = (delay: number) => (
+    <ConfigProvider config={config}>
+      <S still={false} paused={false}>
+        <S.Card data-testid="item" $dynamic={{ animationDelay: delay }} />
+      </S>
+    </ConfigProvider>
+  )
+  const view = render(tree(0))
+  clock.advance(200)
+  const rest = painted.get(host('item'))?.['opacity']
+  expect(rest).not.toBe(0)
+  view.rerender(tree(120))
+  clock.frame()
+  // Not back at the first frame: the item stays drawn where it is.
+  expect(painted.get(host('item'))?.['opacity']).toBe(rest)
+  expect(clock.pending).toBe(0)
+})
+
+test('a new $dynamic delay mid-flight plays on from where it is', () => {
+  painted.clear()
+  const clock = createTestClock()
+  const config = nativeConfig(clock)
+  const tree = (delay: number) => (
+    <ConfigProvider config={config}>
+      <S still={false} paused={false}>
+        <S.Card data-testid="moving" $dynamic={{ animationDelay: delay }} />
+      </S>
+    </ConfigProvider>
+  )
+  const view = render(tree(0))
+  clock.advance(48)
+  view.rerender(tree(120))
+  clock.frame()
+  expect(painted.get(host('moving'))?.['opacity']).toBeGreaterThan(0.48)
+})
+
 test('a paused play state holds the native player at its frame', () => {
   painted.clear()
   const clock = createTestClock()
