@@ -14,10 +14,11 @@ const licenseLocation = path.join(monorepoRoot, 'LICENSE')
  * consumed directly from a workspace with no build step. The published package
  * ships compiled output, so every `.ts`/`.tsx` export and executable target is rewritten to `.js`.
  * React packages select react-jsx emission, which produces .js (not .jsx).
+ * A declaration file (`.d.ts`) is shipped as it is, so its target is kept.
  */
 const toDistTarget = (value: unknown): unknown => {
   if (typeof value === 'string') {
-    return value.replace(/\.tsx?$/, '.js')
+    return isDeclarationFile(value) ? value : value.replace(/\.tsx?$/, '.js')
   }
   if (isTypeOnlyExport(value)) {
     const base = value.types.replace(/\.ts$/, '')
@@ -31,6 +32,14 @@ const toDistTarget = (value: unknown): unknown => {
   }
   return value
 }
+
+/**
+ * An export that names a declaration file, such as an ambient module for a
+ * triple-slash reference. The compiler emits nothing for a `.d.ts` input, so
+ * it is copied into the package beside the compiled output.
+ */
+const isDeclarationFile = (value: string): boolean =>
+  /\.d\.[cm]?ts$/.test(value)
 
 /**
  * An export written as `{ "types": "./name.ts" }` is a declaration-only module:
@@ -70,24 +79,25 @@ async function assertExportTargets(value: unknown, key = 'exports') {
   }
 }
 
-/** TypeScript emits modules, not stylesheets. Copy only CSS explicitly exposed
- * by the package's export map, including nested conditional exports. */
-async function copyExportedStyles(value: unknown): Promise<void> {
+/** TypeScript emits modules, not stylesheets or declaration files. Copy only
+ * the CSS and `.d.ts` files explicitly exposed by the package's export map,
+ * including nested conditional exports. */
+async function copyExportedFiles(value: unknown): Promise<void> {
   if (typeof value === 'string') {
-    if (!value.endsWith('.css')) return
+    if (!value.endsWith('.css') && !isDeclarationFile(value)) return
     if (
       !value.startsWith('./') ||
       value.split('/').includes('..') ||
       value.includes('*')
     )
       throw new Error(
-        `Expected an explicit package-relative CSS export: ${value}`,
+        `Expected an explicit package-relative file export: ${value}`,
       )
     const target = path.join(dist, value)
     await mkdir(path.dirname(target), { recursive: true })
     await copyFile(path.join(cwd, value), target)
   } else if (value && typeof value === 'object') {
-    for (const target of Object.values(value)) await copyExportedStyles(target)
+    for (const target of Object.values(value)) await copyExportedFiles(target)
   }
 }
 
@@ -107,7 +117,7 @@ const transformPkg = async () => {
   if (Object.keys(publishConfig).length) pkg.publishConfig = publishConfig
 
   if (pkg.exports) {
-    await copyExportedStyles(pkg.exports)
+    await copyExportedFiles(pkg.exports)
     await emitTypeOnlyExports(pkg.exports)
     pkg.exports = toDistTarget(pkg.exports)
     await assertExportTargets(pkg.exports)
