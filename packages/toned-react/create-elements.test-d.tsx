@@ -3,7 +3,7 @@ import type { Variants } from '@toned/core'
 import { defineSystem, defineToken } from '@toned/core'
 import { createRef, forwardRef } from 'react'
 
-import { createElements } from './index.ts'
+import { createElements, type LiveStyle } from './index.ts'
 
 const system = defineSystem({
   id: 'element-family-types',
@@ -227,3 +227,13 @@ export function ReservedNameContracts() {
   // @ts-expect-error React reserves propTypes as component metadata
   createElements(system.stylesheet({ propTypes: {} }))
 }
+
+// Run-time values: declared values or a live style, checked against the style vocabulary.
+declare const liveOpacity: LiveStyle<{ opacity: number }>
+;<Plain.Label $dynamic={{ left: 12, opacity: 0.5 }} />
+;<Plain.Label $dynamic={liveOpacity} />
+;<Plain.Label as="span" $dynamic={{ top: 4 }} />
+// @ts-expect-error -- not a style property
+;<Plain.Label $dynamic={{ lefft: 12 }} />
+// @ts-expect-error -- a string is not a style
+;<Plain.Label $dynamic="left: 12px" />

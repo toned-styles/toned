@@ -1,3 +1,4 @@
+import { isLiveStyle, type LiveStyle } from '@toned/core/stylesheet'
 import { version } from 'react'
 
 /** React 18 detaches through ref(null); React 19 also accepts returned cleanup. */
@@ -18,6 +19,20 @@ function flattenHostStyle(value: AnyValue): Record<string, AnyValue> {
   return value
 }
 
+/**
+ * A part's `$dynamic` at render: values declared with this render, or a live
+ * style whose `set` patches the host without one. Both sit above the part's
+ * own styles and below a caller's `style`.
+ */
+function liveValues(value: AnyValue): {
+  style: Record<string, AnyValue>
+  live?: LiveStyle
+} {
+  if (value == null || value === false) return { style: {} }
+  if (isLiveStyle(value)) return { style: value.get(), live: value }
+  return { style: flattenHostStyle(value) }
+}
+
 export function addWith(
   obj: Record<string, AnyValue>,
 ): Record<string, AnyValue> {
@@ -34,6 +49,7 @@ export function addWith(
 
     for (const key in props) {
       if (props[key] == null) continue
+      if (key === '$dynamic') continue
       if (key[0] === '$')
         throw new Error(
           `[toned] with() takes host props, and "${key}" is a stylesheet key. Pass "style" for an inline value, or declare it in the stylesheet.`,
@@ -62,6 +78,19 @@ export function addWith(
       }
     }
 
+    const values = liveValues(props['$dynamic'])
+    const live = values.live
+    if (Object.keys(values.style).length)
+      merged['style'] = {
+        ...flattenHostStyle(obj['style']),
+        ...values.style,
+        ...flattenHostStyle(props['style']),
+      }
+    const callerStyle = {
+      ...values.style,
+      ...flattenHostStyle(props['style']),
+    }
+
     const tonedRef = obj['ref']
     const userRef = props['ref']
     let detach: (() => void) | undefined
@@ -69,17 +98,20 @@ export function addWith(
       detach?.()
       detach = undefined
       if (!node) return
+      const { $dynamic: _dynamic, ...hostProps } = props
       const tonedCleanup = tonedRef?.(node, {
-        ...props,
+        ...hostProps,
         ...caller,
         className: [props['className'], caller.className]
           .filter(Boolean)
           .join(' '),
         style: {
-          ...flattenHostStyle(props['style']),
+          ...callerStyle,
           ...flattenHostStyle(caller.style),
         },
       })
+      // After the part's own owner, so live values win over its state writes.
+      const liveDetach = live?.attach(node)
       const userCleanup =
         typeof userRef === 'function' ? userRef(node) : undefined
       if (userRef && typeof userRef !== 'function') userRef.current = node
@@ -87,6 +119,7 @@ export function addWith(
       detach = () => {
         if (!attached) return
         attached = false
+        liveDetach?.()
         if (typeof tonedCleanup === 'function') tonedCleanup()
         else tonedRef?.(null)
         if (typeof userCleanup === 'function') userCleanup()

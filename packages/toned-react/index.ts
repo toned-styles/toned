@@ -9,9 +9,14 @@ export {
 
 import {
   type Config,
+  type ElementType,
+  type NativeInlineStyle,
+  type PortableInlineStyle,
   SYMBOL_INIT,
   type TokenStyleDeclaration,
+  type WebInlineStyle,
 } from '@toned/core'
+import type { LiveStyle } from '@toned/core/stylesheet'
 import {
   type ComponentPropsWithRef,
   type ElementType as HostElement,
@@ -274,10 +279,26 @@ export function useStyles<T extends StylesheetLike>(
  */
 type BoundCallable = {
   <const As extends HostElement>(
-    props: { as: As } & Omit<ComponentPropsWithRef<As>, 'as'>,
+    props: { as: As } & Omit<ComponentPropsWithRef<As>, 'as'> & PartStyleProp,
   ): ReactElement
-  (props?: { as?: never } & Record<string, unknown>): ReactElement
+  (
+    props?: { as?: never } & PartStyleProp & Record<string, unknown>,
+  ): ReactElement
 }
+
+/**
+ * A part's run-time values: `$dynamic={{ left }}` declares them with this
+ * render; `$dynamic={live}` (from `useLiveStyle`) patches the host on each
+ * `live.set` without one. Either sits above the part's stylesheet and below a
+ * caller's `style`.
+ */
+export type PartStyleInput =
+  | PortableInlineStyle
+  | WebInlineStyle
+  | NativeInlineStyle<ElementType | undefined>
+  // oxlint-disable-next-line typescript/no-explicit-any -- a live style of any value shape; its own set() is typed where it is created
+  | LiveStyle<any>
+type PartStyleProp = { $dynamic?: PartStyleInput | false | null }
 
 /**
  * A bound stylesheet: each declared element becomes a component that renders the
@@ -351,6 +372,7 @@ export const bind = _bind as <T extends StylesheetLike>(
  */
 export const BuiltParts = builtParts(useStyles as never)
 
+export { type LiveStyle, type LiveStyleValues, useLiveStyle } from './live.ts'
 export { ContainerSizesContext } from './containers.tsx'
 export { WithinContext } from './within.tsx'
 export { registerRenderer, type ServerRenderer } from './server-registry.ts'

@@ -31,7 +31,7 @@ const { createRoot } =
   await import('../packages/toned-react/node_modules/react-dom/client.js')
 const { renderToString } =
   await import('../packages/toned-react/node_modules/react-dom/server.js')
-const { TonedProvider, createElements } = await moduleAt(
+const { TonedProvider, createElements, useLiveStyle } = await moduleAt(
   'packages/toned-react/index.ts',
 )
 const web = (await moduleAt('packages/toned-react/react-web.ts')).default
@@ -179,6 +179,90 @@ for (const count of [42, 250]) {
       ]),
     ),
     ...facts,
+  }
+}
+
+// A per-frame value (a scroll-linked opacity, say) on 42 parts: re-rendering
+// React with a new `$dynamic` each frame against one live style's `set`, which
+// patches the attached hosts without a render. Only the current sources have
+// live styles.
+if (useLiveStyle) {
+  const frames = 120,
+    count = 42
+  const rendered: number[] = [],
+    live: number[] = []
+  const box: { handle?: any } = {}
+  const Live = () => {
+    const handle = useLiveStyle({ opacity: 1 })
+    React.useEffect(() => {
+      box.handle = handle
+    })
+    return React.createElement(
+      'main',
+      null,
+      ...Array.from({ length: count }, (_, index) =>
+        React.createElement(
+          Family,
+          { key: index },
+          React.createElement(Family.Root, {
+            'data-live': index,
+            $dynamic: handle,
+          }),
+        ),
+      ),
+    )
+  }
+  const Values = ({ opacity }: { opacity: number }) =>
+    React.createElement(
+      'main',
+      null,
+      ...Array.from({ length: count }, (_, index) =>
+        React.createElement(
+          Family,
+          { key: index },
+          React.createElement(Family.Root, {
+            'data-live': index,
+            $dynamic: { opacity },
+          }),
+        ),
+      ),
+    )
+  for (let round = 0; round < 5; round++) {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await React.act(async () =>
+      root.render(tree(React.createElement(Values, { opacity: 1 }))),
+    )
+    let started = performance.now()
+    for (let frame = 1; frame <= frames; frame++)
+      await React.act(async () =>
+        root.render(
+          tree(React.createElement(Values, { opacity: frame / frames })),
+        ),
+      )
+    if (round) rendered.push(((performance.now() - started) * 1000) / frames)
+    assert.equal(
+      (container.querySelector('[data-live="7"]') as HTMLElement).style.opacity,
+      '1',
+    )
+    await React.act(async () => root.render(tree(React.createElement(Live))))
+    const before = hostProps
+    started = performance.now()
+    for (let frame = 1; frame <= frames; frame++)
+      box.handle.set({ opacity: frame / frames / 2 })
+    if (round) live.push(((performance.now() - started) * 1000) / frames)
+    assert.equal(hostProps, before, 'a live style updates outside React')
+    assert.equal(
+      (container.querySelector('[data-live="7"]') as HTMLElement).style.opacity,
+      '0.5',
+    )
+    await React.act(async () => root.unmount())
+    container.remove()
+  }
+  output['frame_value_42_parts'] = {
+    rerender_us: median(rendered),
+    live_set_us: median(live),
   }
 }
 

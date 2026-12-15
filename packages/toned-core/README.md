@@ -1433,6 +1433,16 @@ motion, entry and retained-host exit. See the [motion contract](motion/README.md
 for the finite property vocabulary, lifecycle rules and native JS-thread boundary.
 React's committed ref adapter is `useMotion` from `@toned/react/motion`.
 
+### Live styles
+
+`createLiveStyle(values)` from `@toned/core/stylesheet` returns a handle whose
+`set(partial)` writes inline values to every host attached with
+`attach(host)`. It is one more owner in the host ownership registry, so it uses
+the same differential writer as state, media and motion on web and native hosts,
+wins over owners attached before it, and releases only its own properties when a
+host detaches. An unchanged `set` writes nothing. React binds it through the
+part prop `$dynamic` and `useLiveStyle` from `@toned/react`.
+
 ## Nearest token (`@toned/core/nearest`)
 
 `nearest(palette, kind, raw)` names the token closest to a raw CSS value, with its distance. Tools

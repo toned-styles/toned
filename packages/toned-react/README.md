@@ -251,6 +251,35 @@ operations using the committed render's tokens. Derived override plans use a
 bounded 64-entry LRU per source sheet; alternating sibling provider sequences
 reuse their plans rather than replacing one global cache slot.
 
+## Values known at run time
+
+A part takes `$dynamic` for a value the stylesheet cannot declare: a measured
+width, a data colour, a safe-area inset. It is typed against the host's inline
+style and sits above the part's stylesheet and below a caller's `style`:
+
+```tsx
+<Bar.Fill $dynamic={{ width: `${percent}%`, backgroundColor: series.colour }} />
+```
+
+A value that changes every frame (scroll, a drag, a pointer) takes a live
+style instead. `useLiveStyle` returns a stable handle; `set` patches every
+attached host through the same differential writer as state and media, with no
+React render. A live style wins over the part's state and media writes, and a
+later render keeps its current value:
+
+```tsx
+const fade = useLiveStyle({ opacity: 0 })
+useEffect(() => progress.follow((p) => fade.set({ opacity: p })), [progress])
+return <Header.Title $dynamic={fade} />
+```
+
+One handle can drive several parts. Each host detaches when it unmounts. An
+unchanged `set` writes nothing. Prefer variants for discrete states; use
+`$dynamic` for open-ended values and a live style only for values that change
+faster than React should render. Native hosts are patched from the JavaScript
+thread; a Reanimated worklet style that runs on the UI thread stays a
+Reanimated style.
+
 ## Render and commit
 
 `useStyles` creates a private candidate. A layout effect commits it after React's
