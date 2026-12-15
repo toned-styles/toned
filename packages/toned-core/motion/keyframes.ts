@@ -40,6 +40,10 @@ const error = (message: string): never => {
 
 export type AnimationController = {
   dispose(): void
+  /** Holds the current frame, as `animation-play-state: paused` does. */
+  pause(): void
+  /** Plays on from the held frame. */
+  resume(): void
   /** Whether a frame is scheduled: false at rest and under reduced motion. */
   readonly running: boolean
 }
@@ -190,6 +194,8 @@ export function attachAnimation(
   let frame: unknown
   let scheduled = false
   let disposed = false
+  /** The clock time the player was paused at, while it is paused. */
+  let pausedAt: number | undefined
 
   /** Each property's points across one iteration, ends filled from the committed style. */
   const points = (): Map<MotionProperty, Point[]> =>
@@ -314,8 +320,9 @@ export function attachAnimation(
   const still = () => reduced && animation.reducedMotion !== 'keep'
   const play = () => {
     started = finite(clock.now(), 'frame clock')
+    if (pausedAt !== undefined) pausedAt = started
     paint(started)
-    request()
+    if (pausedAt === undefined) request()
   }
 
   const detach = interceptHostOutput(host, (initial, writer) => {
@@ -328,7 +335,7 @@ export function attachAnimation(
         if (disposed) return
         commit(next)
         if (still()) settle()
-        else paint(clock.now())
+        else paint(pausedAt ?? clock.now())
       },
       cancel,
       dispose() {
@@ -344,8 +351,22 @@ export function attachAnimation(
     if (still()) settle()
     else if (!scheduled) play()
   })
+  if (animation.paused) pause()
+  function pause() {
+    if (disposed || pausedAt !== undefined) return
+    pausedAt = finite(clock.now(), 'frame clock')
+    cancel()
+  }
   return {
     dispose: detach,
+    pause,
+    resume() {
+      if (disposed || pausedAt === undefined) return
+      started += finite(clock.now(), 'frame clock') - pausedAt
+      pausedAt = undefined
+      if (still()) return
+      if (clock.now() - started - delay < total) request()
+    },
     get running() {
       return scheduled
     },

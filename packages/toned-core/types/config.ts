@@ -4,6 +4,8 @@
  * @module types/config
  */
 import type { OutputBackend, ResolvedProps } from '../backends/index.ts'
+import type { MotionClock } from '../motion/clock.ts'
+import type { ReducedMotionSource } from '../motion/index.ts'
 import type { NativeHostAdapter } from '../stylesheet/native-host.ts'
 import type { ElementType, Tokens } from './tokens.ts'
 
@@ -25,6 +27,16 @@ export interface HostConditions {
 export type Config = Readonly<{
   /** Native host writes require an explicitly integrated renderer adapter. */
   nativeHost?: NativeHostAdapter
+
+  /**
+   * Where a native part's system animation plays: the frame clock shared with
+   * the tree's other motion, and the reduced-motion preference (a boolean, or
+   * a source the binding follows). Defaults: the frame clock, motion welcome.
+   */
+  motion?: {
+    clock?: MotionClock
+    reducedMotion?: boolean | ReducedMotionSource
+  }
 
   /** Explicit output adapter; host platform must agree. */
   backend?: OutputBackend

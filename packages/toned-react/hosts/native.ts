@@ -1,9 +1,11 @@
 import type { HostConditions } from '@toned/core'
+import { animationOf } from '@toned/core/motion'
 import { type Base, registerNativeHost } from '@toned/core/stylesheet'
 
 import { attachPart } from '../attach-part.ts'
 import { addWith, supportsRefCleanup } from '../host-props.ts'
 import type { ReactHost } from '../runtime-config.ts'
+import { playPartAnimation, takeTiming } from './native-animation.ts'
 
 // oxlint-disable-next-line typescript/no-explicit-any -- host elements, events and caller props are platform-specific at this adapter boundary.
 type AnyValue = any
@@ -24,16 +26,29 @@ function getProps(this: Base, elementKey: string, conditions?: HostConditions) {
         '[toned/native] Configure nativeHost with a declared renderer adapter; setNativeProps alone does not establish support.',
       )
     const unregister = registerNativeHost(current, adapter)
+    // A caller's per-instance animation timing retimes the player; the host
+    // never receives the CSS fields.
+    const callerStyle = caller?.style ? { ...caller.style } : undefined
+    const timing = takeTiming(callerStyle)
+    const hostCaller = callerStyle ? { ...caller, style: callerStyle } : caller
     try {
       const release = attachPart(
         this,
         elementKey,
         current,
         result,
-        caller,
+        hostCaller,
         conditions,
       )
+      let stop: () => void
+      try {
+        stop = playPartAnimation(current, animation, timing, this.config.motion)
+      } catch (error) {
+        release()
+        throw error
+      }
       detach = () => {
+        stop()
         release()
         // Base completes ownership release in its queued detach reconciliation.
         queueMicrotask(unregister)
@@ -46,6 +61,7 @@ function getProps(this: Base, elementKey: string, conditions?: HostConditions) {
   }
 
   let result: Record<string, AnyValue>
+  let animation: ReturnType<typeof animationOf>
 
   // Bridge parameters surface as PROPS here — native has no pseudo-elements,
   // so `--toned-b-placeholder-color` becomes placeholderTextColor et al.
@@ -64,9 +80,11 @@ function getProps(this: Base, elementKey: string, conditions?: HostConditions) {
   }
 
   if (this.matcher.interactions[elementKey]) {
+    const resting = this.getRestingStyle(elementKey, conditions?.readSizes())
+    animation = animationOf(resting)
     result = {
       ref,
-      ...this.getRestingStyle(elementKey, conditions?.readSizes()),
+      ...resting,
       ...Object.fromEntries(
         [
           ['onPressIn', ':active', true],
@@ -100,11 +118,9 @@ function getProps(this: Base, elementKey: string, conditions?: HostConditions) {
       ),
     }
   } else {
-    result = {
-      ref,
-
-      ...this.getCurrentStyle(elementKey, conditions?.readSizes()),
-    }
+    const current = this.getCurrentStyle(elementKey, conditions?.readSizes())
+    animation = animationOf(current)
+    result = { ref, ...current }
   }
 
   surfaceBridgeProps(result)
@@ -119,7 +135,7 @@ function getProps(this: Base, elementKey: string, conditions?: HostConditions) {
     delete (style as Record<string, unknown>)['containerName']
   }
 
-  addWith(result)
+  addWith(result, { platform: 'native' })
 
   return result
 }

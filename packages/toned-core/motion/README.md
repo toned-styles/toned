@@ -218,6 +218,22 @@ targets native, any other keyframe property is a type error, and the player
 diagnoses one at attach. The same keyframes compile to the CSS individual
 transforms on the web.
 
+Keyframes only the web can play (a 3D `transform`, a `clip-path`) take a
+native fallback in the definition: `native: { keyframes }`, in the native
+vocabulary, with the animation's own timing and reduced-motion mode. Native
+plays and rests on the fallback; the web never reads it. In a system that
+targets native the fallback is type-checked instead of the web keyframes, and
+`defineAnimations` refuses a fallback property native cannot animate.
+
+```ts
+roll: {
+  keyframes: { from: { opacity: 0, transform: 'perspective(400px) rotateX(-70deg)' } },
+  native: { keyframes: { from: { opacity: 0, translateY: 6 } } },
+  duration: 420,
+  reducedMotion: 'end',
+}
+```
+
 Under reduced motion a resting mode (`'none'`, `'end'`, `{ at }`) writes its
 static frame and schedules nothing; `'keep'` keeps playing. Turning the
 preference off starts the animation again. A renderer that knows the preference
@@ -227,5 +243,24 @@ resting part to its frame and leaves only `'keep'` parts to play.
 
 The player runs on the JS thread through the host adapter's `patch`, like
 transitions; it does not claim UI-thread animation. A host has one motion
-controller: an animation or a transition. Attaching the player is the host's or
-binding's job (`@toned/react` does not attach it automatically yet).
+controller: an animation or a transition, so a part that plays a system
+animation cannot also take `useMotion`. `pause()` and `resume()` hold and
+release the current frame; `animationPlayState: 'paused'` (in `$style`) pauses
+the player the binding attaches.
+
+`@toned/react` attaches the player itself: a native part whose resolved style
+names a system animation plays it once the host commits, on the config's
+`motion: { clock, reducedMotion }` (the frame clock and motion welcome by
+default). A re-render that keeps the animation and its timing keeps it playing;
+a change starts the new one, and unmounting disposes it after the commit.
+
+A part's `$dynamic` may set `animationDelay` and `animationDuration` for one
+instance, as a number of milliseconds or a CSS time, which is how a list
+staggers its entrances:
+
+```tsx
+<S.Row $dynamic={{ animationDelay: 60 + Math.min(i, 6) * 70 }} />
+```
+
+On the web the number is written as CSS time (`'130ms'`); on native it retimes
+that instance's player and the host never receives the field.

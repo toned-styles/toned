@@ -1,0 +1,144 @@
+/**
+ * Plays a native part's system animation. The part's resolved style names
+ * the animation (`animationOf`); the binding hands it to the keyframe player
+ * once the host is attached, on the config's clock and reduced-motion
+ * preference.
+ *
+ * Frames run on the JS thread through Toned's host writer, as transitions
+ * do: one writer owns each host, so caller values still win and a re-render
+ * never fights the player. A worklet library would need its own animated
+ * host and could not see Toned's committed style.
+ *
+ * A ref re-runs on each render, so a host's player is kept across a ref
+ * handoff that leaves the animation and its timing alone; a change of either
+ * starts the new one, and the final detachment disposes it after the commit.
+ */
+import {
+  type AnimationController,
+  attachAnimation,
+  type MotionClock,
+  type NativeAnimation,
+  type ReducedMotionSource,
+} from '@toned/core/motion'
+
+export type MotionConfig = {
+  clock?: MotionClock
+  reducedMotion?: boolean | ReducedMotionSource
+}
+
+/** The CSS timing fields a part's `$dynamic` may set for one instance. */
+export const TIMING_FIELDS = ['animationDelay', 'animationDuration'] as const
+
+type Playing = {
+  key: string
+  controller: AnimationController
+  generation: number
+}
+
+const players = new WeakMap<object, Playing>()
+
+/** `'400ms'`, `'1.5s'` or a number of milliseconds. */
+function milliseconds(value: unknown, field: string): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  const match = /^(-?\d*\.?\d+)(ms|s)$/.exec(String(value).trim())
+  if (!match)
+    throw new Error(
+      `[toned/native] ${field} ${JSON.stringify(value)} is not a time; pass milliseconds or a CSS time`,
+    )
+  return Number(match[1]) * (match[2] === 's' ? 1000 : 1)
+}
+
+/** Removes the timing fields from a caller style and returns them. */
+export function takeTiming(
+  style: Record<string, unknown> | undefined,
+): Partial<Record<(typeof TIMING_FIELDS)[number], unknown>> {
+  const timing: Partial<Record<(typeof TIMING_FIELDS)[number], unknown>> = {}
+  if (!style) return timing
+  for (const field of TIMING_FIELDS) {
+    if (!(field in style)) continue
+    if (style[field] != null) timing[field] = style[field]
+    delete style[field]
+  }
+  return timing
+}
+
+/** The animation with one instance's timing applied. */
+function retimed(
+  animation: NativeAnimation,
+  timing: ReturnType<typeof takeTiming>,
+): NativeAnimation {
+  if (timing.animationDelay == null && timing.animationDuration == null)
+    return animation
+  return {
+    ...animation,
+    ...(timing.animationDelay != null
+      ? { delay: milliseconds(timing.animationDelay, 'animationDelay') }
+      : {}),
+    ...(timing.animationDuration != null
+      ? {
+          duration: milliseconds(timing.animationDuration, 'animationDuration'),
+        }
+      : {}),
+  }
+}
+
+const keyOf = (animation: NativeAnimation) =>
+  [
+    animation.name,
+    animation.duration,
+    animation.delay,
+    animation.easing,
+    animation.iterations,
+    animation.direction,
+    animation.fillMode,
+    animation.reducedMotion,
+  ].join('|')
+
+/**
+ * Plays `animation` on `host`, or stops what it played when the part no
+ * longer names one. Returns the detachment, which disposes the player after
+ * the commit unless the same host takes it back first.
+ */
+export function playPartAnimation(
+  host: object,
+  animation: NativeAnimation | undefined,
+  timing: ReturnType<typeof takeTiming>,
+  motion: MotionConfig | undefined,
+): () => void {
+  const current = players.get(host)
+  if (!animation) {
+    if (current) {
+      players.delete(host)
+      current.controller.dispose()
+    }
+    return () => {}
+  }
+  const next = retimed(animation, timing)
+  const key = keyOf(next)
+  let playing = current
+  if (!playing || playing.key !== key) {
+    current?.controller.dispose()
+    playing = {
+      key,
+      generation: 0,
+      controller: attachAnimation(host, next, {
+        ...(motion?.clock ? { clock: motion.clock } : {}),
+        ...(motion?.reducedMotion !== undefined
+          ? { reducedMotion: motion.reducedMotion }
+          : {}),
+      }),
+    }
+    players.set(host, playing)
+  }
+  if (next.paused) playing.controller.pause()
+  else playing.controller.resume()
+  const ticket = ++playing.generation
+  const owned = playing
+  return () => {
+    queueMicrotask(() => {
+      if (players.get(host) !== owned || owned.generation !== ticket) return
+      players.delete(host)
+      owned.controller.dispose()
+    })
+  }
+}

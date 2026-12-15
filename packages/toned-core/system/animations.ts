@@ -1,4 +1,5 @@
 import { isTransform, writeStyle } from '../motion/channels.ts'
+import { supportsMotionProperty } from '../motion/properties.ts'
 /**
  * System animations: validation, the static frame each reduced-motion mode
  * rests on, and the CSS the build emits for them.
@@ -234,7 +235,26 @@ export function validateAnimations(
         `animation '${name}' has a range but no timeline; give it timeline: 'scroll(root)' or 'view()'`,
       )
     reducedMotionFrame(definition!, definition!.reducedMotion, name)
+    if (definition!.native !== undefined) {
+      const native = nativeDefinition(definition!)
+      for (const frame of Object.values(native.keyframes))
+        for (const property of Object.keys(frame))
+          if (!supportsMotionProperty(property))
+            fail(
+              `animation '${name}' native keyframes animate ${property}, which native cannot animate; native animates opacity, lengths, colours and translateX/translateY/rotate/scale`,
+            )
+      reducedMotionFrame(native, native.reducedMotion, name)
+    }
   }
+}
+
+/** The animation as native plays it: its `native` keyframes when declared. */
+export function nativeDefinition(
+  definition: AnimationDefinition,
+): AnimationDefinition {
+  return definition.native
+    ? { ...definition, keyframes: definition.native.keyframes }
+    : definition
 }
 
 /** The keys a system gave its animation tokens, and its animations. */
@@ -529,6 +549,8 @@ export type NativeAnimation = {
   readonly fillMode: NonNullable<AnimationDefinition['fillMode']>
   /** The mode in force: the animation's own, or the part's override. */
   readonly reducedMotion: ReducedMotion
+  /** `animationPlayState: 'paused'`: the player holds its current frame. */
+  readonly paused?: boolean
 }
 
 /** The CSS fields the animation tokens write, which native never receives. */
@@ -611,11 +633,12 @@ export function lowerNativeAnimation(
   if (written === 'none') return { style: rest }
   const override = OVERRIDE.exec(written)
   const name = override ? override[2]! : NAME.exec(written)?.[1]
-  const definition = name === undefined ? undefined : animations?.[name]
-  if (!name || !definition || !isAnimationDefinition(definition))
+  const input = name === undefined ? undefined : animations?.[name]
+  if (!name || !input || !isAnimationDefinition(input))
     return fail(
       `native plays system animations only; animationName ${JSON.stringify(written)} names none of this system's animations`,
     )
+  const definition = nativeDefinition(input)
   // Native has no scroll timelines: the part rests still, as a browser
   // without them shows it (the keyframes are gated under @supports there).
   if (definition.timeline !== undefined) return { style: rest }
@@ -648,6 +671,7 @@ export function lowerNativeAnimation(
       definition.fillMode ??
       'none') as NativeAnimation['fillMode'],
     reducedMotion: mode,
+    paused: String(style['animationPlayState'] ?? '').trim() === 'paused',
   })
   if (reducedMotion && mode !== 'keep')
     return {

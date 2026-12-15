@@ -146,6 +146,10 @@ export interface PortableInlineStyle {
   // React Native's operations and shadow layers (backends/native-css.ts), px lengths only.
   transform?: string
   boxShadow?: string
+
+  // Motion: a part's system animation holds its frame while paused, as CSS
+  // animation-play-state does; the native player reads it the same way.
+  animationPlayState?: 'running' | 'paused'
 }
 
 /** Portable resolver outputs: fields and value domains are explicit, including

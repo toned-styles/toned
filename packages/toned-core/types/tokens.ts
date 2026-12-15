@@ -261,6 +261,12 @@ export type AnimationDefinition<K = AnimationKeyframes> = {
   range?: string
   /** What reduced motion does with it; required. See {@link ReducedMotion}. */
   reducedMotion: ReducedMotion<NoInfer<K>>
+  /**
+   * What native plays instead, for keyframes only the web can play (a 3D
+   * transform, a clip-path): keyframes in the native motion vocabulary,
+   * with the same timing and reduced-motion mode. The web never reads it.
+   */
+  native?: { keyframes: AnimationKeyframes }
 }
 
 /**
@@ -298,19 +304,25 @@ export type NativeKeyframeError<P extends string> =
  * every other keyframe property is a type error naming it.
  */
 export type NativeAnimations<A> = {
-  [N in keyof A]: A[N] extends { keyframes: infer K }
-    ? Omit<A[N], 'keyframes'> & {
-        keyframes: {
-          [O in keyof K]: {
-            // Written out rather than through NativeKeyframeError, so the
-            // compiler prints the message instead of the alias name.
-            [P in keyof K[O]]: P extends MotionProperty
-              ? K[O][P]
-              : TonedError<`Toned: keyframe property '${P & string}' cannot animate on native, and this system targets native; animate opacity, a length, a colour or translateX/translateY/rotate/scale, or keep the animation in a web-only system`>
-          }
-        }
-      }
-    : A[N]
+  [N in keyof A]: A[N] extends { native: { keyframes: infer F } }
+    ? Omit<A[N], 'native'> & { native: { keyframes: NativeKeyframes<F> } }
+    : A[N] extends { keyframes: infer K }
+      ? Omit<A[N], 'keyframes'> & { keyframes: NativeKeyframes<K> }
+      : A[N]
+}
+
+/**
+ * Keyframes native plays: each property in the motion vocabulary. An
+ * animation with a `native` fallback is checked there instead.
+ */
+type NativeKeyframes<K> = {
+  [O in keyof K]: {
+    // Written out rather than through NativeKeyframeError, so the
+    // compiler prints the message instead of the alias name.
+    [P in keyof K[O]]: P extends MotionProperty
+      ? K[O][P]
+      : TonedError<`Toned: keyframe property '${P & string}' cannot animate on native, and this system targets native; animate opacity, a length, a colour or translateX/translateY/rotate/scale, declare native: { keyframes } for native to play instead, or keep the animation in a web-only system`>
+  }
 }
 
 /**

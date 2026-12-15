@@ -75,6 +75,7 @@ export type ReactHost = Pick<
   | 'getDirection'
   | 'useStyleOverrideScope'
   | 'matchStyleOverrideScope'
+  | 'motion'
 >
 export type ReactRenderer = Readonly<{
   system: object
@@ -134,6 +135,7 @@ export function TonedProvider({
     getDirection,
     useStyleOverrideScope,
     matchStyleOverrideScope,
+    motion,
   } = host
   useStableScopeHook(useStyleOverrideScope)
   const cache = useMemo(
@@ -151,6 +153,7 @@ export function TonedProvider({
       getDirection,
       useStyleOverrideScope,
       matchStyleOverrideScope,
+      motion,
     ],
   )
   const themeSnapshot = useMemo(
@@ -199,6 +202,7 @@ export function TonedProvider({
               getDirection,
               useStyleOverrideScope,
               matchStyleOverrideScope,
+              ...(motion ? { motion } : {}),
               getTokens: () => current.tokens,
               compilePart: current.compilePart,
               backend: current.backend,
