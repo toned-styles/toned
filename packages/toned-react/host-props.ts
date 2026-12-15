@@ -33,8 +33,38 @@ function liveValues(value: AnyValue): {
   return { style: flattenHostStyle(value) }
 }
 
+/** CSS animation timing a part's `$dynamic` may set per instance. */
+const TIMING_FIELDS = ['animationDelay', 'animationDuration'] as const
+
+/**
+ * A number of milliseconds is CSS time: React would write `210px`. Native
+ * hosts take the timing in their ref, which retimes the part's player, and
+ * never as a host style.
+ */
+function timedValues(
+  style: Record<string, AnyValue>,
+): Record<string, AnyValue> {
+  if (!TIMING_FIELDS.some((field) => typeof style[field] === 'number'))
+    return style
+  const out = { ...style }
+  for (const field of TIMING_FIELDS)
+    if (typeof out[field] === 'number') out[field] = `${out[field]}ms`
+  return out
+}
+
+function withoutTiming(style: AnyValue): AnyValue {
+  if (!style || typeof style !== 'object' || Array.isArray(style)) return style
+  if (!TIMING_FIELDS.some((field) => field in style)) return style
+  const out = { ...style }
+  for (const field of TIMING_FIELDS) delete out[field]
+  return out
+}
+
+export type HostPropsOptions = { platform?: 'web' | 'native' }
+
 export function addWith(
   obj: Record<string, AnyValue>,
+  options: HostPropsOptions = {},
 ): Record<string, AnyValue> {
   const withProps = (
     props: Record<string, AnyValue> | false | null | undefined,
@@ -78,7 +108,8 @@ export function addWith(
       }
     }
 
-    const values = liveValues(props['$dynamic'])
+    const dynamic = liveValues(props['$dynamic'])
+    const values = { ...dynamic, style: timedValues(dynamic.style) }
     const live = values.live
     if (Object.keys(values.style).length)
       merged['style'] = {
@@ -94,6 +125,8 @@ export function addWith(
     // Reanimated useAnimatedStyle): only the library may read it, so it is
     // handed to the host as the last entry of a style array, never spread, and
     // Toned's writer never sees it.
+    if (options.platform === 'native')
+      merged['style'] = withoutTiming(merged['style'])
     if (props['$animated'])
       merged['style'] = [merged['style'] ?? {}, props['$animated']]
 
@@ -134,7 +167,7 @@ export function addWith(
       }
       return supportsRefCleanup ? detach : undefined
     }
-    return addWith(merged)
+    return addWith(merged, options)
   }
   for (const name of ['with', 'withProps'])
     Object.defineProperty(obj, name, {

@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from 'vitest'
 
+import { buildStyles } from '../build/index.ts'
 import { createNativeRenderer } from '../server/index.ts'
 import { recordHostCommit, setStyles } from '../stylesheet/applyStyles.ts'
 import {
@@ -283,5 +284,87 @@ describe('a scroll timeline on native', () => {
     expect(Ranged.style ?? {}).toEqual({})
     expect(animationOf(Root)).toBeUndefined()
     expect(animationOf(Ranged)).toBeUndefined()
+  })
+})
+
+describe('a native fallback for keyframes native cannot play', () => {
+  // A 3D roll and a clip-path wipe are web CSS; native plays the declared
+  // fallback instead, in the portable vocabulary.
+  const fallback = defineAnimations({
+    roll: {
+      keyframes: {
+        from: { opacity: 0, transform: 'perspective(400px) rotateX(-70deg)' },
+        to: { opacity: 1, transform: 'none' },
+      },
+      native: {
+        keyframes: {
+          from: { opacity: 0, translateY: 6 },
+          to: { opacity: 1, translateY: 0 },
+        },
+      },
+      duration: 100,
+      easing: 'linear',
+      reducedMotion: 'end',
+    },
+    wipe: {
+      keyframes: { from: { clipPath: 'inset(0 100% 0 0)' } },
+      native: { keyframes: { from: { opacity: 0 } } },
+      duration: 100,
+      easing: 'linear',
+      reducedMotion: 'none',
+    },
+  })
+  const system = defineSystem({
+    id: 'anim-native-fallback',
+    targets: ['web', 'native'],
+    tokens: { ...fallback.tokens },
+    conditions: { animations: fallback.animations },
+  })
+  const parts = system.stylesheet({
+    Roll: { animation: 'roll' },
+    Wipe: { animation: 'wipe' },
+  })
+
+  test('native plays the fallback keyframes', () => {
+    const props = createNativeRenderer(system, { tokens: {} }).resolve(parts)
+    expect(animationOf(props.Roll)?.keyframes).toEqual({
+      from: { opacity: 0, translateY: 6 },
+      to: { opacity: 1, translateY: 0 },
+    })
+    const f = nativeHost({})
+    const clock = createTestClock()
+    attachAnimation(f.host, animationOf(props.Wipe)!, { clock })
+    expect(f.style['opacity']).toBe(0)
+    expect(f.style).not.toHaveProperty('clipPath')
+  })
+
+  test('under reduced motion native rests on the fallback frame', () => {
+    const still = createNativeRenderer(system, {
+      tokens: {},
+      reducedMotion: true,
+    }).resolve(parts)
+    expect(still.Roll.style).toEqual({
+      opacity: 1,
+      transform: [{ translateY: 0 }],
+    })
+  })
+
+  test('the web emits the authored keyframes, not the fallback', () => {
+    const { css } = buildStyles(system)
+    expect(css).toContain('rotateX(-70deg)')
+    expect(css).toContain('clip-path')
+    expect(css).not.toMatch(/translate[:(]\s*0?\s*6px|translate: 0 6px/)
+  })
+
+  test('a fallback must stay in the native vocabulary', () => {
+    expect(() =>
+      defineAnimations({
+        bad: {
+          keyframes: { from: { opacity: 0 } },
+          native: { keyframes: { from: { clipPath: 'inset(0)' } } },
+          reducedMotion: 'none',
+        },
+      }),
+    ).toThrow(/clipPath/)
   })
 })

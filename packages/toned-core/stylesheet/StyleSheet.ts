@@ -17,6 +17,7 @@ import {
 import {
   animationTokens,
   lowerNativeAnimation,
+  animationOf,
   recordAnimation,
 } from '../system/animations.ts'
 import { getConfig } from '../system/config.ts'
@@ -1291,7 +1292,7 @@ export class Base {
     // Public imperative callers may ask for arbitrary names. Keep the strong
     // part index bounded to this plan; declaration keys below remain weak.
     if (part !== undefined && !this.matcher.elementSet.has(part))
-      return immutableSnapshot(this.resolveTokens(declaration, part, facts))
+      return snapshotOutput(this.resolveTokens(declaration, part, facts))
     // Entries are frozen outputs keyed by immutable matcher declarations;
     // sharing them does not publish candidate facts or host ownership.
     this.tokenOutputs ??=
@@ -1303,9 +1304,7 @@ export class Base {
       this.tokenOutputs.set(declaration, outputs)
     }
     if (outputs.has(part)) return outputs.get(part)
-    const output = immutableSnapshot(
-      this.resolveTokens(declaration, part, facts),
-    )
+    const output = snapshotOutput(this.resolveTokens(declaration, part, facts))
     outputs.set(part, output)
     return output
   }
@@ -1760,4 +1759,15 @@ export class Base {
       },
     }
   }
+}
+
+/**
+ * A frozen copy of a resolved output. The animation a native output plays is
+ * kept beside the output rather than in it, so the copy carries it over.
+ */
+function snapshotOutput(output: AnyValue): AnyValue {
+  const animation =
+    output && typeof output === 'object' ? animationOf(output) : undefined
+  const snapshot = immutableSnapshot(output)
+  return animation ? recordAnimation(snapshot, animation) : snapshot
 }

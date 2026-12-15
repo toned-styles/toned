@@ -191,6 +191,36 @@ defineSystem({
   conditions: { animations: webOnly.animations },
 })
 
+// A web-only keyframe is fine when native has its own fallback keyframes,
+// and the fallback is checked against the native vocabulary.
+const withFallback = defineAnimations({
+  roll: {
+    keyframes: { from: { transform: 'perspective(400px) rotateX(-70deg)' } },
+    native: { keyframes: { from: { opacity: 0, translateY: 6 } } },
+    reducedMotion: 'none',
+  },
+})
+defineSystem({
+  id: 'animation-native-fallback',
+  targets: ['web', 'native'],
+  tokens: { ...withFallback.tokens },
+  conditions: { animations: withFallback.animations },
+})
+const badFallback = defineAnimations({
+  wipe: {
+    keyframes: { from: { opacity: 0 } },
+    native: { keyframes: { from: { clipPath: 'inset(0 100% 0 0)' } } },
+    reducedMotion: 'none',
+  },
+})
+defineSystem({
+  id: 'animation-native-fallback-bad',
+  targets: ['web', 'native'],
+  tokens: { ...badFallback.tokens },
+  // @ts-expect-error — clipPath cannot animate on native, even in a fallback
+  conditions: { animations: badFallback.animations },
+})
+
 // The native refusal names the property.
 const nativeMessage: NativeKeyframeError<'boxShadow'> =
   undefined as unknown as TonedError<"Toned: keyframe property 'boxShadow' cannot animate on native, and this system targets native; animate opacity, a length, a colour or translateX/translateY/rotate/scale, or keep the animation in a web-only system">
