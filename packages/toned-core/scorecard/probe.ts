@@ -4,11 +4,10 @@
  * piece of code throws or warns.
  */
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, parse, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const coreRoot = fileURLToPath(new URL('../', import.meta.url))
@@ -22,19 +21,38 @@ function tscBinary(): string {
 }
 
 /**
+ * A directory for one probe's scratch files, outside the package: a test must
+ * not write into the source tree, which may be read-only or fenced, and a probe
+ * killed midway would leave its files there. Resolved, because `tsc` reports
+ * a file by its real path.
+ */
+export const scratchDirectory = (prefix: string): string =>
+  realpathSync(mkdtempSync(join(tmpdir(), prefix)))
+
+/**
  * Every TypeScript diagnostic per case file, from one `tsc` run with
- * toned-core's own compiler options. The temporary project sits in the
- * package root so `${configDir}` paths resolve exactly as in the real build.
+ * toned-core's own compiler options. The temporary project lives in a scratch
+ * directory and extends the package's tsconfig. Of the options the package
+ * resolves against `${configDir}`, `include` is replaced by `files` and
+ * `outDir` is unused with `noEmit`; `rootDir` only checks that every file sits
+ * under it, so it is widened to the filesystem root, where scratch case files
+ * and the package's sources both are.
  */
 export function compileDiagnostics(
   files: readonly string[],
 ): Map<string, string[]> {
-  const project = join(coreRoot, `.tsconfig.scorecard-${randomUUID()}.json`)
+  const directory = scratchDirectory('toned-scorecard-tsc-')
+  const project = join(directory, 'tsconfig.json')
   writeFileSync(
     project,
     JSON.stringify({
-      extends: './tsconfig.json',
-      compilerOptions: { noEmit: true, composite: false, incremental: false },
+      extends: join(coreRoot, 'tsconfig.json'),
+      compilerOptions: {
+        noEmit: true,
+        composite: false,
+        incremental: false,
+        rootDir: parse(coreRoot).root,
+      },
       include: [],
       files,
     }),
@@ -52,7 +70,7 @@ export function compileDiagnostics(
     if (run.error) throw run.error
     output = `${run.stdout}${run.stderr}`
   } finally {
-    rmSync(project, { force: true })
+    rmSync(directory, { recursive: true, force: true })
   }
   const byFile = new Map<string, string[]>(files.map((file) => [file, []]))
   let current: string[] | undefined

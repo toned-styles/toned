@@ -17,6 +17,10 @@
  * therefore survives into the bundle and evaluates false in a browser, where
  * `process` is undefined — meaning dev warnings still print in production.
  * Noisy, never broken, and the reason `warnOnce` takes a thunk.
+ *
+ * The cast types the read without Node's globals, so a consumer that does not
+ * load `@types/node` still typechecks this module.
  */
 export const IS_PRODUCTION =
-  globalThis.process?.env?.['NODE_ENV'] === 'production'
+  (globalThis as { process?: { env?: Record<string, string | undefined> } })
+    .process?.env?.['NODE_ENV'] === 'production'
