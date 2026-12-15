@@ -23,6 +23,7 @@ import {
 import type { AnimationDefinition } from '../types/tokens.ts'
 import {
   type Channels,
+  degrees,
   finite,
   isColor,
   type MotionProperty,
@@ -105,6 +106,9 @@ export function easingFunction(easing: string): (progress: number) => number {
 
 /** One keyframe value as channels. */
 function channelsOf(property: MotionProperty, value: unknown, name: string) {
+  // A rotation is written as a CSS angle; a bare number is degrees.
+  if (property === 'rotate' && typeof value === 'string')
+    return [finite(degrees(value), `${name} ${property}`)]
   if (!isColor(property)) return [finite(Number(value), `${name} ${property}`)]
   const color =
     parseColor(value) ??

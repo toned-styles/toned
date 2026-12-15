@@ -53,6 +53,13 @@ const motion = defineAnimations(
       easing: 'linear',
       reducedMotion: 'none',
     },
+    spin: {
+      keyframes: { from: { rotate: '0deg' }, to: { rotate: '0.5turn' } },
+      duration: 100,
+      easing: 'linear',
+      iterations: 'infinite',
+      reducedMotion: 'none',
+    },
   },
   { durations: { slow: 400 } },
 )
@@ -67,6 +74,7 @@ const sheet = ui.stylesheet({
   Breathe: { animation: 'breathe' },
   Status: { animation: 'status' },
   Tint: { animation: 'tint' },
+  Spin: { animation: 'spin' },
   Kept: { animation: 'rise', reducedMotion: 'keep' },
   Slow: { animation: 'rise', duration: 'slow', delay: 50 },
 })
@@ -208,6 +216,14 @@ describe('the motion player', () => {
     attachAnimation(f.host, animationOf(moving.Tint)!, { clock })
     clock.advance(48)
     expect(f.style['backgroundColor']).toMatch(/^rgba\(\d+, \d+, \d+, 1\)$/)
+  })
+
+  test('a rotation written as a CSS angle turns in degrees', () => {
+    const clock = createTestClock()
+    const f = nativeHost({})
+    attachAnimation(f.host, animationOf(moving.Spin)!, { clock })
+    clock.advance(48)
+    expect(f.style['transform']).toEqual([{ rotate: '86.4deg' }])
   })
 
   test('reduced motion rests on the static frame and stops the clock, except keep', () => {
