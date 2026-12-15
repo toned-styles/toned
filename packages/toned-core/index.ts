@@ -134,6 +134,7 @@ export type {
   NativeInlineStyle,
   PlatformStyle,
   PortableInlineStyle,
+  ShapePaint,
   PortableTokenStyle,
   WebInlineStyle,
 } from './types/style.ts'

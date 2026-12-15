@@ -234,6 +234,12 @@ roll: {
 }
 ```
 
+Keyframes native has no equivalent for (an SVG stroke running round its path)
+declare `native: 'rest'`: native plays nothing and the part shows its own style,
+as a resting reduced-motion mode does; the web plays the keyframes as written.
+A shape part (`$kind: 'shape'`) plays its animation on the web only, since its
+SVG element is styled through props and has no host for the player to write.
+
 Under reduced motion a resting mode (`'none'`, `'end'`, `{ at }`) writes its
 static frame and schedules nothing; `'keep'` keeps playing. Turning the
 preference off starts the animation again. A renderer that knows the preference

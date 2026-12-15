@@ -119,9 +119,13 @@ export type TokenAlphaConfig = {
  * to a host primitive through the config's `resolveElement` (View/Text/Image/
  * Pressable in an RN-vocabulary host; div/span/img/button on the bare web).
  * For token typing, `pressable` is a view that presses: every view token is
- * legal on it without tokens having to name both.
+ * legal on it without tokens having to name both. A `shape` is an SVG shape
+ * (react-native-svg's Path, Circle, Line, Rect, G and their Animated
+ * versions, or an SVG element on the web): it has no default host, so it is
+ * rendered `as` one, takes its paint (`fill`, `stroke`, `strokeWidth`,
+ * `strokeDasharray`…) in `$style`, and is styled through its props.
  */
-export type ElementType = 'view' | 'text' | 'image' | 'pressable'
+export type ElementType = 'view' | 'text' | 'image' | 'pressable' | 'shape'
 
 /**
  * The extra shape `defineToken` preserves so element `$kind` declarations can
@@ -265,8 +269,11 @@ export type AnimationDefinition<K = AnimationKeyframes> = {
    * What native plays instead, for keyframes only the web can play (a 3D
    * transform, a clip-path): keyframes in the native motion vocabulary,
    * with the same timing and reduced-motion mode. The web never reads it.
+   * `'rest'` is for keyframes native has no equivalent for (an SVG stroke
+   * running round its path): native plays nothing and shows the part's own
+   * style, as a resting reduced-motion mode does.
    */
-  native?: { keyframes: AnimationKeyframes }
+  native?: { keyframes: AnimationKeyframes } | 'rest'
 }
 
 /**
@@ -304,11 +311,13 @@ export type NativeKeyframeError<P extends string> =
  * every other keyframe property is a type error naming it.
  */
 export type NativeAnimations<A> = {
-  [N in keyof A]: A[N] extends { native: { keyframes: infer F } }
-    ? Omit<A[N], 'native'> & { native: { keyframes: NativeKeyframes<F> } }
-    : A[N] extends { keyframes: infer K }
-      ? Omit<A[N], 'keyframes'> & { keyframes: NativeKeyframes<K> }
-      : A[N]
+  [N in keyof A]: A[N] extends { native: 'rest' }
+    ? A[N]
+    : A[N] extends { native: { keyframes: infer F } }
+      ? Omit<A[N], 'native'> & { native: { keyframes: NativeKeyframes<F> } }
+      : A[N] extends { keyframes: infer K }
+        ? Omit<A[N], 'keyframes'> & { keyframes: NativeKeyframes<K> }
+        : A[N]
 }
 
 /**
@@ -321,7 +330,7 @@ type NativeKeyframes<K> = {
     // compiler prints the message instead of the alias name.
     [P in keyof K[O]]: P extends MotionProperty
       ? K[O][P]
-      : TonedError<`Toned: keyframe property '${P & string}' cannot animate on native, and this system targets native; animate opacity, a length, a colour or translateX/translateY/rotate/scale, declare native: { keyframes } for native to play instead, or keep the animation in a web-only system`>
+      : TonedError<`Toned: keyframe property '${P & string}' cannot animate on native, and this system targets native; animate opacity, a length, a colour or translateX/translateY/rotate/scale, declare native: { keyframes } for native to play instead or native: 'rest' for native to show the part's own style, or keep the animation in a web-only system`>
   }
 }
 

@@ -221,6 +221,21 @@ defineSystem({
   conditions: { animations: badFallback.animations },
 })
 
+// Keyframes native has no equivalent for may rest there instead.
+const restsOnNative = defineAnimations({
+  run: {
+    keyframes: { to: { strokeDashoffset: -100 } },
+    native: 'rest',
+    reducedMotion: 'none',
+  },
+})
+defineSystem({
+  id: 'animation-native-rest',
+  targets: ['web', 'native'],
+  tokens: { ...restsOnNative.tokens },
+  conditions: { animations: restsOnNative.animations },
+})
+
 // The native refusal names the property.
 const nativeMessage: NativeKeyframeError<'boxShadow'> =
   undefined as unknown as TonedError<"Toned: keyframe property 'boxShadow' cannot animate on native, and this system targets native; animate opacity, a length, a colour or translateX/translateY/rotate/scale, or keep the animation in a web-only system">

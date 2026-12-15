@@ -235,7 +235,16 @@ export function validateAnimations(
         `animation '${name}' has a range but no timeline; give it timeline: 'scroll(root)' or 'view()'`,
       )
     reducedMotionFrame(definition!, definition!.reducedMotion, name)
+    if (definition!.native === 'rest') continue
     if (definition!.native !== undefined) {
+      if (
+        typeof definition!.native !== 'object' ||
+        definition!.native === null ||
+        typeof definition!.native.keyframes !== 'object'
+      )
+        fail(
+          `animation '${name}' has native ${JSON.stringify(definition!.native)}; declare native: { keyframes } for native to play instead, or native: 'rest' for native to show the part's own style`,
+        )
       const native = nativeDefinition(definition!)
       for (const frame of Object.values(native.keyframes))
         for (const property of Object.keys(frame))
@@ -252,7 +261,7 @@ export function validateAnimations(
 export function nativeDefinition(
   definition: AnimationDefinition,
 ): AnimationDefinition {
-  return definition.native
+  return typeof definition.native === 'object'
     ? { ...definition, keyframes: definition.native.keyframes }
     : definition
 }
@@ -638,6 +647,8 @@ export function lowerNativeAnimation(
     return fail(
       `native plays system animations only; animationName ${JSON.stringify(written)} names none of this system's animations`,
     )
+  // An animation only the web plays: native shows the part's own style.
+  if (input.native === 'rest') return { style: rest }
   const definition = nativeDefinition(input)
   // Native has no scroll timelines: the part rests still, as a browser
   // without them shows it (the keyframes are gated under @supports there).
