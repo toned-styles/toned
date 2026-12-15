@@ -4,7 +4,7 @@ import { relative } from 'node:path'
 import { expect, test, vi } from 'vitest'
 
 import { coreRoot } from '../probe.ts'
-import unknownOutputVite from './cases/unknown-output-vite.ts'
+import type { CorpusCase } from './case.ts'
 
 /** Every directory or file the output cache creates, recorded through the real calls. */
 const written = vi.hoisted(() => [] as string[])
@@ -30,6 +30,10 @@ const insidePackage = (path: string) =>
 // A package's tests may run where its source tree is read-only, or under a
 // harness that refuses writes there: a case's build keeps its cache outside.
 test('a corpus case that runs a Vite build writes its output cache outside the package', async () => {
+  // Cases are deliberate mistakes outside the typed project, so load one as the runner does.
+  const { default: unknownOutputVite } = (await import(
+    new URL('./cases/unknown-output-vite.ts', import.meta.url).href
+  )) as { default: CorpusCase }
   written.length = 0
   await expect(unknownOutputVite.build?.()).rejects.toThrow(/\bsample\b/)
   expect(written.length).toBeGreaterThan(0)
