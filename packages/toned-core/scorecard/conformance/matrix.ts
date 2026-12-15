@@ -19,13 +19,12 @@
  * that one target cannot render rejects the cell; the type probe keeps the
  * feature's own `options`.
  */
-import { randomUUID } from 'node:crypto'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 import { getStylesheetPlan } from '../../stylesheet/plans.ts'
 import { stylesheetVariantCombinations } from '../../stylesheet/variants.ts'
-import { capture, compileDiagnostics } from '../probe.ts'
+import { capture, compileDiagnostics, scratchDirectory } from '../probe.ts'
 
 const isDeprecation = (report: string) =>
   /^(?:\[toned\] )?Toned deprecated: /.test(report)
@@ -78,8 +77,7 @@ export type MatrixInput = {
 }
 
 function typeProbes(input: MatrixInput): Map<string, string | undefined> {
-  const dir = join(input.featuresModule, '..', `.probes-${randomUUID()}`)
-  mkdirSync(dir, { recursive: true })
+  const dir = scratchDirectory('toned-scorecard-probes-')
   const specifier = (module: string) => {
     const path = relative(dir, module)
     return path.startsWith('.') ? path : `./${path}`
