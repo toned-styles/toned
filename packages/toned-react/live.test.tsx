@@ -157,7 +157,7 @@ test('native: a live style patches the registered native host', () => {
     },
   )
   const S = createElements(
-    defineSystem({ id: 'live-native' }).stylesheet({
+    defineSystem({ id: 'live-native', tokens: {} }).stylesheet({
       Root: { $style: { opacity: 1 } },
     }),
   )
@@ -204,7 +204,7 @@ test('native: an animated style is handed to the host untouched, after the part 
     },
   )
   const S = createElements(
-    defineSystem({ id: 'animated-native' }).stylesheet({
+    defineSystem({ id: 'animated-native', tokens: {} }).stylesheet({
       Cover: { $style: { position: 'absolute', top: 0 } },
     }),
   )
