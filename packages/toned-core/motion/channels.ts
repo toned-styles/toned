@@ -106,7 +106,8 @@ function numeric(value: unknown, property: string): number | undefined {
 }
 
 const ANGLE = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|turn|grad)$/
-function degrees(value: unknown): number | undefined {
+/** A CSS angle ('90deg', '1.5rad', '0.25turn', '100grad') in degrees. */
+export function degrees(value: unknown): number | undefined {
   if (typeof value !== 'string') return undefined
   const match = ANGLE.exec(value.trim())
   if (!match) return undefined
