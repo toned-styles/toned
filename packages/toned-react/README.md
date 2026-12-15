@@ -277,8 +277,17 @@ One handle can drive several parts. Each host detaches when it unmounts. An
 unchanged `set` writes nothing. Prefer variants for discrete states; use
 `$dynamic` for open-ended values and a live style only for values that change
 faster than React should render. Native hosts are patched from the JavaScript
-thread; a Reanimated worklet style that runs on the UI thread stays a
-Reanimated style.
+thread.
+
+A style an animation library drives on the UI thread, such as a Reanimated
+`useAnimatedStyle`, goes in `$animated`. The part still owns its fixed layout;
+the host receives the animated style untouched as the last entry of a style
+array, and Toned never reads or writes it:
+
+```tsx
+const paper = useAnimatedStyle(() => ({ opacity: travel.value.p }))
+return <Header.Cover as={Animated.View} $animated={paper} />
+```
 
 ## Render and commit
 

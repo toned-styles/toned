@@ -298,7 +298,15 @@ export type PartStyleInput =
   | NativeInlineStyle<ElementType | undefined>
   // oxlint-disable-next-line typescript/no-explicit-any -- a live style of any value shape; its own set() is typed where it is created
   | LiveStyle<any>
-type PartStyleProp = { $dynamic?: PartStyleInput | false | null }
+type PartStyleProp = {
+  $dynamic?: PartStyleInput | false | null
+  /**
+   * A style an animation library drives off the JavaScript thread, such as a
+   * Reanimated `useAnimatedStyle`. The host receives it untouched, after the
+   * part's and the caller's styles; Toned never reads or writes it.
+   */
+  $animated?: object | false | null
+}
 
 /**
  * A bound stylesheet: each declared element becomes a component that renders the

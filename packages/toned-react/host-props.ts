@@ -49,7 +49,7 @@ export function addWith(
 
     for (const key in props) {
       if (props[key] == null) continue
-      if (key === '$dynamic') continue
+      if (key === '$dynamic' || key === '$animated') continue
       if (key[0] === '$')
         throw new Error(
           `[toned] with() takes host props, and "${key}" is a stylesheet key. Pass "style" for an inline value, or declare it in the stylesheet.`,
@@ -90,6 +90,12 @@ export function addWith(
       ...values.style,
       ...flattenHostStyle(props['style']),
     }
+    // A style an animation library drives off the JavaScript thread (a
+    // Reanimated useAnimatedStyle): only the library may read it, so it is
+    // handed to the host as the last entry of a style array, never spread, and
+    // Toned's writer never sees it.
+    if (props['$animated'])
+      merged['style'] = [merged['style'] ?? {}, props['$animated']]
 
     const tonedRef = obj['ref']
     const userRef = props['ref']
@@ -98,7 +104,7 @@ export function addWith(
       detach?.()
       detach = undefined
       if (!node) return
-      const { $dynamic: _dynamic, ...hostProps } = props
+      const { $dynamic: _dynamic, $animated: _animated, ...hostProps } = props
       const tonedCleanup = tonedRef?.(node, {
         ...hostProps,
         ...caller,

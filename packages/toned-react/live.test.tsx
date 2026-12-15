@@ -193,3 +193,46 @@ test('native: a live style patches the registered native host', () => {
   act(() => box.handle!.set({ height: 64 }))
   expect(patches).toHaveLength(1)
 })
+
+test('native: an animated style is handed to the host untouched, after the part and caller styles', () => {
+  const seen: unknown[] = []
+  const Probe = React.forwardRef<object, { style?: unknown }>(
+    function Probe(props, ref) {
+      seen.push(props.style)
+      React.useImperativeHandle(ref, () => ({}), [])
+      return null
+    },
+  )
+  const S = createElements(
+    defineSystem({ id: 'animated-native' }).stylesheet({
+      Cover: { $style: { position: 'absolute', top: 0 } },
+    }),
+  )
+  // An animated library's style handle: only the library may read it, so it is never spread.
+  const handle = { viewDescriptors: new Set() }
+  render(
+    <ConfigProvider
+      config={{
+        ...native,
+        nativeHost: {
+          id: 'animated-native-fixture',
+          renderer: 'custom',
+          version: '1',
+          accepts: () => true,
+          patch: () => {},
+          resetStyle: () => null,
+          resetProp: () => null,
+        },
+        resolveElement: () => Probe,
+        useClassName: false,
+        getTokens: () => ({}),
+      }}
+    >
+      <S.Cover $animated={handle} style={{ left: 2 }} />
+    </ConfigProvider>,
+  )
+  const style = seen.at(-1) as unknown[]
+  expect(Array.isArray(style)).toBe(true)
+  expect(style[0]).toEqual({ position: 'absolute', top: 0, left: 2 })
+  expect(style[1]).toBe(handle)
+})

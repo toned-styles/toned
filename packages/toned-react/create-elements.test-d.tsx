@@ -237,3 +237,7 @@ declare const liveOpacity: LiveStyle<{ opacity: number }>
 ;<Plain.Label $dynamic={{ lefft: 12 }} />
 // @ts-expect-error -- a string is not a style
 ;<Plain.Label $dynamic="left: 12px" />
+// An animated library's style handle passes through untyped; a string does not.
+;<Plain.Label $animated={{ viewDescriptors: {} }} />
+// @ts-expect-error -- not a style handle
+;<Plain.Label $animated="opacity: 1" />
