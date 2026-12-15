@@ -5,7 +5,13 @@ import { type Base, registerNativeHost } from '@toned/core/stylesheet'
 import { attachPart } from '../attach-part.ts'
 import { addWith, supportsRefCleanup } from '../host-props.ts'
 import type { ReactHost } from '../runtime-config.ts'
-import { playPartAnimation, takeTiming } from './native-animation.ts'
+import {
+  drivenStyle,
+  markDriven,
+  motionDriver,
+  playPartAnimation,
+  takeTiming,
+} from './native-animation.ts'
 
 // oxlint-disable-next-line typescript/no-explicit-any -- host elements, events and caller props are platform-specific at this adapter boundary.
 type AnyValue = any
@@ -42,7 +48,13 @@ function getProps(this: Base, elementKey: string, conditions?: HostConditions) {
       )
       let stop: () => void
       try {
-        stop = playPartAnimation(current, animation, timing, this.config.motion)
+        // A driver plays the animation from the rendered style instead.
+        stop = playPartAnimation(
+          current,
+          driver ? undefined : animation,
+          timing,
+          this.config.motion,
+        )
       } catch (error) {
         release()
         throw error
@@ -135,9 +147,17 @@ function getProps(this: Base, elementKey: string, conditions?: HostConditions) {
     delete (style as Record<string, unknown>)['containerName']
   }
 
-  addWith(result, { platform: 'native' })
-
-  return result
+  const driver = motionDriver(animation, this.config.motion)
+  const played = animation
+  if (!driver || !played) {
+    addWith(result, { platform: 'native' })
+    return result
+  }
+  addWith(result, {
+    platform: 'native',
+    drive: (timing) => drivenStyle(driver, played, timing),
+  })
+  return markDriven(result)
 }
 
 // The native integration owns concrete View/Text/Image components. The core

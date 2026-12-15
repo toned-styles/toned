@@ -60,7 +60,23 @@ function withoutTiming(style: AnyValue): AnyValue {
   return out
 }
 
-export type HostPropsOptions = { platform?: 'web' | 'native' }
+/** The timing fields an instance sets, as its merged style holds them. */
+function timingOf(style: AnyValue): Record<string, unknown> {
+  const timing: Record<string, unknown> = {}
+  if (!style || typeof style !== 'object' || Array.isArray(style)) return timing
+  for (const field of TIMING_FIELDS)
+    if (style[field] != null) timing[field] = style[field]
+  return timing
+}
+
+export type HostPropsOptions = {
+  platform?: 'web' | 'native'
+  /**
+   * The style a motion driver plays the part's animation with, from one
+   * instance's timing: handed to the host after the part's own style.
+   */
+  drive?: (timing: Record<string, unknown>) => Record<string, unknown>
+}
 
 export function addWith(
   obj: Record<string, AnyValue>,
@@ -125,10 +141,14 @@ export function addWith(
     // Reanimated useAnimatedStyle): only the library may read it, so it is
     // handed to the host as the last entry of a style array, never spread, and
     // Toned's writer never sees it.
+    const played = options.drive?.(timingOf(merged['style']))
     if (options.platform === 'native')
       merged['style'] = withoutTiming(merged['style'])
+    if (played) merged['style'] = [merged['style'] ?? {}, played]
     if (props['$animated'])
-      merged['style'] = [merged['style'] ?? {}, props['$animated']]
+      merged['style'] = played
+        ? [...merged['style'], props['$animated']]
+        : [merged['style'] ?? {}, props['$animated']]
 
     const tonedRef = obj['ref']
     const userRef = props['ref']
