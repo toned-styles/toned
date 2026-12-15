@@ -141,6 +141,11 @@ export interface PortableInlineStyle {
     | 'line-through'
     | 'underline line-through'
   textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize'
+
+  // Written once as CSS text: the web uses it as CSS, the native backend reads it once into
+  // React Native's operations and shadow layers (backends/native-css.ts), px lengths only.
+  transform?: string
+  boxShadow?: string
 }
 
 /** Portable resolver outputs: fields and value domains are explicit, including
@@ -206,6 +211,15 @@ type ForKind<T, Kind> = Kind extends 'text'
 export type WebInlineStyle = Properties<number | string> & {
   [K in `--${string}`]?: string | number
 }
+/** React Native's shadow layer, which may be inset. */
+type NativeShadowLayer = {
+  offsetX: number
+  offsetY: number
+  blurRadius?: number
+  spreadDistance?: number
+  color?: string
+  inset?: boolean
+}
 type NativeTransformOperation =
   | { perspective: number }
   | { scale: number }
@@ -221,7 +235,7 @@ type NativeTransformOperation =
   | { skewY: `${number}deg` | `${number}rad` }
   | { matrix: readonly number[] }
 export type NativeInlineStyle<Kind> = ForKind<
-  Omit<PortableInlineStyle, 'textAlign'>,
+  Omit<PortableInlineStyle, 'textAlign' | 'transform' | 'boxShadow'>,
   Kind
 > & {
   flex?: number
@@ -234,7 +248,8 @@ export type NativeInlineStyle<Kind> = ForKind<
   shadowOffset?: { width: number; height: number }
   shadowOpacity?: number
   shadowRadius?: number
-  transform?: readonly NativeTransformOperation[]
+  transform?: readonly NativeTransformOperation[] | string
+  boxShadow?: readonly NativeShadowLayer[] | string
 } & (Kind extends 'text'
     ? {
         textAlign?: 'auto' | 'left' | 'right' | 'center' | 'justify'
