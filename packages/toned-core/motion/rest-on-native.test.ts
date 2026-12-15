@@ -29,7 +29,7 @@ const ui = defineSystem({
   conditions: { animations: motion.animations },
 })
 const sheet = ui.stylesheet({
-  Run: { animation: 'run', $style: { strokeWidth: 2 } },
+  Run: { $kind: 'shape', animation: 'run', $style: { strokeWidth: 2 } },
 })
 
 describe("native: 'rest'", () => {
@@ -40,7 +40,7 @@ describe("native: 'rest'", () => {
   })
 
   test('the web keeps the keyframes as written', () => {
-    const css = buildStyles(ui, [sheet]).css
+    const css = buildStyles(ui, {}).css
     expect(css).toMatch(/@keyframes [\w-]*toned_run\s*\{[^}]*stroke-dashoffset/)
   })
 

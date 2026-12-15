@@ -186,7 +186,7 @@ test('a shape part plays its animation on the web, retimed by $dynamic', () => {
 test('a shape part rests on native: its own paint, no animation fields', () => {
   seen.length = 0
   render(
-    <ConfigProvider config={{ ...nativeConfig, animations: motion.animations }}>
+    <ConfigProvider config={nativeConfig}>
       <A.Line as={Shape} $dynamic={{ animationDelay: 200 }} />
       <A.Run as={Shape} />
     </ConfigProvider>,
