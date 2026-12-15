@@ -158,3 +158,30 @@ and stop on disposal. Native host acceptance should exercise state toggling,
 source-part targets, sibling isolation and missing capability errors in addition
 to the mounting/ownership gate above. These are library fixture results until a
 concrete application runs that gate on its chosen renderer.
+
+## Shape parts
+
+A part declared `$kind: 'shape'` paints an SVG shape: react-native-svg's `Path`,
+`Circle`, `Line`, `Rect`, `G` or an Animated version of one, or an SVG element
+on the web. It has no default host, so it is rendered `as` the element, and its
+`$style` takes the SVG paint (`fill`, `fillOpacity`, `stroke`, `strokeWidth`,
+`strokeOpacity`, `strokeDasharray`, `strokeDashoffset`, `strokeLinecap`,
+`strokeLinejoin`, `strokeMiterlimit`) besides opacity and transforms.
+
+```tsx
+const sheet = ui.stylesheet({
+  Ring: {
+    $kind: 'shape',
+    $style: { fill: 'none', strokeWidth: 12, strokeLinecap: 'round' },
+    '@platform web': { $style: { transition: 'stroke-dashoffset 1.2s ease' } },
+  },
+})
+<S.Ring as={Circle} r={40} $dynamic={{ strokeDashoffset: left }} />
+```
+
+A shape is styled through its props, like a class component: react-native-svg
+reads paint from a shape's `style`, and a web SVG element takes the class and
+style. Variants and values passed with a render (`$dynamic` objects, `$animated`)
+apply; state Toned would write to a mounted host (`:active`, a container size, a
+live `$dynamic` handle) is refused, as for class components. A string `as`
+(`as="rect"`) is accepted on the web only.

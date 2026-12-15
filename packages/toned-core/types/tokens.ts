@@ -119,9 +119,13 @@ export type TokenAlphaConfig = {
  * to a host primitive through the config's `resolveElement` (View/Text/Image/
  * Pressable in an RN-vocabulary host; div/span/img/button on the bare web).
  * For token typing, `pressable` is a view that presses: every view token is
- * legal on it without tokens having to name both.
+ * legal on it without tokens having to name both. A `shape` is an SVG shape
+ * (react-native-svg's Path, Circle, Line, Rect, G and their Animated
+ * versions, or an SVG element on the web): it has no default host, so it is
+ * rendered `as` one, takes its paint (`fill`, `stroke`, `strokeWidth`,
+ * `strokeDasharray`…) in `$style`, and is styled through its props.
  */
-export type ElementType = 'view' | 'text' | 'image' | 'pressable'
+export type ElementType = 'view' | 'text' | 'image' | 'pressable' | 'shape'
 
 /**
  * The extra shape `defineToken` preserves so element `$kind` declarations can

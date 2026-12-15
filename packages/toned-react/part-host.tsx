@@ -59,12 +59,17 @@ export function PartHost(input: PartHostProps) {
       throw new Error(
         'Toned elements require a host config with resolveElement; install @toned/react/react-web or a native host adapter',
       )
+    if (kind === 'shape' && (as === undefined || typeof as === 'string'))
+      if (as === undefined || platform === 'native')
+        throw new Error(
+          `[toned] Part "${input.part}" is a shape: render it as the SVG element it paints, as={Path} (react-native-svg's Path, Circle, Line, Rect, G or an Animated version).`,
+        )
     return as === undefined
       ? resolveElement(kind ?? 'view')
       : typeof as === 'string' && platform === 'native'
         ? resolveElement(kind ?? TYPE_BY_TAG[as] ?? 'view')
         : as
-  }, [resolveElement, platform, kind, as])
+  }, [resolveElement, platform, kind, as, input.part])
   // A native provider part gives its context markers to its subtree.
   const within = useContext(WithinContext)
   const markers =
@@ -117,7 +122,13 @@ function renderHost({
   const bag = elementProps(instance, part, conditions) as {
     with: (props: HostProps) => HostProps
   }
-  if (!stylesByProps(target))
+  // A shape is never a host Toned writes to: react-native-svg's shapes are
+  // classes, their Animated versions forwardRef objects, and on the web an SVG
+  // element takes its paint as CSS like any other.
+  const shape = instance.elementKind(part) === 'shape'
+  if (!shape && !stylesByProps(target))
+    return createElement(target as never, bag.with(rest))
+  if (shape && typeof target === 'string')
     return createElement(target as never, bag.with(rest))
   refuseHostDriven(instance, part, target, rest, conditions)
   // React hands a ref to the component's instance, not to a host Toned can

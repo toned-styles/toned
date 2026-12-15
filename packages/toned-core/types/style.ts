@@ -209,9 +209,28 @@ type TextKeys =
   | 'textAlign'
   | 'textDecorationLine'
   | 'textTransform'
+/** A shape part's paint: SVG presentation properties, read from a shape's style by
+ * react-native-svg and applied as CSS to an SVG element on the web. */
+export type ShapePaint = {
+  fill?: string
+  fillOpacity?: number
+  fillRule?: 'nonzero' | 'evenodd'
+  stroke?: string
+  strokeWidth?: number
+  strokeOpacity?: number
+  strokeDasharray?: string | readonly number[]
+  strokeDashoffset?: number
+  strokeLinecap?: 'butt' | 'round' | 'square'
+  strokeLinejoin?: 'miter' | 'round' | 'bevel'
+  strokeMiterlimit?: number
+}
 type ForKind<T, Kind> = Kind extends 'text'
   ? T
-  : Omit<T, TextKeys> & { [K in TextKeys]?: never }
+  : Kind extends 'shape'
+    ? Omit<T, TextKeys | keyof ShapePaint> & {
+        [K in TextKeys]?: never
+      } & ShapePaint
+    : Omit<T, TextKeys> & { [K in TextKeys]?: never }
 export type WebInlineStyle = Properties<number | string> & {
   [K in `--${string}`]?: string | number
 }

@@ -12,6 +12,13 @@ const nativeFields = new Set(
     ' ',
   ),
 )
+// A shape part's paint (`$kind: 'shape'`): react-native-svg reads it from the style of its
+// shapes, which a shape part receives through props.
+const shapeFields =
+  'fill fillOpacity fillRule stroke strokeWidth strokeOpacity strokeDasharray strokeDashoffset strokeLinecap strokeLinejoin strokeMiterlimit'.split(
+    ' ',
+  )
+for (const field of shapeFields) nativeFields.add(field)
 
 export const nativeBackend: OutputBackend = Object.freeze({
   id: 'native',
@@ -67,7 +74,7 @@ const dimensions = new Set(
   ),
 )
 const numericFields = new Set(
-  'aspectRatio flex flexGrow flexShrink zIndex borderBottomLeftRadius borderBottomRightRadius borderBottomWidth borderLeftWidth borderRadius borderRightWidth borderTopLeftRadius borderTopRightRadius borderTopWidth borderWidth opacity fontSize letterSpacing lineHeight elevation shadowOpacity shadowRadius borderStartWidth borderEndWidth shadowOffset.width shadowOffset.height'.split(
+  'fillOpacity strokeWidth strokeOpacity strokeDashoffset strokeMiterlimit aspectRatio flex flexGrow flexShrink zIndex borderBottomLeftRadius borderBottomRightRadius borderBottomWidth borderLeftWidth borderRadius borderRightWidth borderTopLeftRadius borderTopRightRadius borderTopWidth borderWidth opacity fontSize letterSpacing lineHeight elevation shadowOpacity shadowRadius borderStartWidth borderEndWidth shadowOffset.width shadowOffset.height'.split(
     ' ',
   ),
 )
