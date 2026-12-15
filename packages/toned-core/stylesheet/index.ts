@@ -6,6 +6,12 @@
 
 export type { Variants } from '../types/stylesheet.ts'
 
+export {
+  createLiveStyle,
+  isLiveStyle,
+  type LiveStyle,
+  type LiveStyleValues,
+} from './live.ts'
 export { initMedia } from './media.ts'
 export {
   defineReactNativeHost,

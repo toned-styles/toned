@@ -223,6 +223,11 @@ Spreading `renderer.t()` took 18.1 µs per 2,000 spreads and called the resolver
 exactly 2,000 times. The native JavaScript host cycle took 43.5 µs. No sampled
 disposed controller was retained.
 
+A per-frame value on 42 parts (an opacity changed 120 times): re-rendering React
+with a new `$dynamic` object took 1.25 to 1.31 ms per frame; one live style's
+`set` took 0.10 to 0.11 ms per frame, over three runs. The live path makes no
+host prop reads, so React does no work; the runner asserts that.
+
 ## Reading the numbers
 
 - Compare timings only between runs on the same machine, runtime and load. Use
