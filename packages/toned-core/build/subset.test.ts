@@ -294,6 +294,32 @@ describe('a subset build with animations', async () => {
     expect(css).toContain('@keyframes mov-toned_spin')
     expect(css).not.toContain('@keyframes mov-toned_rise')
   })
+
+  it('keeps the keyframes of an animation it names, which plain CSS outside the sheets plays', () => {
+    const built = buildStyles(moving, {
+      subset: { sheets: [sheet], animations: ['spin'] },
+    })
+    // Its own keyframes, and its reduced-motion form with them.
+    expect(built.css.match(/@keyframes mov-toned_spin \{/g)).toHaveLength(2)
+    expect(built.manifest.subset?.animations).toEqual(['spin'])
+    // Only the keyframes: no sheet plays it, so no class is written, and a
+    // renderer still refuses a sheet that would.
+    expect(built.css).not.toContain('.mov--animation_spin')
+    expect(built.css).not.toContain('mov-toned_sweep')
+    const spinning = moving.stylesheet({ Root: { animation: 'spin' } })
+    expect(() =>
+      createWebRenderer(moving, { manifest: built.manifest }).resolve(spinning),
+    ).toThrow(/animation_spin/)
+  })
+
+  it('refuses to keep an animation the system does not declare', () => {
+    expect(() =>
+      buildStyles(moving, {
+        // @ts-expect-error: not one of the system's animations
+        subset: { sheets: [sheet], animations: ['twirl'] },
+      }),
+    ).toThrow(/twirl.*rise, sweep, spin/)
+  })
 })
 
 describe('animations with the same keyframes', async () => {

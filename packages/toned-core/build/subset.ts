@@ -48,6 +48,10 @@ export interface BuildSubset {
    *  `'::after': { animation: 'spin' }`): the host's bridge writes the name
    *  as a variable, so no atom names it, yet its keyframes must be written. */
   readonly pseudoAnimations?: readonly string[]
+  /** The animations the build was told to keep by name
+   *  (`buildStyles({ subset: { animations } })`): no listed sheet plays them,
+   *  yet their keyframes are written, for plain CSS outside the sheets. */
+  readonly animations?: readonly string[]
 }
 
 /** One use the plan makes of generated CSS, with the part that makes it. */
@@ -200,6 +204,7 @@ export interface SubsetSets {
   readonly carriedStates: ReadonlySet<string>
   readonly carriedPseudo: ReadonlySet<string>
   readonly pseudoAnimations: ReadonlySet<string>
+  readonly animations: ReadonlySet<string>
 }
 
 const known = new WeakMap<BuildSubset, SubsetSets>()
@@ -218,6 +223,7 @@ export function subsetSets(subset: BuildSubset): SubsetSets {
       carriedStates: new Set(subset.carriedStates),
       carriedPseudo: new Set(subset.carriedPseudo),
       pseudoAnimations: new Set(subset.pseudoAnimations),
+      animations: new Set(subset.animations),
     }
     known.set(subset, sets)
   }

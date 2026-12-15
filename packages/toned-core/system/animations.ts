@@ -299,13 +299,15 @@ export function animationTokens(
 
 /**
  * The animations a subset build plays: those whose `animation` token value
- * (`rise`, or an override `rise~keep`) is among the atoms its sheets use.
+ * (`rise`, or an override `rise~keep`) is among the atoms its sheets use,
+ * and those the build keeps by name for plain CSS outside the sheets.
  * Every other animation's keyframes and reduced-motion forms stay out.
  */
 export function playedAnimations(
   animations: Readonly<Record<string, AnimationInput>>,
   tokens: Readonly<Record<string, unknown>> | undefined,
   atoms: ReadonlySet<string>,
+  kept: ReadonlySet<string> = new Set(),
 ): Record<string, AnimationInput> {
   const key = animationTokens(tokens, animations)?.keys.animation
   const values = new Set<string>()
@@ -314,8 +316,8 @@ export function playedAnimations(
       if (atom.startsWith(`${key}_`))
         values.add(atom.slice(key.length + 1).split('~')[0]!)
   return Object.fromEntries(
-    Object.entries(animations).filter(([name]) =>
-      values.has(valueClassName(name)),
+    Object.entries(animations).filter(
+      ([name]) => kept.has(name) || values.has(valueClassName(name)),
     ),
   )
 }

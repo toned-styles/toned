@@ -175,6 +175,9 @@ export function generate<const S extends TokenStyleDeclaration>(
       readonly carried?: ReadonlySet<string>
       /** Animations a pseudo element plays: their keyframes stay. */
       readonly pseudoAnimations?: ReadonlySet<string>
+      /** Animations kept by name, which no sheet plays: their keyframes
+       *  stay, for plain CSS outside the sheets. */
+      readonly animations?: ReadonlySet<string>
     }
   },
 ) {
@@ -372,6 +375,7 @@ export function generate<const S extends TokenStyleDeclaration>(
               ...(opts.subset.carried ?? []),
               ...(opts.subset.pseudoAnimations ?? []),
             ]),
+            opts.subset.animations,
           )
         : animations,
       overrides,

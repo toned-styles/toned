@@ -27,6 +27,27 @@ export type { BuildArtifact, BuildManifest } from './manifest.ts'
 export { assertBuildArtifact, assertManifestConditions } from './manifest.ts'
 export type { BuildSubset } from './subset.ts'
 
+/** The names of the animations a system declares (`conditions.animations`). */
+type DeclaredAnimation<S> = S extends { readonly animations?: infer A }
+  ? keyof NonNullable<A> & string
+  : never
+
+/** The animations a subset build keeps by name, each one the system
+ *  declares, sorted and without repeats. */
+function keptAnimations(
+  declaration: TokenStyleDeclaration,
+  names: readonly string[] | undefined,
+): readonly string[] {
+  if (!names?.length) return []
+  const declared = Object.keys(declaration.animations ?? {})
+  for (const name of names)
+    if (!declared.includes(name))
+      throw new Error(
+        `Toned build: subset animation '${name}' is not one the system declares; its animations: ${declared.join(', ') || 'none'}`,
+      )
+  return Object.freeze([...new Set(names)].sort())
+}
+
 /**
  * Build a system's CSS and manifest from its declaration alone. No stylesheet
  * is read: every condition a sheet may use (named media and container steps,
@@ -64,8 +85,16 @@ export function buildStyles<S extends TokenStyleDeclaration>(
      * the subset, and a renderer bound to it refuses a sheet (or inline
      * token object) that needs anything else, so a sheet missing from the
      * list fails loudly instead of rendering unstyled.
+     *
+     * `animations` names system animations whose keyframes the build keeps
+     * though no listed sheet plays them: plain CSS outside the sheets plays
+     * them by their keyframes name (`<id>-toned_<name>`). Only the keyframes
+     * and their reduced-motion forms are kept, not the animation's class.
      */
-    subset?: { sheets: readonly object[] }
+    subset?: {
+      sheets: readonly object[]
+      animations?: readonly DeclaredAnimation<S>[]
+    }
   } = {},
 ): BuildArtifact {
   if (options.conditions?.length) {
@@ -114,13 +143,18 @@ export function buildStyles<S extends TokenStyleDeclaration>(
       )
     return { sheet, plan: compilePlan(system, sheet, 'web') }
   })
-  const uses =
+  const kept = keptAnimations(system.system, options.subset?.animations)
+  const collected =
     sheets &&
     collectSubset(
       system.system,
       sheets.map(({ plan }) => plan),
       !!system.id,
     )
+  const uses =
+    collected && kept.length
+      ? Object.freeze({ ...collected, animations: kept })
+      : collected
   const generated = generateArtifact(system.system, {
     scope: options.scope,
     layer: options.layer,

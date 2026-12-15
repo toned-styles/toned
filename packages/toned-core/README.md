@@ -617,8 +617,30 @@ Each token value a sheet sets (`gap_4`) and each pseudo element field its
 blocks set (`after:content`) is written; nothing else is. The manifest records
 the subset, and a renderer bound to it refuses a sheet or inline token object
 that needs a value the build left out, naming it, so a sheet missing from the
-list fails when it renders instead of drawing unstyled. Conditions, states,
-animations and the document layer are written in full, as without `subset`.
+list fails when it renders instead of drawing unstyled. Conditions and the
+document layer are written in full, as without `subset`.
+
+A subset writes the keyframes of only the animations its sheets play. To keep
+one that plain CSS outside the sheets plays, name it in `animations`:
+
+```ts
+const { css } = buildStyles(app, {
+  subset: { sheets: [home, order], animations: ['themeOpen'] },
+})
+```
+
+```css
+.theme-panel {
+  animation: app-toned_themeOpen 0.7s both;
+}
+```
+
+Each named animation must be one the system declares; an unknown name throws,
+listing them. Its keyframes and reduced-motion forms are written under its
+keyframes name (`<id>-toned_<name>`, or the name of an earlier animation with
+the same keyframes), and the manifest records it in `subset.animations`. Its
+`animation_<name>` class is not: a sheet that plays it still belongs in
+`sheets`.
 
 Each part style a listed sheet renders compiles into one class rule, which the
 element carries instead of an inline style. A sheet with variants renders every

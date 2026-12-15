@@ -196,6 +196,9 @@ export function createRenderer<S extends TokenStyleDeclaration>(
                     ],
                   }
                 : {}),
+              ...(sourceManifest.subset.animations
+                ? { animations: [...sourceManifest.subset.animations] }
+                : {}),
             },
           }
         : {}),
