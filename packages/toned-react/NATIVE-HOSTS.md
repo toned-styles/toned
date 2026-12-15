@@ -31,6 +31,23 @@ reset values if needed. Caller baselines come from committed host props; native
 nodes do not expose a reliable generic style readback API. Other imperative
 writers must coordinate ownership through the same integration.
 
+## Class components as parts
+
+React hands a class component's ref an instance, not a host, so Toned cannot
+write to it. A part rendered `as` a class component (React Native's
+`KeyboardAvoidingView`, expo-blur's `BlurView`, expo-camera's `CameraView`) takes
+its styles through its props instead, on both platforms: `style` (and
+`className` on the web), recomputed when the part renders. The caller's `ref`
+still reaches the instance. A function component that renders a class component
+is declared with `styleByProps(Component)`, which returns a component Toned
+styles the same way.
+
+Such a part changes only when it renders, so Toned refuses one whose style
+follows what it would write straight to a mounted host: an interaction
+(`:active`, `:hover`, `:focus`), a media or container condition, a relation, a
+semantic state or a live `$dynamic`. The error names the component, the part and
+the state. Render the part inside the component for those.
+
 ## Verified Android profile
 
 The [Fabric acceptance app](../../examples/fabric-acceptance/README.md) runs

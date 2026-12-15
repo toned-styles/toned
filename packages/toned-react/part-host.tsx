@@ -1,6 +1,12 @@
 import type { ElementType, HostConditions } from '@toned/core'
-import type { Base } from '@toned/core/stylesheet'
-import { createElement, useContext, useLayoutEffect, useMemo } from 'react'
+import { type Base, isLiveStyle } from '@toned/core/stylesheet'
+import {
+  createElement,
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+} from 'react'
 
 import { ContainerSizesStore } from './container-store.ts'
 import { ContainerSizesContext, ContainerStoreContext } from './containers.tsx'
@@ -111,7 +117,64 @@ function renderHost({
   const bag = elementProps(instance, part, conditions) as {
     with: (props: HostProps) => HostProps
   }
-  return createElement(target as never, bag.with(rest))
+  if (!stylesByProps(target))
+    return createElement(target as never, bag.with(rest))
+  refuseHostDriven(instance, part, target, rest, conditions)
+  // React hands a ref to the component's instance, not to a host Toned can
+  // write to, so the part's styles travel as props and change with a render.
+  const { ref: _host, ...hostProps } = bag.with(rest)
+  return createElement(
+    target as never,
+    rest['ref'] === undefined ? hostProps : { ...hostProps, ref: rest['ref'] },
+  )
+}
+
+const BY_PROPS = new WeakSet<object>()
+
+/**
+ * Declares a component that takes a part's styles through its props: one that
+ * renders a class component, whose ref is an instance rather than a host.
+ * Class components themselves need no declaration. Returns a new component
+ * that renders the given one with every prop, its ref included.
+ */
+export function styleByProps<P extends object>(
+  component: (props: P) => ReactNode,
+): (props: P) => ReactNode {
+  const styled = (props: P) => createElement(component as never, props)
+  BY_PROPS.add(styled)
+  return styled
+}
+
+function stylesByProps(target: unknown): boolean {
+  if (typeof target !== 'function') return false
+  return (
+    BY_PROPS.has(target) ||
+    !!(target as { prototype?: { isReactComponent?: unknown } }).prototype
+      ?.isReactComponent
+  )
+}
+
+/** A part styled through props changes only when it renders; Toned refuses
+ * the styles it would otherwise write straight to a mounted host. */
+function refuseHostDriven(
+  instance: Base,
+  part: string,
+  target: unknown,
+  props: HostProps,
+  conditions: HostConditions | undefined,
+) {
+  const reason =
+    instance.hostDrivenFact(part) ??
+    (conditions ? 'a container size' : undefined) ??
+    (isLiveStyle(props['$dynamic']) ? 'a live $dynamic' : undefined)
+  if (reason === undefined) return
+  const name =
+    (target as { displayName?: string; name?: string }).displayName ||
+    (target as { name?: string }).name ||
+    'component'
+  throw new Error(
+    `[toned] ${name} takes its styles through props, and part "${part}" follows ${reason}, which Toned writes to a mounted host. Render the part inside ${name}, or keep that state out of the part.`,
+  )
 }
 
 /** Container measurement updates a stable store directly, without rerendering

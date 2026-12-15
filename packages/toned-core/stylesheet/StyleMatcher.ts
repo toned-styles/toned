@@ -187,6 +187,23 @@ export class StyleMatcher<Schema extends RuleObject = RuleObject> {
     }
   }
 
+  private partFacts?: Map<string, readonly string[]>
+
+  /** The facts a part's style depends on, from the same static index. */
+  factsForPart(part: string): readonly string[] {
+    if (!this.partFacts) {
+      const index = new Map<string, string[]>()
+      for (const [fact, parts] of this.factParts)
+        for (const name of parts) {
+          const facts = index.get(name) ?? []
+          facts.push(fact)
+          index.set(name, facts)
+        }
+      this.partFacts = index
+    }
+    return this.partFacts.get(part) ?? []
+  }
+
   /** Static dependency index: no scanning or resolving unrelated parts on events. */
   partsForFacts(facts: Iterable<string>): Set<string> {
     const parts = new Set<string>()

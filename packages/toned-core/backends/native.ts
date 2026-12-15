@@ -1,9 +1,14 @@
 import type { OutputBackend, ResolvedProps } from './index.ts'
+import {
+  parseBoxShadow,
+  parseTransform,
+  validateShadowLayers,
+} from './native-css.ts'
 
 // The shipped native profile is deliberately finite. A host can provide a
 // wider adapter once its property/reset behavior has conformance coverage.
 const nativeFields = new Set(
-  'alignContent alignItems alignSelf aspectRatio bottom columnGap display flex flexBasis flexDirection flexGrow flexShrink flexWrap gap height justifyContent left margin marginBottom marginLeft marginRight marginTop maxHeight maxWidth minHeight minWidth overflow padding paddingBottom paddingLeft paddingRight paddingTop position right rowGap top width zIndex backgroundColor borderBottomColor borderBottomLeftRadius borderBottomRightRadius borderBottomWidth borderColor borderLeftColor borderLeftWidth borderRadius borderRightColor borderRightWidth borderStyle borderTopColor borderTopLeftRadius borderTopRightRadius borderTopWidth borderWidth opacity color fontFamily fontSize fontStyle fontWeight letterSpacing lineHeight textAlign textDecorationLine textTransform paddingHorizontal paddingVertical marginHorizontal marginVertical elevation shadowColor shadowOffset shadowOpacity shadowRadius transform includeFontPadding textAlignVertical resizeMode tintColor direction start end marginStart marginEnd paddingStart paddingEnd borderStartColor borderEndColor borderStartWidth borderEndWidth'.split(
+  'alignContent alignItems alignSelf aspectRatio bottom columnGap display flex flexBasis flexDirection flexGrow flexShrink flexWrap gap height justifyContent left margin marginBottom marginLeft marginRight marginTop maxHeight maxWidth minHeight minWidth overflow padding paddingBottom paddingLeft paddingRight paddingTop position right rowGap top width zIndex backgroundColor borderBottomColor borderBottomLeftRadius borderBottomRightRadius borderBottomWidth borderColor borderLeftColor borderLeftWidth borderRadius borderRightColor borderRightWidth borderStyle borderTopColor borderTopLeftRadius borderTopRightRadius borderTopWidth borderWidth opacity color fontFamily fontSize fontStyle fontWeight letterSpacing lineHeight textAlign textDecorationLine textTransform paddingHorizontal paddingVertical marginHorizontal marginVertical elevation boxShadow shadowColor shadowOffset shadowOpacity shadowRadius transform includeFontPadding textAlignVertical resizeMode tintColor direction start end marginStart marginEnd paddingStart paddingEnd borderStartColor borderEndColor borderStartWidth borderEndWidth'.split(
     ' ',
   ),
 )
@@ -16,7 +21,8 @@ export const nativeBackend: OutputBackend = Object.freeze({
   resolve(input: ResolvedProps) {
     if (input.className)
       throw new Error('Toned native backend: CSS classes require a web host')
-    for (const [field, value] of Object.entries(input.style)) {
+    const style = readCssText(input.style)
+    for (const [field, value] of Object.entries(style)) {
       validateValue(field, value)
       if (!nativeFields.has(field))
         throw new Error(
@@ -31,9 +37,29 @@ export const nativeBackend: OutputBackend = Object.freeze({
           `Toned native backend: unsupported ${field} value ${String(value)}`,
         )
     }
-    return Object.freeze({ style: Object.freeze({ ...input.style }) })
+    return Object.freeze({ style: Object.freeze({ ...style }) })
   },
 })
+
+/**
+ * `transform` and `boxShadow` written as CSS text, read into React Native's forms. The text is
+ * checked for CSS-only values first, so `var()` is refused as CSS-only, not as a bad operation.
+ */
+function readCssText(style: Record<string, unknown>): Record<string, unknown> {
+  const { transform, boxShadow } = style
+  if (typeof transform !== 'string' && typeof boxShadow !== 'string')
+    return style
+  const read = { ...style }
+  if (typeof transform === 'string') {
+    validateValue('transform text', transform)
+    read['transform'] = parseTransform(transform)
+  }
+  if (typeof boxShadow === 'string') {
+    validateValue('boxShadow text', boxShadow)
+    read['boxShadow'] = parseBoxShadow(boxShadow)
+  }
+  return read
+}
 
 const dimensions = new Set(
   'bottom columnGap flexBasis gap height left margin marginBottom marginLeft marginRight marginTop maxHeight maxWidth minHeight minWidth padding paddingBottom paddingLeft paddingRight paddingTop right rowGap top width paddingHorizontal paddingVertical marginHorizontal marginVertical start end marginStart marginEnd paddingStart paddingEnd'.split(
@@ -93,7 +119,11 @@ function validateValue(field: string, value: unknown): void {
     throw new Error(
       `Toned native backend: ${field} requires logical numbers or supported percentage/auto values`,
     )
-  if (field === 'transform') {
+  if (field === 'boxShadow') {
+    validateShadowLayers(value)
+    for (const layer of value as object[])
+      validateValue('boxShadow layer', layer)
+  } else if (field === 'transform') {
     if (!Array.isArray(value))
       throw new Error('Toned native backend: transform requires an array')
     for (const item of value) {
