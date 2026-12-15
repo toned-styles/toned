@@ -287,15 +287,24 @@ type BoundCallable = {
 }
 
 /**
+ * One instance's animation timing: milliseconds, or CSS time on the web. A
+ * number retimes the part's player on native and is written as `ms` on the web.
+ */
+type AnimationTiming = {
+  animationDelay?: number | `${number}ms` | `${number}s`
+  animationDuration?: number | `${number}ms` | `${number}s`
+}
+
+/**
  * A part's run-time values: `$dynamic={{ left }}` declares them with this
  * render; `$dynamic={live}` (from `useLiveStyle`) patches the host on each
  * `live.set` without one. Either sits above the part's stylesheet and below a
  * caller's `style`.
  */
 export type PartStyleInput =
-  | PortableInlineStyle
-  | WebInlineStyle
-  | NativeInlineStyle<ElementType | undefined>
+  | (PortableInlineStyle & AnimationTiming)
+  | (Omit<WebInlineStyle, keyof AnimationTiming> & AnimationTiming)
+  | (NativeInlineStyle<ElementType | undefined> & AnimationTiming)
   // oxlint-disable-next-line typescript/no-explicit-any -- a live style of any value shape; its own set() is typed where it is created
   | LiveStyle<any>
 type PartStyleProp = {

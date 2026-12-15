@@ -10,13 +10,12 @@
 import { cleanup, render } from '@testing-library/react'
 import type { Variants } from '@toned/core'
 import { defineAnimations, defineSystem } from '@toned/core'
+import { nativeBackend } from '@toned/core/backends'
 import { createTestClock, type ReducedMotionSource } from '@toned/core/motion'
+import { createRenderer } from '@toned/core/server'
 import type { NativeHostAdapter } from '@toned/core/stylesheet'
-import * as React from 'react'
 import { afterEach, expect, test } from 'vitest'
 
-import { nativeBackend } from '@toned/core/backends'
-import { createRenderer } from '@toned/core/server'
 import { ConfigProvider, createElements, TonedProvider } from './index.ts'
 import native from './react-native.ts'
 import web from './react-web.ts'
@@ -248,7 +247,10 @@ test('on the web, $dynamic animation timing in milliseconds is written as CSS ti
 test('a TonedProvider host carries the motion clock and reduced-motion preference to native players', () => {
   painted.clear()
   const clock = createTestClock()
-  const renderer = createRenderer(system, { backend: nativeBackend, tokens: {} })
+  const renderer = createRenderer(system, {
+    backend: nativeBackend,
+    tokens: {},
+  })
   const reduced = preference(false)
   render(
     <TonedProvider
