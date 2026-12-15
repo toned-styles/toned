@@ -15,7 +15,9 @@ import type { NativeHostAdapter } from '@toned/core/stylesheet'
 import * as React from 'react'
 import { afterEach, expect, test } from 'vitest'
 
-import { ConfigProvider, createElements } from './index.ts'
+import { nativeBackend } from '@toned/core/backends'
+import { createRenderer } from '@toned/core/server'
+import { ConfigProvider, createElements, TonedProvider } from './index.ts'
 import native from './react-native.ts'
 import web from './react-web.ts'
 
@@ -241,4 +243,29 @@ test('on the web, $dynamic animation timing in milliseconds is written as CSS ti
   const card = host('web-card') as HTMLElement
   expect(card.style.animationDelay).toBe('210ms')
   expect(card.style.animationDuration).toBe('900ms')
+})
+
+test('a TonedProvider host carries the motion clock and reduced-motion preference to native players', () => {
+  painted.clear()
+  const clock = createTestClock()
+  const renderer = createRenderer(system, { backend: nativeBackend, tokens: {} })
+  const reduced = preference(false)
+  render(
+    <TonedProvider
+      renderer={renderer}
+      host={{
+        ...native,
+        nativeHost: adapter,
+        resolveElement: () => 'div',
+        motion: { clock, reducedMotion: reduced.source },
+      }}
+    >
+      <S still={false} paused={false}>
+        <S.Dot data-testid="dot" />
+      </S>
+    </TonedProvider>,
+  )
+  expect(clock.pending).toBe(1)
+  reduced.set(true)
+  expect(clock.pending).toBe(0)
 })
