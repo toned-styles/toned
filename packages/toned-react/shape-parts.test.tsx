@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react'
 // @vitest-environment happy-dom
 import type { Variants } from '@toned/core'
-import { defineSystem } from '@toned/core'
+import { defineAnimations, defineSystem } from '@toned/core'
 import type { NativeHostAdapter } from '@toned/core/stylesheet'
 import * as React from 'react'
 import { afterEach, expect, test } from 'vitest'
@@ -125,4 +125,76 @@ test('a shape part names the SVG element it needs when rendered without one', ()
       </ConfigProvider>,
     ),
   ).toThrow(/Ring.*shape.*as=/)
+})
+
+const motion = defineAnimations({
+  wipe: {
+    keyframes: {
+      from: { clipPath: 'inset(0 100% 0 0)' },
+      to: { clipPath: 'inset(0 0 0 0)' },
+    },
+    native: { keyframes: { from: { opacity: 0 }, to: { opacity: 1 } } },
+    duration: 1100,
+    easing: 'linear',
+    fillMode: 'backwards',
+    reducedMotion: 'none',
+  },
+  run: {
+    keyframes: {
+      from: { strokeDashoffset: 0 },
+      to: { strokeDashoffset: -100 },
+    },
+    native: 'rest',
+    duration: 1000,
+    easing: 'linear',
+    iterations: 'infinite',
+    reducedMotion: 'none',
+  },
+})
+const animated = defineSystem({
+  id: 'shape-animations',
+  targets: ['web', 'native'],
+  tokens: { ...motion.tokens },
+  conditions: { animations: motion.animations },
+})
+const A = createElements(
+  animated.stylesheet({
+    Line: { $kind: 'shape', animation: 'wipe', $style: { strokeWidth: 2 } },
+    Run: { $kind: 'shape', animation: 'run', $style: { strokeWidth: 2 } },
+  }),
+)
+
+test('a shape part plays its animation on the web, retimed by $dynamic', () => {
+  seen.length = 0
+  render(
+    <ConfigProvider
+      config={{ ...web, useClassName: false, getTokens: () => ({}) }}
+    >
+      <A.Line as={Shape} $dynamic={{ animationDelay: 200 }} />
+      <A.Run as={Shape} />
+    </ConfigProvider>,
+  )
+  const [line, run] = seen.map((props) => {
+    const style = props['style']
+    return Array.isArray(style) ? Object.assign({}, ...style) : style
+  })
+  expect(line['animationName']).toMatch(/toned_wipe/)
+  expect(line['animationDelay']).toBe('200ms')
+  expect(run['animationName']).toMatch(/toned_run/)
+})
+
+test('a shape part rests on native: its own paint, no animation fields', () => {
+  seen.length = 0
+  render(
+    <ConfigProvider config={{ ...nativeConfig, animations: motion.animations }}>
+      <A.Line as={Shape} $dynamic={{ animationDelay: 200 }} />
+      <A.Run as={Shape} />
+    </ConfigProvider>,
+  )
+  for (const props of seen) {
+    const style = props['style']
+    const flat = Array.isArray(style) ? Object.assign({}, ...style) : style
+    expect(flat).toEqual({ strokeWidth: 2 })
+  }
+  expect(seen).toHaveLength(2)
 })
