@@ -18,7 +18,7 @@ export interface LiveStyle<T extends LiveStyleValues = LiveStyleValues> {
   readonly [LIVE]: true
   /** The current values: what a render declares and a newly attached host starts from. */
   get(): T
-  /** Merge `next` into the current values and patch every attached host now. */
+  /** Merge `next` into the current values and patch every attached host now; undefined removes a value. */
   set(next: Partial<T>): void
   /** Called by a binding with a committed host; returns the detachment. */
   attach(host: object): () => void
@@ -49,6 +49,8 @@ export function createLiveStyle<T extends LiveStyleValues>(
           break
         }
       if (!changed) return
+      // An undefined value stays as a key: the writer clears it from the host,
+      // and a render declares it absent.
       current = Object.freeze({ ...current, ...next })
       output = { style: current }
       for (const host of hosts) setStyles(host, output, live)

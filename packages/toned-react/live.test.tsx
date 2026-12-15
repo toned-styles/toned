@@ -92,6 +92,13 @@ test('a live style patches its host without a React render, and wins over state 
   view.rerender(<Bar />)
   expect(node.style.opacity).toBe('0.5')
   expect(node.style.left).toBe('30px')
+  // Undefined removes a value: the host and later renders no longer carry it.
+  act(() => box.handle!.set({ left: undefined }))
+  expect(node.style.left).toBe('')
+  expect(box.handle!.get()).toEqual({ opacity: 0.5 })
+  view.rerender(<Bar />)
+  expect(node.style.left).toBe('')
+  expect(node.style.opacity).toBe('0.5')
 })
 
 test('one live style drives every part it is given to, and stops at unmount', () => {
