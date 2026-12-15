@@ -1256,6 +1256,22 @@ export class Base {
     }
   }
 
+  /** What a part's style follows that Toned writes to its mounted host, not
+   * through a React render: an interaction, a media or container condition, a
+   * relation or a semantic state. Undefined when its variants alone decide it. */
+  hostDrivenFact(part: ElementKey): string | undefined {
+    const pseudo = Object.keys(this.matcher.interactions[part] ?? {})[0]
+    if (pseudo !== undefined) return pseudo
+    return this.matcher
+      .factsForPart(part)
+      .find(
+        (fact) =>
+          fact.startsWith('@') ||
+          fact.includes(':') ||
+          fact.startsWith('relation'),
+      )
+  }
+
   getCurrentStyle(key: ElementKey, sizes?: ContainerSizes) {
     if (sizes === undefined) return this.applyTokens(this.modsStyle[key], key)
     const facts = { ...this.modsState, ...this.conditionState(sizes, false) }

@@ -381,6 +381,7 @@ export const bind = _bind as <T extends StylesheetLike>(
 export const BuiltParts = builtParts(useStyles as never)
 
 export { type LiveStyle, type LiveStyleValues, useLiveStyle } from './live.ts'
+export { styleByProps } from './part-host.tsx'
 export { ContainerSizesContext } from './containers.tsx'
 export { WithinContext } from './within.tsx'
 export { registerRenderer, type ServerRenderer } from './server-registry.ts'
