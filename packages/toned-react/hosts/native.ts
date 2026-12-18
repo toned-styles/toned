@@ -147,7 +147,13 @@ function getProps(this: Base, elementKey: string, conditions?: HostConditions) {
     delete (style as Record<string, unknown>)['containerName']
   }
 
-  const driver = motionDriver(animation, this.config.motion)
+  // A driver plays an animation through the element it renders the part with,
+  // and a shape is never rendered through it (see renderHost): its style, whose
+  // first frame hides the part, would hold the shape there for good.
+  const driver =
+    this.elementKind(elementKey) === 'shape'
+      ? undefined
+      : motionDriver(animation, this.config.motion)
   const played = animation
   if (!driver || !played) {
     addWith(result, { platform: 'native' })

@@ -198,3 +198,31 @@ test('a shape part rests on native: its own paint, no animation fields', () => {
   }
   expect(seen).toHaveLength(2)
 })
+
+// A motion driver plays a part's animation through the animated element it
+// renders the part with. A shape is never rendered through it, so the driver's
+// style, whose first frame hides the part, would hold the shape hidden for good.
+test('a shape part rests on native under a motion driver too', () => {
+  seen.length = 0
+  const handed: unknown[] = []
+  const driver = {
+    element: (target: unknown) => target,
+    style: (animation: unknown) => {
+      handed.push(animation)
+      return { opacity: 0, animationName: { from: { opacity: 0 } } }
+    },
+  }
+  render(
+    <ConfigProvider config={{ ...nativeConfig, motion: { driver } }}>
+      <A.Line as={Shape} $dynamic={{ animationDelay: 200 }} />
+      <A.Run as={Shape} />
+    </ConfigProvider>,
+  )
+  for (const props of seen) {
+    const style = props['style']
+    const flat = Array.isArray(style) ? Object.assign({}, ...style) : style
+    expect(flat).toEqual({ strokeWidth: 2 })
+  }
+  expect(seen).toHaveLength(2)
+  expect(handed).toEqual([])
+})
